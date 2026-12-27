@@ -239,6 +239,7 @@ For `jobs.json` and `settings.json` both flushes are `F_FULLFSYNC`, which also e
 2. Jobs whose status was `running` or `processing` at last save become `queued` at launch. Jobs that were `waiting` become `queued`.
 3. Orphan sidecars in `resume/` with no matching job are kept for 30 days, then deleted.
 4. Schema migration: a `schemaVersion` lower than current runs the registered migrations in order; a higher one opens read-only with an alert ("This data was written by a newer MacDM").
+5. When the last save on quit fails (a full disk), the previous `jobs.json` and `jobs.json.bak` stay as they are, and an alert offers "Try Again" and "Quit Anyway".
 
 ### 4.3 JSON conventions
 

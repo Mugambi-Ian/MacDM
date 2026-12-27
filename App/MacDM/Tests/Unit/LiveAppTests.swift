@@ -3,11 +3,11 @@ import Foundation
 import MacDMImport
 import MacDMModels
 import MacDMQueue
-import MacDMStore
 import MacDMTestSupport
 import Synchronization
 import Testing
 @testable import MacDM
+@testable import MacDMStore
 
 private let mebibyte: Int64 = 1 << 20
 
@@ -394,6 +394,28 @@ struct LiveAppTests {
         try await services.queue.start()
         #expect(await services.queue.allJobs().isEmpty)
         await services.queue.shutDown()
+    }
+
+    /// The disk is full on quit.
+    @Test func aFailedFinalSaveIsTold() async throws {
+        let temporary = try TemporaryDirectory()
+        let paths = temporary.paths
+        let services = QueueFactory.live(paths: paths, secrets: FileSecretStore(paths: paths), announcesDownloads: false)
+        let model = AppModel(services: services, defaults: nil)
+        await model.start()
+        var draft = JobDraft(url: URL(string: "http://127.0.0.1:9/a.bin")!, origin: .manual)
+        draft.startPaused = true
+        #expect(await services.queue.add([draft]).count == 1)
+        var full = AtomicFile.Disk()
+        full.write = { _, _ in errno = ENOSPC; return -1 }
+        await AtomicFile.$disk.withValue(full) {
+            await model.shutDown()
+            #expect(await model.saveBeforeQuitting()?.contains("full") == true)
+        }
+        #expect(!FileManager.default.fileExists(atPath: paths.jobsFile.path(percentEncoded: false)))
+        // "Try Again", once there is room.
+        #expect(await model.saveBeforeQuitting() == nil)
+        #expect(try await FileJobStore(paths: paths).loadAll().count == 1)
     }
 
     @Test func testsAndSampleRunsNeverGetTheRealQueue() {

@@ -111,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await model.shutDown()
+            while let problem = await model.saveBeforeQuitting(), !hasReplied, wantsAnotherTry(problem) {}
             reply()
         }
         Task {
@@ -118,6 +119,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reply()
         }
         return .terminateLater
+    }
+
+    private func wantsAnotherTry(_ problem: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Your download list could not be saved")
+        alert.informativeText = problem
+        alert.addButton(withTitle: String(localized: "Try Again"))
+        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func confirmQuit(_ model: AppModel) -> Bool {
