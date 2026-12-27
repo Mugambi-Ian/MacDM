@@ -55,7 +55,7 @@ struct SettingsView: View {
         case .speed: SpeedScheduleSettingsView(model: model)
         case .capture: CaptureSettingsView(model: model, control: CaptureSettingsServices.control)
         case .notifications: NotificationSettingsView(model: model)
-        case .afterDownload: AfterDownloadSettingsView()
+        case .afterDownload: AfterDownloadSettingsView(model: model)
         case .video: VideoSettingsView()
         case .hyperDM: HyperDMSettingsView(model: model)
         case .advanced: AdvancedSettingsView(model: model)

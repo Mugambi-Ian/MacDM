@@ -1,0 +1,255 @@
+import Foundation
+import MacDMModels
+
+/// The procedure of spec/09 section 5.4 for one archive.
+struct ArchiveExtraction: Sendable {
+    enum Outcome: Sendable, Equatable {
+        /// `trashed` lists volumes moved to the Trash afterwards.
+        case extracted(folder: URL, trashed: Int, warnings: [String])
+        case tested
+        case missingPart(Int)
+        case noExtractor
+        case hostile
+        case damaged
+        case passwordNeeded
+        case diskFull(JobError)
+        case failed(String)
+    }
+
+    var environment: PostEnvironment
+    var trash: PostProcessor.Trash
+    /// Free bytes on the volume holding a folder.
+    var availableSpace: @Sendable (URL) -> Int64?
+
+    static let stagingSuffix = ".macdm-extracting"
+    static let maximumPrompts = 10
+
+    static func volumeSpace(_ folder: URL) -> Int64? {
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]
+        guard let values = try? folder.resourceValues(forKeys: keys) else { return nil }
+        // Zero from the first means the volume does not offer it.
+        if let important = values.volumeAvailableCapacityForImportantUsage, important > 0 { return important }
+        return values.volumeAvailableCapacity.map(Int64.init)
+    }
+
+    /// `key` names the archive in the secret store. With `testOnly` nothing is written.
+    func run(
+        _ source: ArchiveSource, key: String, testOnly: Bool, progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> Outcome {
+        if let missing = source.missingPart { return .missingPart(missing) }
+        let folder = source.first.deletingLastPathComponent()
+        let zip = source.format == .zip && source.style == nil ? ZipPeek(source.first) : ZipPeek()
+
+        guard let extractor = await Extractor.choose(
+            for: source, encrypted: zip.isEncrypted, macMetadata: zip.hasMacMetadata, tools: environment.tools,
+            clock: environment.clock)
+        else { return .noExtractor }
+
+        let stored = try? environment.secrets.get(.archivePassword(setID: key))
+        var password = stored ?? ""
+        var reply: ArchivePasswordReply?
+        var prompts = 0
+        var volumesRead: Int?
+
+        while true {
+            try Task.checkCancellation()
+            do throws(ExtractorFailure) {
+                let listing = try await Self.typed { try await extractor.list(source, password: password) }
+                volumesRead = listing.volumes
+                if let entries = listing.entries {
+                    if ArchiveListing.isHostile(entries) { return .hostile }
+                    if !testOnly, let refusal = space(for: source, entries: entries, in: folder) { return refusal }
+                }
+                try await Self.typed { try await extractor.test(source, password: password, progress: progress) }
+                break
+            } catch {
+                guard error == .wrongPassword else { return try outcome(for: error, source) }
+                guard prompts < Self.maximumPrompts, let answer = await environment.prompt.archivePassword(
+                    archiveName: source.first.lastPathComponent, previousWasWrong: prompts > 0)
+                else {
+                    try Task.checkCancellation()
+                    return .passwordNeeded
+                }
+                prompts += 1
+                reply = answer
+                // A line break would end the password early on standard input.
+                password = answer.password.contains(where: \.isNewline) || answer.password.utf8.contains(0)
+                    ? "" : answer.password
+            }
+        }
+        if let reply, reply.remember, !password.isEmpty {
+            try? environment.secrets.set(password, for: .archivePassword(setID: key))
+        }
+        if testOnly { return .tested }
+        return try await extract(source, with: extractor, password: password, volumesRead: volumesRead, progress: progress)
+    }
+
+    /// Keeps the typed error through a call that can also be cancelled.
+    private static func typed<Value: Sendable>(_ work: () async throws -> Value) async throws(ExtractorFailure) -> Value {
+        do {
+            return try await work()
+        } catch let failure as ExtractorFailure {
+            throw failure
+        } catch {
+            // Only cancellation is left, which the caller checks for.
+            throw .damaged
+        }
+    }
+
+    private func outcome(for failure: ExtractorFailure, _ source: ArchiveSource) throws -> Outcome {
+        try Task.checkCancellation()
+        switch failure {
+        case .wrongPassword: return .passwordNeeded
+        case .missingVolume(let number): return .missingPart(number ?? source.volumes.count + 1)
+        case .damaged: return .damaged
+        case .diskFull: return .diskFull(EngineError.insufficientDiskSpace(needed: 0, available: 0).jobError())
+        case .needsSevenZip: return .noExtractor
+        }
+    }
+
+    /// At least as much as the volumes themselves, and as much as the listing says will come out.
+    private func space(for source: ArchiveSource, entries: [ArchiveEntry], in folder: URL) -> Outcome? {
+        func sum(_ sizes: [Int64]) -> Int64 {
+            sizes.reduce(0) { total, size in
+                let (next, overflow) = total.addingReportingOverflow(max(0, size))
+                return overflow ? Int64.max : next
+            }
+        }
+        let volumes = sum(source.volumes.map { volume in
+            var info = stat()
+            return stat(volume.path(percentEncoded: false), &info) == 0 ? Int64(info.st_size) : 0
+        })
+        let needed = max(volumes, sum(entries.map(\.size)))
+        guard let available = availableSpace(folder), available < needed else { return nil }
+        return .diskFull(EngineError.insufficientDiskSpace(needed: needed, available: available).jobError())
+    }
+
+    private func extract(
+        _ source: ArchiveSource, with extractor: Extractor, password: String, volumesRead: Int?,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> Outcome {
+        let folder = source.first.deletingLastPathComponent()
+        let name = Self.folderName(source.base)
+        guard let staging = Self.makeStaging(in: folder, name: name) else {
+            return .failed("The folder to extract into could not be made.")
+        }
+        // Whatever happens, only the finished folder is left behind.
+        defer { Self.remove(staging) }
+        let content = staging + "/content"
+        guard mkdir(content, 0o755) == 0 else { return .failed("The folder to extract into could not be made.") }
+
+        var warnings: [String] = []
+        do {
+            let clean = try await extractor.extract(
+                source, password: password, into: content, staging: staging, progress: progress)
+            if !clean { warnings.append("7-Zip reported problems; check the extracted files.") }
+        } catch let failure as ExtractorFailure {
+            return try outcome(for: failure, source)
+        }
+        try Task.checkCancellation()
+
+        let around = (try? FileManager.default.contentsOfDirectory(atPath: staging)) ?? []
+        let mark = Quarantine.read(source.first)
+        guard around == ["content"], ExtractedTree.secure(URL(filePath: content, directoryHint: .isDirectory), quarantine: mark)
+        else { return .hostile }
+        guard (try? FileManager.default.contentsOfDirectory(atPath: content))?.isEmpty == false else {
+            return .failed("The archive had nothing that could be extracted.")
+        }
+        guard let destination = Self.move(content, into: folder, as: name) else {
+            return .failed("The extracted folder could not be renamed.")
+        }
+
+        var trashed = 0
+        if environment.settings().afterExtract == .trash, warnings.isEmpty {
+            // Only what was read: a stray file that looks like a later volume stays.
+            for volume in source.volumes.prefix(volumesRead ?? source.volumes.count) {
+                do {
+                    try await trash(volume)
+                    trashed += 1
+                } catch {
+                    warnings.append("“\(volume.lastPathComponent)” could not be moved to the Trash.")
+                }
+            }
+        }
+        return .extracted(folder: destination, trashed: trashed, warnings: warnings)
+    }
+
+    // MARK: Folders
+
+    static func folderName(_ base: String) -> String {
+        var name = FileName.sanitise(base)
+        while name.utf8.count > 200 { name.removeLast() }
+        return name.isEmpty || name == "." || name == ".." ? "Extracted" : name
+    }
+
+    /// A folder of our own, never one that was there before.
+    private static func makeStaging(in folder: URL, name: String) -> String? {
+        guard let parent = ExtractedTree.realPath(folder.path(percentEncoded: false)) else { return nil }
+        for number in 0..<100 {
+            let path = parent + "/" + name + (number == 0 ? "" : " (\(number))") + stagingSuffix
+            if mkdir(path, 0o700) == 0 { return path }
+            guard errno == EEXIST else { break }
+        }
+        return nil
+    }
+
+    /// Renames without replacing anything.
+    private static func move(_ content: String, into folder: URL, as name: String) -> URL? {
+        for number in 0..<1_000 {
+            let url = folder.appending(path: number == 0 ? name : "\(name) (\(number))", directoryHint: .isDirectory)
+            let path = url.path(percentEncoded: false).trimmingSuffix("/")
+            var info = stat()
+            guard lstat(path, &info) != 0 else { continue }
+            if renamex_np(content, path, UInt32(RENAME_EXCL)) == 0 { return url }
+            if errno == ENOTSUP, rename(content, path) == 0 { return url }
+            guard errno == EEXIST else { break }
+        }
+        return nil
+    }
+
+    /// Removes what we made, including folders an archive made unwritable.
+    private static func remove(_ staging: String) {
+        if (try? FileManager.default.removeItem(atPath: staging)) != nil { return }
+        _ = ExtractedTree.secure(URL(filePath: staging, directoryHint: .isDirectory), quarantine: nil)
+        try? FileManager.default.removeItem(atPath: staging)
+    }
+}
+
+/// The two things about a zip file that decide who extracts it, read from its central directory.
+struct ZipPeek: Sendable, Equatable {
+    var isEncrypted = false
+    var hasMacMetadata = false
+
+    init() {}
+
+    init(_ file: URL) {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return }
+        // The end record, then as much of the directory as is reasonable to read.
+        let tailSize = min(size, 65_536 + 22)
+        guard (try? handle.seek(toOffset: size - tailSize)) != nil,
+              let tail = try? handle.read(upToCount: Int(tailSize)).map({ [UInt8]($0) }), tail.count >= 22 else { return }
+        var end = tail.count - 22
+        while end >= 0, !(tail[end] == 0x50 && tail[end + 1] == 0x4b && tail[end + 2] == 5 && tail[end + 3] == 6) { end -= 1 }
+        guard end >= 0 else { return }
+        let value = { (bytes: [UInt8], at: Int, length: Int) -> UInt64 in
+            (0..<length).reduce(0) { $0 | UInt64(bytes[at + $1]) << (8 * $1) }
+        }
+        let length = min(value(tail, end + 12, 4), 8 * 1024 * 1024)
+        let offset = value(tail, end + 16, 4)
+        guard offset < size, (try? handle.seek(toOffset: offset)) != nil,
+              let directory = try? handle.read(upToCount: Int(length)).map({ [UInt8]($0) }) else { return }
+        var at = 0
+        while at + 46 <= directory.count, value(directory, at, 4) == 0x0201_4b50 {
+            if value(directory, at + 8, 2) & 1 == 1 { isEncrypted = true }
+            let nameLength = Int(value(directory, at + 28, 2))
+            let next = at + 46 + nameLength + Int(value(directory, at + 30, 2)) + Int(value(directory, at + 32, 2))
+            if at + 46 + nameLength <= directory.count,
+               directory[(at + 46)..<(at + 46 + nameLength)].starts(with: Array("__MACOSX/".utf8)) {
+                hasMacMetadata = true
+            }
+            at = next
+        }
+    }
+}

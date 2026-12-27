@@ -10,13 +10,18 @@ public actor PostProcessor: PostProcessing {
     private let trash: Trash
     private let stages: [any PipelineStage]
     private let running = RunningPipelines()
+    private let services: PostServices
 
     public init(environment: PostEnvironment) {
         self.init(environment: environment) { try await environment.system.moveToTrash($0) }
     }
 
-    init(environment: PostEnvironment, stages: [any PipelineStage] = PostPipeline.stages, trash: @escaping Trash) {
+    init(environment: PostEnvironment, stages: [any PipelineStage] = PostPipeline.stages,
+         availableSpace: @escaping @Sendable (URL) -> Int64? = ArchiveExtraction.volumeSpace,
+         command: PostCommandRunner? = nil,
+         trash: @escaping Trash) {
         self.environment = environment
+        self.services = PostServices(availableSpace: availableSpace, command: command)
         self.stages = stages
         self.trash = trash
     }
@@ -27,9 +32,11 @@ public actor PostProcessor: PostProcessing {
         let (stream, continuation) = AsyncStream.makeStream(of: PostEvent.self)
         let pipeline = PostPipeline(stages: stages)
         let context = PostContext(
-            job: job, partPath: partPath, environment: environment, trash: trash,
+            job: job, partPath: partPath, environment: environment, trash: trash, services: services,
             emit: { continuation.yield($0) })
+        let coordinator = services.coordinator
         let task = running.start(job.id) {
+            await coordinator.forget(job.id)
             await pipeline.run(context)
             continuation.finish()
         }
@@ -42,12 +49,82 @@ public actor PostProcessor: PostProcessing {
     /// Does not wait: a pipeline that is waiting for the owner's answer stops once it is given.
     public func cancel(_ id: Job.ID) async { running.cancel(id) }
 
+    /// One archive that has just been extracted, for the notification and the webhook.
+    public struct Extraction: Sendable, Equatable {
+        public var jobID: Job.ID
+        public var setID: String
+        public var archiveName: String
+        public var folder: URL
+    }
+
+    /// Every extraction from now on.
+    public nonisolated func extractions() -> AsyncStream<Extraction> { services.extractions.stream() }
+
     /// "Extract" on a completed archive, whatever `autoExtract` says. The job's status does not change.
-    public nonisolated func extract(_ job: Job) -> AsyncStream<PostEvent> { fatalError("WP22") }
+    /// Ends with `.done`, the job carrying any warnings, or with `.failed` saying why nothing was made.
+    public nonisolated func extract(_ job: Job) -> AsyncStream<PostEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: PostEvent.self)
+        let initial = PostContext(
+            job: job, partPath: "", environment: environment, trash: trash, services: services,
+            emit: { continuation.yield($0) })
+        let task = running.start(job.id) {
+            defer { continuation.finish() }
+            var context = initial
+            guard let path = context.job.finalPath,
+                  let source = ArchiveSource.locate(URL(filePath: path, directoryHint: .notDirectory)),
+                  FileManager.default.fileExists(atPath: path) else {
+                continuation.yield(.failed(JobError(code: "notAnArchive", message: "There is no archive to extract.")))
+                return
+            }
+            let setID = ExtractStage.setID(context.job, source)
+            let services = context.services
+            guard await services.coordinator.claim(setID, again: source) else {
+                continuation.yield(.failed(JobError(code: "alreadyExtracting", message: "This archive is being extracted.")))
+                return
+            }
+            continuation.yield(.stage(.extracting))
+            do {
+                let outcome = try await services.extraction(context).run(source, key: setID, testOnly: false) {
+                    continuation.yield(.fraction($0))
+                }
+                if case .extracted(let folder, _, let warnings) = outcome {
+                    await services.coordinator.release(setID, extracted: true)
+                    warnings.forEach { context.warn($0) }
+                    if let problem = try await services.announceExtraction(
+                        context, archive: source.first.lastPathComponent, folder: folder) { context.warn(problem) }
+                    services.extractions.send(Extraction(
+                        jobID: context.job.id, setID: setID, archiveName: source.first.lastPathComponent, folder: folder))
+                    continuation.yield(.done(context.job))
+                } else {
+                    await services.coordinator.release(setID, extracted: false)
+                    continuation.yield(.failed(JobError(
+                        code: "extractionFailed",
+                        message: ExtractStage.message(outcome, name: source.first.lastPathComponent))))
+                }
+            } catch {
+                await services.coordinator.release(setID, extracted: false)
+                continuation.yield(.failed(JobError(code: "cancelled", message: "Extracting was cancelled.")))
+            }
+        }
+        continuation.onTermination = { termination in
+            if case .cancelled = termination { task.cancel() }
+        }
+        return stream
+    }
 
     /// "Test" buttons in settings. The first returns the command's output.
-    public func testCommand(_ command: PostCommand) async throws -> String { fatalError("WP23") }
-    public func testWebhook() async throws { fatalError("WP23") }
+    public func testCommand(_ command: PostCommand) async throws -> String {
+        try await actions.testCommand(command)
+    }
+
+    public func testWebhook() async throws { try await actions.testWebhook() }
+
+    /// The command and webhook for what happens outside the pipeline.
+    public nonisolated var actions: PostActions {
+        let settings = environment.settings
+        return PostActions(settings: { settings() }, secrets: environment.secrets, clock: environment.clock,
+                           command: services.command ?? PostCommandRunner(clock: environment.clock))
+    }
 }
 
 public struct PostEnvironment: Sendable {
@@ -77,26 +154,28 @@ public struct PostEnvironment: Sendable {
     }
 }
 
-public enum Checksum {
-    /// Lowercase hex SHA-256 of a file, read in 1 MiB steps. `progress` receives 0...1.
-    public static func sha256(of file: URL, progress: @Sendable (Double) -> Void = { _ in }) async throws -> String { fatalError("WP21") }
-}
+/// What the stages of one processor share.
+struct PostServices: Sendable {
+    let coordinator = ExtractionCoordinator()
+    let extractions = Broadcast<PostProcessor.Extraction>()
+    var availableSpace: @Sendable (URL) -> Int64?
+    /// Set by tests, which must not run a shell with the owner's environment.
+    var command: PostCommandRunner?
 
-/// Sleep, shut down, or quit once everything is done, after a countdown the owner can cancel
-/// (spec/09 section 7).
-public actor AfterAllController {
-    public enum Event: Sendable, Equatable {
-        case countdown(AfterAll, secondsLeft: Int)
-        case cancelled
-        /// The setting must now go back to `.none`.
-        case fired(AfterAll)
-        /// macOS refused permission to shut down.
-        case denied
+    func actions(_ context: PostContext) -> PostActions {
+        let settings = context.settings
+        return PostActions(settings: { settings }, secrets: context.environment.secrets, clock: context.environment.clock,
+                           command: command ?? PostCommandRunner(clock: context.environment.clock))
     }
 
-    public init(settings: any SettingsStoring, system: any SystemActions, clock: any Clock<Duration>) { fatalError("WP23") }
-    public func events() -> AsyncStream<Event> { fatalError("WP23") }
-    /// Feed it the queue's events.
-    public func handle(_ event: QueueEvent) async { fatalError("WP23") }
-    public func cancel() async { fatalError("WP23") }
+    /// The `archive.extracted` webhook. Returns a warning when it was not accepted.
+    func announceExtraction(_ context: PostContext, archive: String, folder: URL) async throws -> String? {
+        guard PostActions.wantsWebhook(context.settings, context.job) else { return nil }
+        let path = folder.path(percentEncoded: false).trimmingSuffix("/")
+        return try await actions(context).post(.make("archive.extracted", job: context.job, path: path, name: archive))
+    }
+
+    func extraction(_ context: PostContext) -> ArchiveExtraction {
+        ArchiveExtraction(environment: context.environment, trash: context.trash, availableSpace: availableSpace)
+    }
 }
