@@ -10,6 +10,9 @@ extension QueueController {
         guard let (url, urlAuthorization) = Self.webURL(draft.url) else {
             return .rejected(EngineError.invalidURL.jobError())
         }
+        let kind = draft.kind ?? JobKind.stream(url: url, mimeType: draft.mimeType) ?? .http
+        // Taken as a file, a playlist would be a "completed" download without the video.
+        if kind.isStream, !environment.streamingVideo { return .rejected(.streamingUnavailable) }
         if !draft.allowDuplicate {
             let key = Self.duplicateKey(url)
             let matches = orderedJobs().filter { $0.primaryURL.map(Self.duplicateKey) == key }
@@ -55,7 +58,6 @@ extension QueueController {
             }
         }
 
-        let kind = draft.kind ?? Self.kind(of: url, mimeType: draft.mimeType)
         let container = draft.media?.container ?? settings.mediaContainer
         let name = Self.name(for: draft, url: url, kind: kind, container: container)
         let job = Job(
@@ -260,19 +262,6 @@ extension QueueController {
         return urls.compactMap { webURL($0)?.url }
             .filter { seen.insert(duplicateKey($0)).inserted }
             .map { Source(url: $0, role: .mirror) }
-    }
-
-    private static func kind(of url: URL, mimeType: String?) -> JobKind {
-        switch url.pathExtension.lowercased() {
-        case "m3u8": return .hls
-        case "mpd": return .dash
-        default: break
-        }
-        return switch mimeType?.lowercased().split(separator: ";").first.map(String.init) {
-        case "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl": .hls
-        case "application/dash+xml": .dash
-        default: .http
-        }
     }
 
     private static func name(for draft: JobDraft, url: URL, kind: JobKind, container: MediaContainer) -> String {

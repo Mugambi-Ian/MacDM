@@ -26,10 +26,12 @@ private func found(_ text: String, _ value: MacDMModels.Settings = settings(), e
     #expect(found("just words").isEmpty)
 }
 
-@Test func streamsAndTorrentFilesQualify() {
+@Test func torrentFilesQualifyAndStreamsOnlyWhenSwitchedOn() {
     let value = settings { $0.captureExtensions = [] }
-    for name in ["v.m3u8", "v.mpd", "x.torrent"] {
-        #expect(found("https://example.com/\(name)", value).count == 1)
+    #expect(found("https://example.com/x.torrent", value).count == 1)
+    for name in ["v.m3u8", "v.mpd"] {
+        #expect(found("https://example.com/\(name)", value).count == (Features.streamingVideo ? 1 : 0))
+        #expect(found("https://example.com/\(name)").count == (Features.streamingVideo ? 1 : 0))
     }
 }
 

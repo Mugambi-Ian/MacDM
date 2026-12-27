@@ -51,7 +51,9 @@ final class CaptureBridge: CaptureHandling {
 
     func activeJobs(limit: Int) async -> [CaptureJob] {
         guard let model else { return [] }
-        let rows = model.order.lazy.compactMap { model.boxes[$0]?.row }.filter { SidebarItem.active.contains($0.job) }
+        // `model.order` follows a moment after the jobs do.
+        let rows = model.boxes.values.map(\.row).filter { SidebarItem.active.contains($0.job) }
+            .sorted { TableSort.startsBefore($0.job, $1.job) }
         return rows.prefix(max(limit, 0)).map { row in
             CaptureJob(id: row.id, name: row.job.name, fraction: row.fraction, bytesPerSecond: row.speed ?? 0,
                        status: row.job.status)

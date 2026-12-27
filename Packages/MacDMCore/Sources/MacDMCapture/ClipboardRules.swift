@@ -98,8 +98,8 @@ public struct ClipboardRules: Sendable {
 
         let name = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
-        // Stream playlists and torrent files qualify whatever the list says.
-        if ["m3u8", "mpd", "torrent"].contains(ext) { return true }
+        // Torrent files, and streams where they are supported, qualify whatever the list says.
+        if ext == "torrent" || Features.streamingVideo && JobKind.stream(url: url) != nil { return true }
         let listed = Set(settings.captureExtensions.map { $0.lowercased() })
         if listed.contains(ext) { return true }
         // Numbered volumes count when their archive type is listed.

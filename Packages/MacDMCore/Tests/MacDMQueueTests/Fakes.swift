@@ -1,6 +1,6 @@
 import Foundation
 import MacDMModels
-import MacDMQueue
+@testable import MacDMQueue
 import MacDMTestSupport
 import Synchronization
 import Testing
@@ -195,18 +195,21 @@ struct Harness {
     let clock = ManualClock()
     let queue: QueueController
 
-    init(jobs saved: [Job] = [], jobStore: MemoryJobStore? = nil, _ configure: (inout Settings) -> Void = { _ in }) {
+    init(jobs saved: [Job] = [], jobStore: MemoryJobStore? = nil, streamingVideo: Bool = Features.streamingVideo,
+         _ configure: (inout Settings) -> Void = { _ in }) {
         var value = Settings()
         value.downloadDirectory = "/nowhere/downloads"
         configure(&value)
         settings = MemorySettingsStore(value)
         jobs = jobStore ?? MemoryJobStore(saved)
         queue = QueueController(engine: engine, media: media, post: post, jobs: jobs, resume: resume,
-                                secrets: secrets, settings: settings, system: UnrestrictedConditions(), clock: clock)
+                                secrets: secrets, settings: settings, system: UnrestrictedConditions(), clock: clock,
+                                environment: QueueEnvironment(streamingVideo: streamingVideo))
     }
 
-    static func started(jobs: [Job] = [], _ configure: (inout Settings) -> Void = { _ in }) async throws -> Harness {
-        let harness = Harness(jobs: jobs, configure)
+    static func started(jobs: [Job] = [], streamingVideo: Bool = Features.streamingVideo,
+                        _ configure: (inout Settings) -> Void = { _ in }) async throws -> Harness {
+        let harness = Harness(jobs: jobs, streamingVideo: streamingVideo, configure)
         try await harness.queue.start()
         return harness
     }

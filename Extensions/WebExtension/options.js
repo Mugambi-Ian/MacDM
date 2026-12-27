@@ -33,6 +33,7 @@ async function show() {
   for (const key of ["enabled", "interceptDownloads", "interceptClicks", "detectMedia", "detectForms", "sendCookies"]) {
     byId(key).checked = options[key];
   }
+  byId("detectMedia-row").hidden = !platform.mediaDetection;
   for (const id of ["interceptDownloads-row", "detectForms-row", "detectForms-note"]) {
     byId(id).hidden = !platform.hasDownloads;
   }

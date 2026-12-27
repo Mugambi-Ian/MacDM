@@ -44,6 +44,9 @@ actor CaptureServerControl: CaptureControlling {
     private var wanted: Int?
     private var problem: CaptureProblem?
     private var watcher: Task<Void, Never>?
+    private var lastReopened: ContinuousClock.Instant?
+    /// A listener that fails again within this time stays closed.
+    private static let reopenInterval = Duration.seconds(60)
 
     init(server: CaptureServer) { self.server = server }
 
@@ -76,8 +79,8 @@ actor CaptureServerControl: CaptureControlling {
         return problem
     }
 
-    /// A listener can stop working long after it started. It is opened again once; if that fails too,
-    /// `status()` has no port and says why.
+    /// A listener can stop working long after it started. It is opened again; if that fails too, or
+    /// does not last, `status()` has no port and says why.
     private func watchForFailure() async {
         guard watcher == nil else { return }
         let failures = await server.listenerFailures()
@@ -88,6 +91,12 @@ actor CaptureServerControl: CaptureControlling {
 
     private func reopen() async {
         guard let wanted else { return }
+        let now = ContinuousClock.now
+        if let lastReopened, now - lastReopened < Self.reopenInterval {
+            problem = .failed
+            return
+        }
+        lastReopened = now
         _ = await apply(enabled: true, port: wanted)
     }
 

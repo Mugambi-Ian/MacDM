@@ -27,7 +27,7 @@ export function readOptions(stored, platform) {
     interceptDownloads: flag("interceptDownloads", true),
     interceptClicks: flag("interceptClicks", platform.interceptClicksByDefault),
     sendCookies: flag("sendCookies", false),
-    detectMedia: flag("detectMedia", false),
+    detectMedia: platform.mediaDetection === true && flag("detectMedia", false),
     detectForms: flag("detectForms", false),
     bypassKey: BYPASS_KEYS.includes(stored?.bypassKey) ? stored.bypassKey : "alt",
     disabledSites: sites.map((s) => M.normalizeHost(s)).filter(Boolean).slice(0, 500),

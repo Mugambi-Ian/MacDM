@@ -259,7 +259,7 @@ import Testing
 // MARK: Media
 
 @Test func mediaJobsGoToTheMediaDownloader() async throws {
-    let h = try await Harness.started()
+    let h = try await Harness.started(streamingVideo: true)
     h.post.state.withLock { $0.manual = true }
     let id = await h.queue.add([draft("show.m3u8")])[0]
     await eventually { h.media.state.withLock { !$0.started.isEmpty } }
@@ -630,7 +630,7 @@ private func progress(_ id: Job.ID, received: Int64) -> JobProgress {
 }
 
 @Test func theNameFollowsTheContainerThatWasWritten() async throws {
-    let h = try await Harness.started()
+    let h = try await Harness.started(streamingVideo: true)
     let id = await h.queue.add([draft("show.m3u8")])[0]
     await eventually { h.media.state.withLock { !$0.started.isEmpty } }
     #expect(await h.job(id)?.name == "show.mp4")
@@ -638,4 +638,36 @@ private func progress(_ id: Job.ID, received: Int64) -> JobProgress {
     h.media.end(id)
     await eventually { await h.status(id) == .completed }
     #expect(await h.job(id)?.name == "show.mkv")
+}
+
+@Test func withStreamingOffStreamLinksAreRefused() async throws {
+    let h = try await Harness.started(streamingVideo: false)
+    var typed = draft("list")
+    typed.mimeType = "application/dash+xml; charset=utf-8"
+    var named = draft("a.bin")
+    named.kind = .hls
+    for outcome in await h.queue.submit([draft("show.m3u8"), draft("show.MPD"), typed, named]) {
+        guard case .rejected(let error) = outcome else { Issue.record("\(outcome)"); continue }
+        #expect(error.code == "streamingUnavailable" && error.message == "Streaming video is not available in this version.")
+    }
+    #expect(await h.queue.allJobs().isEmpty)
+}
+
+@Test func withStreamingOffLoadedStreamJobsFail() async throws {
+    let link = URL(string: "https://files.example.com/show.m3u8")!
+    let saved = [JobStatus.queued, .running, .paused, .completed].map {
+        Job(kind: $0 == .paused ? .dash : .hls, name: "show.mp4", sources: [Source(url: link)],
+            destinationDirectory: "/nowhere", status: $0)
+    }
+    let h = try await Harness.started(jobs: saved, streamingVideo: false)
+    for job in saved.dropLast() {
+        #expect(await h.status(job.id) == .failed)
+        #expect(await h.job(job.id)?.lastError?.code == "streamingUnavailable")
+    }
+    #expect(await h.status(saved[3].id) == .completed)
+    // Retry fails again, without reaching a downloader.
+    await h.queue.resume([saved[0].id])
+    await eventually { await h.status(saved[0].id) == .failed }
+    #expect(h.media.state.withLock { $0.started.isEmpty })
+    #expect(await h.engine.startedIDs.isEmpty)
 }

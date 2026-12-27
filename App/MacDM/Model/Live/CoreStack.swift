@@ -1,7 +1,6 @@
 import Foundation
 import MacDMEngine
 import MacDMFeeds
-import MacDMMedia
 import MacDMModels
 import MacDMPost
 import MacDMQueue
@@ -39,7 +38,6 @@ struct CoreStack: Sendable {
     let hostProfiles: FileHostProfileStore
     let snapshot: SettingsSnapshot
     let engine: DownloadEngine
-    let media: MediaDownloader
     let controller: QueueController
     let feeds: FeedController
 
@@ -59,16 +57,12 @@ struct CoreStack: Sendable {
         engine = DownloadEngine(environment: EngineEnvironment(
             resumeStore: resume, secrets: secrets, hostProfiles: hostProfiles,
             settings: { EngineSettings(snapshot.value) }, sessionFactory: sessionFactory))
-        // One for all: it remembers the login shell's PATH.
-        let tools = ToolLocator()
-        media = MediaDownloader(environment: MediaEnvironment(
-            paths: paths, engine: engine, secrets: secrets, settings: { snapshot.value }, tools: tools))
         let list = JobList()
         let post = PostProcessor(environment: PostEnvironment(
             paths: paths, settings: { snapshot.value }, resumeStore: resume, secrets: secrets,
-            allJobs: { await list.all() }, system: actions, prompt: prompts, tools: tools))
+            allJobs: { await list.all() }, system: actions, prompt: prompts, tools: ToolLocator()))
         controller = QueueController(
-            engine: engine, media: media, post: post, jobs: jobs, resume: resume, secrets: secrets,
+            engine: engine, media: UnavailableMedia(), post: post, jobs: jobs, resume: resume, secrets: secrets,
             settings: settings, system: conditions, clock: time.clock, now: time.now, calendar: time.calendar)
         list.set(controller)
         feeds = FeedController(environment: FeedEnvironment(

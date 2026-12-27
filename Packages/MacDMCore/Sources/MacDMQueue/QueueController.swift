@@ -125,6 +125,10 @@ public actor QueueController: DraftAccepting, JobInserting {
         for var job in loadedJobs where jobs[job.id] == nil {
             let saved = job.status
             job.recoverAfterLaunch()
+            if job.kind.isStream, !environment.streamingVideo, job.status != .completed {
+                job.status = .failed
+                job.lastError = .streamingUnavailable
+            }
             jobs[job.id] = job
             if job.status != saved { persist(job) }
         }

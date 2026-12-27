@@ -40,7 +40,7 @@ struct AddSheet: View {
             underlineInvalidLines()
         }
         .onAppear(perform: underlineInvalidLines)
-        .task(id: form.probeTarget) { await form.runProbe(model.queue, settings: model.settings) }
+        .task(id: form.probeTarget) { await form.runProbe(model.queue) }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { choose(url.path(percentEncoded: false)) }
         }
@@ -120,25 +120,12 @@ struct AddSheet: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .accessibilityIdentifier("add.probe")
-            case .stream(let stream):
-                Text(verbatim: Self.describe(stream))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .accessibilityIdentifier("add.probe")
             case .failed(let message), .refused(let message):
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.red)
             }
         }
-    }
-
-    private static func describe(_ stream: AddForm.Stream) -> String {
-        [stream.title ?? String(localized: "Video stream"),
-         stream.height.map { String(localized: "\($0)p") },
-         stream.duration.map { $0.formatted(.time(pattern: .hourMinuteSecond)) }]
-            .compactMap(\.self).joined(separator: " — ")
     }
 
     private var destinationSection: some View {
@@ -156,7 +143,6 @@ struct AddSheet: View {
                     Button("Choose…") { choosingFolder = true }
                 }
             }
-            // The media sheet (spec/08 section 6) replaces Connections with its own rows.
             if form.isSingle {
                 TextField("Name", text: $form.name, prompt: namePrompt)
             }

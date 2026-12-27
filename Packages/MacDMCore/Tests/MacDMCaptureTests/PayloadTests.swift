@@ -92,8 +92,13 @@ import Testing
 
     @Test func kinds() throws {
         #expect(try draft(#""kind":"http""#).kind == .http)
-        #expect(try draft(#""kind":"hls""#).kind == .hls)
-        #expect(try draft(#""kind":"dash""#).kind == .dash)
+        for kind in [JobKind.hls, .dash] {
+            if Features.streamingVideo {
+                #expect(try draft("\"kind\":\"\(kind.rawValue)\"").kind == kind)
+            } else {
+                #expect(throws: JobsPayload.Failure.streamingUnavailable) { try draft("\"kind\":\"\(kind.rawValue)\"") }
+            }
+        }
         #expect(try draft(#""size":1"#).kind == nil)
         for kind in ["HLS", "", "magnet", "file"] {
             #expect(throws: JobsPayload.Failure.malformed) { try draft("\"kind\":\"\(kind)\"") }
@@ -106,7 +111,7 @@ import Testing
     @Test func magnetNeedsTheTorrentKind() throws {
         let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x"
         #expect(try payload("{\"url\":\"\(magnet)\",\"kind\":\"torrent\"}").drafts.first?.url.absoluteString == magnet)
-        for kind in ["http", "hls", "dash"] {
+        for kind in ["http"] + (Features.streamingVideo ? ["hls", "dash"] : []) {
             #expect(throws: JobsPayload.Failure.malformed) { try payload("{\"url\":\"\(magnet)\",\"kind\":\"\(kind)\"}") }
         }
         for url in ["file:///x.torrent", "data:,x", "blob:https://x/1", "javascript:1"] {

@@ -1,5 +1,4 @@
 import Foundation
-import MacDMMedia
 import MacDMModels
 import Observation
 
@@ -9,22 +8,9 @@ final class AddForm {
     enum Probe: Equatable {
         case idle, checking
         case result(ProbeResult)
-        case stream(Stream)
         case failed(String)
-        /// Trying it anyway could only fail: a protected or live stream.
+        /// The queue would not take it.
         case refused(String)
-    }
-
-    /// A video stream, and what of it is downloaded. The media form (spec/08 section 6) will let the
-    /// owner choose; until then it is the default selection.
-    struct Stream: Equatable {
-        var url: URL
-        var title: String?
-        var height: Int?
-        var duration: Duration?
-        var selection: MediaSelection
-        /// Set when only the server's content type said that it is a stream.
-        var mimeType: String?
     }
 
     struct Header: Identifiable, Equatable {
@@ -121,18 +107,6 @@ final class AddForm {
         urls.contains { captured[$0].map { !$0.secrets.isEmpty } ?? false }
     }
 
-    private static let streamTypes: Set<String> = [
-        "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "application/dash+xml",
-    ]
-
-    static func isStream(_ url: URL) -> Bool { ["m3u8", "mpd"].contains(url.pathExtension.lowercased()) }
-
-    static func isStreamType(_ type: String?) -> Bool {
-        type?.lowercased().split(separator: ";").first.map {
-            streamTypes.contains($0.trimmingCharacters(in: .whitespaces))
-        } ?? false
-    }
-
     var isHashValid: Bool {
         let hash = sha256.trimmingCharacters(in: .whitespaces)
         return hash.isEmpty || (hash.count == 64 && hash.allSatisfy(\.isHexDigit))
@@ -201,19 +175,15 @@ final class AddForm {
                 url: url, origin: origin, mirrors: mirrors, resolvedURL: given?.resolvedURL,
                 name: typedName ?? probedName(url) ?? given?.name, explicitName: typedName != nil,
                 expectedSize: probedSize(url) ?? given?.expectedSize,
-                mimeType: stream(url)?.mimeType ?? given?.mimeType,
+                mimeType: given?.mimeType,
                 destinationDirectory: directory == defaultDirectory ? nil : directory,
                 category: category, request: request(for: url), secrets: secrets(for: url),
                 connectionPolicy: connections.count == 0 ? nil : connections.policy,
                 speedLimit: speedUnit.bytesPerSecond(speedLimit),
                 expectedSHA256: isSingle ? clean(sha256)?.lowercased() : nil,
-                startPaused: !startImmediately, media: stream(url)?.selection)
+                startPaused: !startImmediately)
         }
         return mirrorMode ? [draft(first, mirrors: Array(all.dropFirst()))] : all.map { draft($0) }
-    }
-
-    private func stream(_ url: URL) -> Stream? {
-        if case .stream(let stream) = probe, stream.url == url { stream } else { nil }
     }
 
     private func probedName(_ url: URL) -> String? {
@@ -226,35 +196,27 @@ final class AddForm {
 
     // MARK: Work
 
+    private static func isRefused(_ url: URL, mimeType: String? = nil) -> Bool {
+        !Features.streamingVideo && JobKind.stream(url: url, mimeType: mimeType) != nil
+    }
+
     /// Probes the single link, half a second after the last change. Never blocks adding.
-    func runProbe(_ queue: any QueueFacade, settings: Settings = Settings(), delay: Duration = .milliseconds(500)) async {
+    func runProbe(_ queue: any QueueFacade, delay: Duration = .milliseconds(500)) async {
         probe = .idle
         guard let url = probeTarget else { return }
+        guard !Self.isRefused(url) else {
+            probe = .refused(JobError.streamingUnavailable.message)
+            return
+        }
         do {
             try await Task.sleep(for: delay)
             probe = .checking
-            var mimeType: String?
-            if !Self.isStream(url) {
-                let result = try await queue.probe(JobRequest(
-                    sources: [Source(url: url)], destinationDirectory: directory, request: request(for: url),
-                    inlineSecrets: secrets(for: url)))
-                try Task.checkCancellation()
-                guard Self.isStreamType(result.contentType) else {
-                    probe = .result(result)
-                    return
-                }
-                mimeType = result.contentType
-            }
-            let manifest = try await queue.inspect(url, context: request(for: url), secrets: secrets(for: url))
+            let result = try await queue.probe(JobRequest(
+                sources: [Source(url: url)], destinationDirectory: directory, request: request(for: url),
+                inlineSecrets: secrets(for: url)))
             try Task.checkCancellation()
-            let selection = MediaDefaults.selection(for: manifest, settings: settings)
-            probe = .stream(Stream(
-                url: url, title: manifest.title,
-                height: manifest.videoOptions.first { $0.id == selection.videoID }?.height,
-                duration: manifest.duration, selection: selection, mimeType: mimeType))
+            probe = Self.isRefused(url, mimeType: result.contentType) ? .refused(JobError.streamingUnavailable.message) : .result(result)
         } catch is CancellationError {
-        } catch let error as EngineError where error.refusesStream {
-            if !Task.isCancelled { probe = .refused(error.message()) }
         } catch let error as EngineError {
             probe = .failed(error.message())
         } catch {
@@ -291,15 +253,6 @@ final class AddForm {
             return draft
         }
         return await submit(again, to: queue)
-    }
-}
-
-private extension EngineError {
-    var refusesStream: Bool {
-        switch self {
-        case .drmProtected, .liveStreamUnsupported: true
-        default: false
-        }
     }
 }
 

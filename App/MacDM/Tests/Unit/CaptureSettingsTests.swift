@@ -1,5 +1,5 @@
 import Foundation
-import MacDMCapture
+@testable import MacDMCapture
 import MacDMModels
 import Testing
 @testable import MacDM
@@ -226,5 +226,28 @@ struct CaptureSettingsTests {
         _ = await one.apply(enabled: false, port: 0)
         _ = await two.apply(enabled: false, port: 0)
         #expect(await one.status().port == nil)
+    }
+
+    /// A listener that dies later is opened again once; the tab never claims a dead one.
+    @Test func aListenerThatFailsLaterIsReported() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "macdm-cap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let server = CaptureServer(
+            paths: AppPaths(dataDirectory: folder, hyperDMDirectory: folder, defaultDownloadDirectory: folder), handler: NoCapture())
+        let control = CaptureServerControl(server: server)
+        #expect(await control.apply(enabled: true, port: 0) == nil)
+        let first = try #require(await control.status().port)
+
+        await server.listenerFailed(port: first)
+        var reopened: Int?
+        for _ in 0..<1_000 where reopened == nil {
+            try await Task.sleep(for: .milliseconds(10))
+            reopened = await control.status().port
+        }
+        await server.listenerFailed(port: try #require(reopened))
+        #expect(await control.status().port == nil)
+        for _ in 0..<1_000 where await control.status().problem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await control.status() == CaptureListenerStatus(port: nil, problem: .failed))
+        _ = await control.apply(enabled: false, port: 0)
     }
 }

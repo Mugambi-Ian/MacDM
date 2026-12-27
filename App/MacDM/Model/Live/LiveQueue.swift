@@ -114,8 +114,5 @@ actor LiveQueue: QueueFacade {
     nonisolated func pauseAll() async { await controller.pauseAll() }
     nonisolated func resumeAll() async { await controller.resumeAll() }
     nonisolated func withdraw(_ id: Job.ID) async -> Bool { await controller.withdraw(id) }
-    nonisolated func inspect(_ url: URL, context: RequestContext, secrets: JobSecrets) async throws -> MediaManifest {
-        try await stack.media.inspect(url, context: context, secrets: secrets)
-    }
     nonisolated func probe(_ request: JobRequest) async throws -> ProbeResult { try await stack.engine.probe(request) }
 }

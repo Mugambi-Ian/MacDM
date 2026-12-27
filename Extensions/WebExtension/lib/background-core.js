@@ -560,11 +560,13 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
         { urls: ["<all_urls>"], types: ["main_frame", "sub_frame", "other"] },
       );
     }
-    api.webRequest?.onHeadersReceived.addListener(
-      (details) => { onHeaders(details).catch(() => {}); },
-      { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "object", "other", "main_frame", "sub_frame"] },
-      ["responseHeaders"],
-    );
+    if (platform.mediaDetection) {
+      api.webRequest?.onHeadersReceived.addListener(
+        (details) => { onHeaders(details).catch(() => {}); },
+        { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "object", "other", "main_frame", "sub_frame"] },
+        ["responseHeaders"],
+      );
+    }
     api.tabs.onUpdated?.addListener((tabId, change) => {
       if (change.status === "loading") forget(tabId).catch(() => {});
     });

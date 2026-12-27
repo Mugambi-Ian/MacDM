@@ -28,7 +28,7 @@ private let simpleJob = #"{"url":"https://example.com/file.zip"}"#
         #expect(draft.url.absoluteString == "https://example.com/file.zip")
         #expect(draft.resolvedURL?.host() == "cdn.example.com")
         #expect(draft.name == "file.zip")
-        #expect(!draft.explicitName)
+        #expect(draft.explicitName)
         #expect(draft.request.referer?.absoluteString == "https://example.com/page")
         #expect(draft.request.userAgent == "Mozilla/5.0 Test")
         #expect(draft.request.headers == [HTTPHeader(name: "X-Example", value: "1")])

@@ -1,9 +1,8 @@
 import Foundation
 import MacDMModels
 
-/// The queue as the app sees it: the public interface of `QueueController`, plus `probe` and
-/// `inspect`, which the Add sheet needs and which the adapter forwards to the engine and the media
-/// downloader.
+/// The queue as the app sees it: the public interface of `QueueController`, plus `probe`, which the
+/// Add sheet needs and which the adapter forwards to the engine.
 protocol QueueFacade: Sendable {
     /// Each call returns an independent stream that begins with every loaded job and a summary.
     func events() async -> AsyncStream<QueueEvent>
@@ -30,16 +29,11 @@ protocol QueueFacade: Sendable {
     func settingsDidChange() async
 
     func probe(_ request: JobRequest) async throws -> ProbeResult
-    /// What a video stream offers. Throws `EngineError`, for a protected or live stream too.
-    func inspect(_ url: URL, context: RequestContext, secrets: JobSecrets) async throws -> MediaManifest
     /// A browser takes a download back: false when it stays because it has begun.
     func withdraw(_ id: Job.ID) async -> Bool
 }
 
 extension QueueFacade {
     func takeLaunchNotices() async -> [LaunchNotice] { [] }
-    func inspect(_ url: URL, context: RequestContext, secrets: JobSecrets) async throws -> MediaManifest {
-        throw EngineError.manifestInvalid("Video streams need the real queue.")
-    }
     func withdraw(_ id: Job.ID) async -> Bool { false }
 }

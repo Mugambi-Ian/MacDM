@@ -70,7 +70,7 @@ export const SETTINGS = {
 };
 
 // `server` values: a status number, "down", or "hang". The bodies are those of the app's server.
-export function makeWorld({ stored = {}, downloads = true, server = {}, settings = SETTINGS, links = [], session = {} } = {}) {
+export function makeWorld({ stored = {}, downloads = true, server = {}, settings = SETTINGS, links = [], session = {}, mediaDetection } = {}) {
   const log = [];
   const requests = [];
   const badges = [];
@@ -152,6 +152,7 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
   let ids = 0;
   const randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
   const platform = createPlatform(api, { userAgent: "TestAgent/1.0" });
+  if (mediaDetection !== undefined) platform.mediaDetection = mediaDetection;
   const background = createBackground({ platform, fetch, ...clock, randomUUID });
   background.start();
   const message = (body, sender = {}) =>

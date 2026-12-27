@@ -1,4 +1,5 @@
 import Foundation
+import MacDMModels
 import Synchronization
 
 /// Keeps the Mac from idle sleep (spec/04 section 5). Calls that change nothing are ignored.
@@ -35,4 +36,5 @@ struct QueueEnvironment: Sendable {
     var now: @Sendable () -> Date = { Date.now }
     var calendar: @Sendable () -> Calendar = { Calendar.current }
     var sleep: any SleepPreventing = ProcessActivity()
+    var streamingVideo = Features.streamingVideo
 }

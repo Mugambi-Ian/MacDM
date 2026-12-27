@@ -49,6 +49,9 @@ final class LiveApp {
     private let guardLog = LoopbackGuard.Log()
     private(set) var model: AppModel!
     private(set) var stack: CoreStack!
+    /// Set before `launch()`, to move the queue's and the feeds' time by hand.
+    var time = StackTime()
+    private(set) var hub: CaptureHub!
 
     var paths: AppPaths { temporary.paths }
     var blocked: [String] { guardLog.violations }
@@ -62,17 +65,30 @@ final class LiveApp {
         let prompts = OwnerPrompts()
         let stack = CoreStack(
             paths: paths, secrets: FileSecretStore(paths: paths), actions: actions, prompts: prompts,
-            conditions: QuietConditions(),
+            conditions: QuietConditions(), feedConditions: QuietConditions(),
             sessionFactory: SessionFactory { [guardLog] configuration, delegate, queue in
                 LoopbackGuard.install(in: configuration, log: guardLog)
                 return URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
-            })
+            },
+            time: time)
         self.stack = stack
         model = AppModel(
             services: AppServices(queue: LiveQueue(stack: stack), settings: stack.settings, stack: stack, prompts: prompts,
                                   initialSettings: Settings(paths: paths)),
             defaults: nil, system: system)
         await model.start()
+    }
+
+    /// The capture server, on a free port, and the feeds.
+    func startServices() async throws -> TestBrowser {
+        // Never the usual port: an installed MacDM may be listening on it.
+        model.updateSettings { $0.captureAPIPort = 0 }
+        let hub = CaptureHub(bringForward: {})
+        hub.modelDidStart(model)
+        self.hub = hub
+        await model.startServices(hub: hub)
+        let control = try #require(model.live?.control)
+        return TestBrowser(port: try #require(await control.status().port), token: try await control.token())
     }
 
     func quit() async {
@@ -82,6 +98,12 @@ final class LiveApp {
     }
 
     // MARK: Looking
+
+    /// The one job there is.
+    func only() throws -> Job.ID {
+        #expect(model.boxes.count == 1)
+        return try #require(model.boxes.keys.first)
+    }
 
     func job(_ id: Job.ID) -> Job? { model.boxes[id]?.row.job }
     func status(_ id: Job.ID) -> JobStatus? { job(id)?.status }
@@ -116,6 +138,43 @@ final class LiveApp {
 
     func waitFor(_ status: JobStatus, _ id: Job.ID, sourceLocation: SourceLocation = #_sourceLocation) async {
         await wait(sourceLocation: sourceLocation) { self.status(id) == status }
+    }
+}
+
+/// The extension's side of the capture server.
+struct TestBrowser {
+    let port: Int
+    let token: String
+    var name = "Chrome"
+
+    struct Answer {
+        var status: Int
+        var body: [String: Any]
+        func ids(_ key: String) -> [Job.ID] { (body[key] as? [String] ?? []).compactMap(UUID.init(uuidString:)) }
+    }
+
+    @discardableResult
+    func send(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> Answer {
+        var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(port)/v1/\(path)")))
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(name, forHTTPHeaderField: "X-MacDM-Browser")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return Answer(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: object ?? [:])
+    }
+
+    func capture(_ url: URL, request: UUID? = nil, confirm: Bool = false, _ more: [String: Any] = [:]) async throws -> Answer {
+        var body: [String: Any] = ["jobs": [more.merging(["url": url.absoluteString]) { first, _ in first }],
+                                   "confirm": confirm, "browser": name]
+        if let request { body["request"] = request.uuidString }
+        return try await send("POST", "jobs", body)
     }
 }
 

@@ -1,4 +1,39 @@
+import MacDMModels
 import SwiftUI
+
+enum SettingsTab: CaseIterable {
+    case general, downloads, speed, capture, notifications, afterDownload, video, hyperDM, advanced
+
+    static var shown: [SettingsTab] { allCases.filter { $0 != .video || Features.streamingVideo } }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .general: "General"
+        case .downloads: "Downloads"
+        case .speed: "Speed & Schedule"
+        case .capture: "Capture"
+        case .notifications: "Notifications"
+        case .afterDownload: "After Download"
+        case .video: "Video"
+        case .hyperDM: "HyperDM"
+        case .advanced: "Advanced"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .downloads: "bolt"
+        case .speed: "calendar.badge.clock"
+        case .capture: "link"
+        case .notifications: "bell"
+        case .afterDownload: "checkmark.seal"
+        case .video: "play.rectangle"
+        case .hyperDM: "square.and.arrow.down.on.square"
+        case .advanced: "wrench.and.screwdriver"
+        }
+    }
+}
 
 /// The Settings window (spec/05 section 10).
 struct SettingsView: View {
@@ -6,16 +41,24 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
-            Tab("General", systemImage: "gearshape") { GeneralSettingsView(model: model) }
-            Tab("Downloads", systemImage: "bolt") { DownloadsSettingsView(model: model) }
-            Tab("Speed & Schedule", systemImage: "calendar.badge.clock") { SpeedScheduleSettingsView(model: model) }
-            Tab("Capture", systemImage: "link") { CaptureSettingsView(model: model, control: CaptureSettingsServices.control) }
-            Tab("Notifications", systemImage: "bell") { NotificationSettingsView(model: model) }
-            Tab("After Download", systemImage: "checkmark.seal") { AfterDownloadSettingsView() }
-            Tab("Video", systemImage: "play.rectangle") { VideoSettingsView() }
-            Tab("HyperDM", systemImage: "square.and.arrow.down.on.square") { HyperDMSettingsView(model: model) }
-            Tab("Advanced", systemImage: "wrench.and.screwdriver") { AdvancedSettingsView(model: model) }
+            ForEach(SettingsTab.shown, id: \.self) { tab in
+                Tab(tab.title, systemImage: tab.symbol) { content(tab) }
+            }
         }
         .frame(width: 660, height: 500)
+    }
+
+    @ViewBuilder private func content(_ tab: SettingsTab) -> some View {
+        switch tab {
+        case .general: GeneralSettingsView(model: model)
+        case .downloads: DownloadsSettingsView(model: model)
+        case .speed: SpeedScheduleSettingsView(model: model)
+        case .capture: CaptureSettingsView(model: model, control: CaptureSettingsServices.control)
+        case .notifications: NotificationSettingsView(model: model)
+        case .afterDownload: AfterDownloadSettingsView()
+        case .video: VideoSettingsView()
+        case .hyperDM: HyperDMSettingsView(model: model)
+        case .advanced: AdvancedSettingsView(model: model)
+        }
     }
 }

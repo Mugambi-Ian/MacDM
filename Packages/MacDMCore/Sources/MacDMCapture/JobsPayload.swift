@@ -4,7 +4,7 @@ import MacDMModels
 /// The body of `POST /jobs` (spec/07 section 2.1), checked and turned into drafts. All or nothing:
 /// one unacceptable job refuses the request.
 struct JobsPayload: Sendable {
-    enum Failure: Error, Equatable { case malformed, tooLarge }
+    enum Failure: Error, Equatable { case malformed, tooLarge, streamingUnavailable }
 
     static let maximumJobs = 200
     static let maximumString = 8 * 1024
@@ -58,6 +58,7 @@ struct JobsPayload: Sendable {
 
         let kind = job.kind ?? "http"
         guard ["http", "hls", "dash", "torrent"].contains(kind) else { throw .malformed }
+        if kind == "hls" || kind == "dash", !Features.streamingVideo { throw .streamingUnavailable }
         let isTorrent = kind == "torrent"
         let (url, urlAuthorization) = try link(job.url, allowsMagnet: isTorrent).separatingUserInfo()
 
@@ -71,6 +72,9 @@ struct JobsPayload: Sendable {
         }
         // Browsers may suggest a relative path. Only its last part is a name.
         draft.name = job.filename?.split(separator: "/").last.map { FileName.sanitise(String($0)) }
+        // The browser has already weighed the page's and the server's names. The link's own, which the
+        // engine would find, is often worse.
+        draft.explicitName = draft.name != nil
         // Browsers report an unknown size as -1.
         draft.expectedSize = job.size.flatMap { $0 >= 0 ? $0 : nil }
         draft.request.userAgent = try headerValue(job.userAgent)

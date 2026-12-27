@@ -113,7 +113,6 @@ targets:
           - MacDMQueue
           - MacDMCapture
           - MacDMFeeds
-          - MacDMMedia
           - MacDMTestSupport
     settings:
       base:

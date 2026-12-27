@@ -309,6 +309,8 @@ public actor CaptureServer {
             payload = try JobsPayload(body)
         } catch .tooLarge {
             return .error(413, "tooLarge")
+        } catch .streamingUnavailable {
+            return .error(400, "streamingUnavailable")
         } catch {
             return .error(400, "malformed")
         }

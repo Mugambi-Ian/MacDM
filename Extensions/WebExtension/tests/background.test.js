@@ -291,11 +291,11 @@ test("media: recorded only when enabled, badge counts direct video, cleared on n
   const headers = (type) => [{ name: "content-type", value: type }, { name: "content-length", value: "9000000" }];
   const seen = (world, url, type) =>
     world.background.onHeaders({ tabId: 7, url, responseHeaders: headers(type) });
-  const off = makeWorld();
+  const off = makeWorld({ mediaDetection: true });
   await seen(off, "https://h.test/v.mp4", "video/mp4");
   equal((await off.message({ type: "popupState", tabId: 7 })).media, []);
 
-  const world = makeWorld({ stored: { detectMedia: true } });
+  const world = makeWorld({ stored: { detectMedia: true }, mediaDetection: true });
   await seen(world, "https://h.test/v.mp4", "video/mp4");
   await seen(world, "https://h.test/list.m3u8", "application/x-mpegURL");
   equal(world.badges.pop(), { tabId: 7, text: "1" });
@@ -309,6 +309,22 @@ test("media: recorded only when enabled, badge counts direct video, cleared on n
   world.api.tabs.onUpdated.listeners[0](7, { status: "loading" });
   await flush();
   equal((await world.message({ type: "popupState", tabId: 7 })).media, []);
+});
+
+test("media detection is switched off and hidden, whatever was stored", async () => {
+  for (const downloads of [true, false]) {
+    const world = makeWorld({ stored: { detectMedia: true, interceptClicks: false }, downloads });
+    equal(world.api.webRequest.onHeadersReceived.listeners.length, 0);
+    await world.background.onHeaders({
+      tabId: 7, url: "https://h.test/v.mp4",
+      responseHeaders: [{ name: "content-type", value: "video/mp4" }, { name: "content-length", value: "9000000" }],
+    });
+    equal((await world.message({ type: "popupState", tabId: 7 })).media, []);
+    equal((await world.message({ type: "snapshot" }, { tab: { id: 7 }, url: "https://h.test/" })).scanMedia, false);
+    await world.background.syncContentScript();
+    equal(world.scripts.length, 0);
+  }
+  ok(/<label id="detectMedia-row" hidden>/.test(readFile("../options.html")));
 });
 
 test("popup: connection states and the site switch", async () => {
