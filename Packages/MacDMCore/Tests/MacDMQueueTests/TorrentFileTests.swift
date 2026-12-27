@@ -196,3 +196,5 @@ private func completed(_ number: Int = 1) -> Job {
         try await h.queue.createTorrent(recipe, output: folder.url.appending(path: "none/t5.torrent"))
     }
 }
+
+// MARK: A seed that is only about to begin

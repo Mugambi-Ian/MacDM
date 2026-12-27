@@ -75,6 +75,8 @@ struct TrackerError: Error, Equatable {
         for part in parts.sorted(by: { $0.count > $1.count }) where part.count >= 4 && !harmless.contains(part.lowercased()) {
             text = text.replacingOccurrences(of: part, with: "\u{2026}", options: .caseInsensitive)
         }
+        // An address in it can be another one of this tracker's, with secrets that are not known here.
+        guard !text.contains("://") else { return TrackerError("The tracker refused the request.") }
         return TrackerError(String(text.prefix(Self.maximumLength)))
     }
 }

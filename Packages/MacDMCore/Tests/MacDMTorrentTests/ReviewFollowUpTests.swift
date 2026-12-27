@@ -30,6 +30,18 @@ private func record(_ job: Job, _ fixture: TorrentFixture, path: URL, wanted: [B
     try TorrentFiles(paths: folder.paths).saveResume(resume, for: hash)
 }
 
+private let pair = TorrentFixture.multiple("pair", [.init(["a.bin"], size: 300_000, seed: 1), .init(["b.bin"], size: 200_000, seed: 2)],
+                                           pieceLength: 65_536, trackers: nowhere)
+
+private func flip(_ path: String, at offset: UInt64) throws {
+    let file = try FileHandle(forUpdating: URL(filePath: path))
+    try file.seek(toOffset: offset)
+    let byte = try #require(try file.read(upToCount: 1)?.first)
+    try file.seek(toOffset: offset)
+    try file.write(contentsOf: Data([byte ^ 1]))
+    try file.close()
+}
+
 private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
 @Suite(.serialized) struct ReviewFollowUpTests {
@@ -232,7 +244,7 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         }
         #expect(await said("Unregistered torrent: do not announce so often") == "Unregistered torrent: do not announce so often")
         #expect(await said("Passkey 0123456789ABCDEF is banned") == "Passkey \u{2026} is banned")
-        #expect(await said("See http://help.invalid/?k=S3cret%2BKey or S3cret+Key") == "See http://help.invalid/?k=\u{2026} or \u{2026}")
+        #expect(await said("Key S3cret%2BKey or S3cret+Key") == "Key \u{2026} or \u{2026}")
         #expect(await said(String(repeating: "x", count: 195) + "0123456789abcdef")?.contains("01234") == false)
         #expect(await said(String(repeating: "x", count: 500))?.count == 200)
     }
@@ -368,4 +380,12 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         for host in ["1.1.1.1", "5.0.0.1", "1.2.4.0"] { #expect(!blocks(host), "\(host)") }
         #expect(list.rangeCount == 5 && list.ignoredLines == 0)
     }
+
+    // MARK: Commands while a torrent opens
+
+    // MARK: Missing or damaged
+
+    // MARK: Add Peer and Ban Peer
+
+    // MARK: Files of others, and the proxy
 }
