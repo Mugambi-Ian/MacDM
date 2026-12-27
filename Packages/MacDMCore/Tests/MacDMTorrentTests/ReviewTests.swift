@@ -1,0 +1,143 @@
+import Foundation
+import MacDMModels
+import MacDMStore
+import MacDMTestSupport
+import Synchronization
+import Testing
+@testable import MacDMTorrent
+
+// Defects found by the review of the torrent client (docs/review-torrent.md). Each test failed before its fix.
+
+private let nowhere = [["http://127.0.0.1:9/a"]]
+private let blockSize = 16_384
+
+private func payload(_ words: Int...) -> Data { words.reduce(Data()) { $0 + ScriptedPeer.word(UInt32($1)) } }
+
+/// The other end of a connection without a network: what the client writes is kept, and is only taken
+/// from it when the test says so.
+private final class PlayedStream: ByteStream {
+    private struct State {
+        var incoming = Data()
+        var isAtEnd = false
+        var reader: (minimum: Int, maximum: Int, done: @Sendable (Data, Bool) -> Void)?
+        var written = Data()
+        var unfinished: [@Sendable (Bool) -> Void] = []
+        var isClosed = false
+    }
+
+    let remote: PeerAddress
+    let transport = TorrentProgress.PeerRow.Transport.tcp
+    let takesWrites: Bool
+    private let state = Mutex(State())
+
+    init(_ number: Int, takesWrites: Bool = true) {
+        remote = PeerAddress(host: "127.0.0.\(number)", port: 50_000)!
+        self.takesWrites = takesWrites
+    }
+
+    /// Writes that have not been taken.
+    var unfinishedWrites: Int { state.withLock { $0.unfinished.count } }
+    var isClosed: Bool { state.withLock { $0.isClosed } }
+
+    /// The messages so far, without our handshake.
+    var messages: [(id: UInt8, payload: Data)] {
+        var rest = state.withLock { $0.written }.dropFirst(68)
+        var result: [(UInt8, Data)] = []
+        while rest.count >= 4 {
+            let length = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+            guard rest.count >= 4 + length else { break }
+            let body = rest.dropFirst(4).prefix(length)
+            if let id = body.first { result.append((id, Data(body.dropFirst()))) }
+            rest = rest.dropFirst(4 + length)
+        }
+        return result
+    }
+
+    func say(_ data: Data) {
+        state.withLock { $0.incoming += data }
+        deliver()
+    }
+
+    private func deliver() {
+        let ready = state.withLock { state -> (() -> Void)? in
+            guard let reader = state.reader, state.incoming.count >= reader.minimum || state.isClosed else { return nil }
+            state.reader = nil
+            let data = Data(state.incoming.prefix(reader.maximum))
+            state.incoming = Data(state.incoming.dropFirst(data.count))
+            let isClosed = state.isClosed
+            return { reader.done(data, isClosed) }
+        }
+        ready?()
+    }
+
+    func open(_ completion: @escaping @Sendable ((any Error)?) -> Void) { completion(nil) }
+    func read(minimum: Int, maximum: Int, _ completion: @escaping @Sendable (Data, Bool) -> Void) {
+        state.withLock { $0.reader = (minimum, maximum, completion) }
+        deliver()
+    }
+
+    func write(_ data: Data, _ completion: @escaping @Sendable (Bool) -> Void) {
+        state.withLock {
+            $0.written += data
+            if !takesWrites { $0.unfinished.append(completion) }
+        }
+        if takesWrites { completion(true) }
+    }
+
+    func finishWriting() {}
+    func close() {
+        state.withLock { $0.isClosed = true }
+        deliver()
+    }
+}
+
+private extension TorrentSession {
+    func connect(_ stream: PlayedStream, _ fixture: TorrentFixture, reserved: PeerCapabilities = []) {
+        let id = PeerID([UInt8]("-XX0001-played\(1_000 + nextSourceID)xx".utf8))!
+        adopt(stream, PeerHandshake(capabilities: reserved, infoHash: Digest20(fixture.infoHash)!, peerID: id))
+    }
+
+    func peer(_ stream: PlayedStream) -> Peer? { peers.values.first { $0.stream === stream } }
+    func isUnchoked(_ stream: PlayedStream) -> Bool { peer(stream).map { !$0.amChoking } ?? false }
+    func isInterested(_ stream: PlayedStream) -> Bool { peer(stream)?.isInterested ?? false }
+    func waitingUploads(_ stream: PlayedStream) -> Int { peer(stream)?.uploads.count ?? 0 }
+    func markInterested(_ stream: PlayedStream) { peer(stream)?.isInterested = true }
+
+    func pauseWhenFinishing() async {
+        while phase != .finishing { await Task.yield() }
+        await end(.pause)
+    }
+}
+
+/// A client on a clock that stands still, without anybody to talk to.
+private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock(), _ configure: (inout Settings) -> Void = { _ in }) async throws
+    -> (client: TestClient, session: TorrentSession, job: Job, log: EventLog) {
+    let client = try TestClient(clock: clock, configure) { $0.tracker = FakeTracker.peers { [] } }
+    let job = try await client.job(fixture)
+    let log = EventLog(client.client.start(job, resume: false))
+    await eventually { await client.client.torrentSnapshot(job.id)?.phase == .downloading }
+    return (client, try #require(client.client.session(job.id)), job, log)
+}
+
+@Suite(.serialized) struct ReviewTests {
+    // MARK: Hostile peers
+
+    // MARK: Data
+
+}
+
+/// A device on the local network could end the app with one answer.
+@Test func manyInterimAnswersOfARouterAreRead() async {
+    let interim = Data("HTTP/1.1 100 \r\n\r\n".utf8)
+    var data = Data(capacity: HTTPReply.limit)
+    while data.count + interim.count + 40 < HTTPReply.limit { data += interim }
+    data += Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".utf8)
+    let reply = await withCheckedContinuation { continuation in
+        // The stack of a dispatch thread.
+        let thread = Thread { [data] in continuation.resume(returning: HTTPReply.parse(data, isAtEnd: false)) }
+        thread.stackSize = 512 * 1024
+        thread.start()
+    }
+    // Refused or read, but not at the price of the stack.
+    #expect(reply == .invalid || reply == .complete(HTTPReply(status: 200, body: Data("ok".utf8))))
+}
