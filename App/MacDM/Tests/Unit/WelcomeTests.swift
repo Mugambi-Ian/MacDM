@@ -75,6 +75,20 @@ struct WelcomeTests {
         #expect(fixture.model.openWelcome(control: control) == nil)
     }
 
+    @Test func theWelcomeWindowWaitsForAnOpenSheet() async throws {
+        offerHyperDM()
+        let welcome = try open()
+        await goToImport(welcome)
+        // From the menu, while the welcome window is open.
+        fixture.model.showBrowserImport()
+        #expect(fixture.model.browserImport != nil)
+        await welcome.startImport()
+        #expect(hyperDM[\.committed].isEmpty && browsers[\.imported].isEmpty && !welcome.didImport)
+        fixture.model.browserImport = nil
+        await welcome.startImport()
+        #expect(hyperDM[\.committed].count == 1 && browsers[\.imported].count == 1)
+    }
+
     // MARK: Steps
 
     @Test func passingOverEverythingChangesNothing() async throws {
@@ -166,6 +180,19 @@ struct WelcomeTests {
         await work.value
         #expect(welcome.browsers.phase == .ready && fixture.model.welcome == nil)
         #expect(fixture.model.openWelcome(control: control)?.step == .welcome)
+    }
+
+    /// Its copies of the history and of partial files would stay behind.
+    @Test func quittingStopsAnImportAndWaitsForIt() async throws {
+        let welcome = try open()
+        await goToImport(welcome)
+        browsers[\.hangs] = true
+        let work = Task { await welcome.startImport() }
+        await fixture.eventually { welcome.browsers.phase == .importing }
+        await fixture.model.shutDown()
+        #expect(welcome.browsers.phase == .ready && browsers[\.stopped] == 1)
+        welcome.browsers.cancel()
+        await work.value
     }
 
     private func goToImport(_ welcome: WelcomeModel) async {

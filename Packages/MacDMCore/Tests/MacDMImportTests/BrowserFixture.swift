@@ -26,6 +26,7 @@ struct BrowserFixture {
         var tabURL = ""
         var etag = ""
         var lastModified = ""
+        var method = "GET"
     }
 
     static let tables = """
@@ -91,10 +92,10 @@ struct BrowserFixture {
             let id = firstID + Int64(index)
             func place(_ name: String?) -> String { name.map { $0.isEmpty || $0.hasPrefix("/") ? $0 : downloads + "/" + $0 } ?? "" }
             try database.run("""
-                INSERT INTO downloads VALUES (?1,'guid',?2,?3,?4,?5,?6,?7,?8,0,x'',?9,0,0,0,?10,'','',?11,'','GET','','','',?12,?13,'','')
+                INSERT INTO downloads VALUES (?1,'guid',?2,?3,?4,?5,?6,?7,?8,0,x'',?9,0,0,0,?10,'','',?11,'',?14,'','','',?12,?13,'','')
                 """, [.int(id), .text(place(row.current ?? row.target)), .text(place(row.target)), .int(Self.stamp(row.started)), .int(row.received),
                       .int(row.total), .int(row.state.rawValue), .int(row.danger), .int(Self.stamp(row.ended)), .text(row.referrer),
-                      .text(row.tabURL), .text(row.etag), .text(row.lastModified)])
+                      .text(row.tabURL), .text(row.etag), .text(row.lastModified), .text(row.method)])
             for (position, link) in row.links.enumerated() {
                 try database.run("INSERT INTO downloads_url_chains VALUES (?1,?2,?3)", [.int(id), .int(Int64(position)), .text(link)])
             }

@@ -26,6 +26,8 @@ struct HistoryRow {
     var ended: Date?
     var etag: String?
     var lastModified: String?
+    /// Asked for with something other than GET, most often a form.
+    var isFromForm = false
 }
 
 /// Goes through a profile's downloads, the newest first, one at a time.
@@ -61,7 +63,8 @@ struct HistoryReader {
             SELECT state, danger_type, current_path, target_path, received_bytes, total_bytes, start_time, end_time,
                 \(optional("referrer")), \(optional("tab_url")), \(optional("etag")), \(optional("last_modified")),
                 (SELECT url FROM downloads_url_chains AS c WHERE c.id = d.id ORDER BY chain_index DESC LIMIT 1),
-                (SELECT url FROM downloads_url_chains AS c WHERE c.id = d.id ORDER BY chain_index LIMIT 1)
+                (SELECT url FROM downloads_url_chains AS c WHERE c.id = d.id ORDER BY chain_index LIMIT 1),
+                \(optional("http_method"))
             FROM downloads AS d WHERE d.id = ?1
             """)
         for id in ids {
@@ -77,7 +80,8 @@ struct HistoryReader {
                 currentPath: row.text(2, limit: Self.pathLimit), targetPath: row.text(3, limit: Self.pathLimit),
                 received: max(row.integer(4) ?? 0, 0), total: row.integer(5).flatMap { $0 > 0 ? $0 : nil },
                 started: Self.date(row.integer(6)), ended: Self.date(row.integer(7)),
-                etag: row.text(10, limit: Self.textLimit), lastModified: row.text(11, limit: Self.textLimit)))
+                etag: row.text(10, limit: Self.textLimit), lastModified: row.text(11, limit: Self.textLimit),
+                isFromForm: row.text(14, limit: Self.textLimit).map { $0.uppercased() != "GET" } ?? false))
         }
         return Int(clamping: max(rows - Int64(limit), 0))
     }
@@ -109,6 +113,8 @@ public enum BrowserLeftOutReason: String, CaseIterable, Sendable, Codable {
     case dangerous
     /// Made inside the page, a local file, or part of an extension.
     case unsupportedLink
+    /// Its link alone does not bring the same file again.
+    case fromForm
     case alreadyInMacDM
     /// A later entry of the same history has the same file or link.
     case repeated
@@ -147,6 +153,7 @@ struct HistorySorter {
     var now: Date
     private var known: KnownDownloads
     private var seen = Seen()
+    private var places: [String: Bool] = [:]
 
     init(browser: ChromiumBrowser, isRunning: Bool, downloadDirectory: String, forbidden: ForbiddenPlaces, known: KnownDownloads, now: Date) {
         self.browser = browser
@@ -180,11 +187,14 @@ struct HistorySorter {
         var size = row.total
         switch state {
         case .complete:
-            guard let target else { return .leftOut(.unusable) }
+            // The owner can move a finished file to the Trash from the list.
+            guard let target, !isForbidden(target.directory) else { return .leftOut(.unusable) }
             if let present = target.fileSize {
                 kind = .finished
                 // The owner may have changed the file since.
                 size = present
+            } else if target.isTaken {
+                return .leftOut(.unusable)
             } else {
                 kind = .missingFile
                 size = row.total ?? (row.received > 0 ? row.received : nil)
@@ -192,6 +202,8 @@ struct HistorySorter {
         case .inProgress, .interrupted: kind = .unfinished
         case .cancelled, .bug: kind = .cancelled
         }
+
+        if row.isFromForm, kind == .unfinished || kind == .cancelled { return .leftOut(.fromForm) }
 
         // The same download, by the size the browser recorded or the one the file has now.
         let address = Fingerprint(url.absoluteString)
@@ -212,6 +224,14 @@ struct HistorySorter {
         let partial = kind == .unfinished ? BrowserPartial.find(row, size: size, now: now) : nil
         let maker = maker
         return .item(HistoryItem(kind: kind, partial: partial) { maker.job(for: row, kind: kind, url: url, size: size, target: target) })
+    }
+
+    /// Most of a history is in a few folders, so each is looked at once.
+    private mutating func isForbidden(_ directory: String) -> Bool {
+        if let known = places[directory] { return known }
+        let result = forbidden.contains(directory)
+        if places.count < 10_000 { places[directory] = result }
+        return result
     }
 
     private var maker: JobMaker { JobMaker(browser: browser, downloadDirectory: downloadDirectory, forbidden: forbidden, now: now) }
@@ -283,6 +303,12 @@ struct HistorySorter {
         var fileSize: Int64? {
             var info = stat()
             return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? info.st_size : nil
+        }
+
+        /// Something is there, whatever it is.
+        var isTaken: Bool {
+            var info = stat()
+            return lstat(path, &info) == 0
         }
     }
 }

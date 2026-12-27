@@ -2620,6 +2620,9 @@
     "Runs whatever the queue limits say. Pausing it, or stopping to seed, turns this off." : {
 
     },
+    "Sent for with a form, so the link alone does not bring it" : {
+
+    },
     "SHA-256" : {
 
     },

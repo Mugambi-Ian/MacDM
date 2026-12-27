@@ -176,6 +176,12 @@ public actor BrowserImporter {
         var job: Job
         var partial: Result<BrowserPartial.Candidate, AdoptionRefusal>?
         var browser: ChromiumBrowser
+
+        var isComplete: Bool { kind == .finished || kind == .missingFile }
+        /// By its link alone: two downloads can have been meant for one place.
+        func isFetched(by known: KnownDownloads) -> Bool {
+            job.primaryURL.map { known.contains(path: nil, link: Fingerprint($0.absoluteString), sizes: [job.totalBytes]) } ?? false
+        }
     }
 
     /// Adds what was selected. When it is cancelled, or fails, nothing has been added and no copy of a
@@ -184,6 +190,8 @@ public actor BrowserImporter {
                                 progress: @Sendable (BrowserImportProgress) -> Void = { _ in }) async throws -> BrowserImportSummary {
         let existing = await environment.existingJobs()
         var known = KnownDownloads(existing)
+        /// Of the profiles read so far. A finished download takes the place of one that is not.
+        var unfinished = KnownDownloads([])
         var summary = BrowserImportSummary()
         var items: [Entry] = []
 
@@ -209,8 +217,13 @@ public actor BrowserImporter {
                 continue
             }
             // The next profile may list the same downloads.
-            for item in found { known.add(item.job) }
+            let count = items.count + found.count
+            found.removeAll { !$0.isComplete && $0.isFetched(by: unfinished) }
+            let complete = KnownDownloads(found.filter(\.isComplete).map(\.job))
+            items.removeAll { !$0.isComplete && $0.isFetched(by: complete) }
+            for item in found { if item.isComplete { known.add(item.job) } else { unfinished.add(item.job) } }
             items += found
+            if items.count < count { summary.leftOut[.alreadyInMacDM, default: 0] += count - items.count }
         }
 
         // In the order they were started.

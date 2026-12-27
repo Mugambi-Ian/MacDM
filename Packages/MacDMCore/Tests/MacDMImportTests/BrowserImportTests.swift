@@ -163,6 +163,47 @@ extension RecordingInserter {
                                        for: URL(string: "https://a.example/x")!)?.absoluteString == "https://b.example/")
     }
 
+    /// Asking for its address again would get another answer, saved under the file's name.
+    @Test func whatAFormFetchedIsNotFetchedAgain() async throws {
+        try fixture.writeFile("done.pdf")
+        try fixture.addChrome([
+            .init(links: link("export"), target: "done.pdf", method: "POST"),
+            .init(state: .interrupted, links: link("export"), target: "half.pdf", total: 2_000, method: "POST"),
+            .init(state: .cancelled, links: link("export"), target: "stopped.pdf", total: 3_000, method: "post"),
+            .init(state: .cancelled, links: link("plain"), target: "plain.pdf", method: ""),
+        ])
+        let harness = Harness(fixture)
+        let summary = try await harness.importAll()
+        #expect(summary.imported == [.finished: 1, .cancelled: 1])
+        #expect(Set(await harness.inserter.jobs.map(\.name)) == ["done.pdf", "plain.pdf"])
+    }
+
+    /// "Move to Trash" acts on the path of a finished download.
+    @Test func finishedEntriesNeverPointIntoABrowserOrMacDM() async throws {
+        try fixture.addBrowser(.chrome, profiles: ["Default": "A"])
+        let own = BrowserFixture.path(fixture.paths.dataDirectory) + "/jobs.json"
+        try Data("{}".utf8).write(to: URL(filePath: own))
+        let alias = fixture.downloads + "/alias"
+        try FileManager.default.createSymbolicLink(atPath: alias, withDestinationPath: BrowserFixture.path(fixture.root(.chrome)))
+        try fixture.write([
+            .init(links: link("1"), target: BrowserFixture.path(fixture.history(.chrome))), .init(links: link("2"), target: own),
+            .init(links: link("3"), target: alias + "/Local State"),
+            .init(links: link("4"), target: BrowserFixture.path(fixture.root(.brave)) + "/gone.crx"),
+        ], to: fixture.history(.chrome))
+        let harness = Harness(fixture)
+        let summary = try await harness.importAll()
+        #expect(summary.imported.isEmpty && summary.leftOut == [.unusable: 4])
+        #expect(await harness.inserter.jobs.isEmpty)
+    }
+
+    @Test func aFolderInPlaceOfTheFileIsNotTheDownload() async throws {
+        try FileManager.default.createDirectory(atPath: fixture.downloads + "/photos", withIntermediateDirectories: true)
+        try fixture.addChrome([.init(links: link("photos"), target: "photos")])
+        let harness = Harness(fixture)
+        #expect(try await harness.importAll().leftOut == [.unusable: 1])
+        #expect(await harness.inserter.jobs.isEmpty)
+    }
+
     // MARK: Repeats
 
     @Test func aSecondImportAddsNothing() async throws {
@@ -222,6 +263,19 @@ extension RecordingInserter {
         #expect(summary.imported == [.finished: 1, .unfinished: 2] && summary.leftOut == [.repeated: 3, .alreadyInMacDM: 1])
         #expect(await harness.inserter.job("a.zip")?.primaryURL?.lastPathComponent == "new", "the newest entry counts")
         #expect(await harness.inserter.job("t (1)") != nil)
+    }
+
+    /// Whichever profile is read first, a file that is there is not fetched again.
+    @Test(arguments: [("Default", "Profile 1"), ("Profile 1", "Default")])
+    func aFileFinishedInOneProfileIsNotFetchedForAnother(finished: String, stopped: String) async throws {
+        try fixture.writeFile("a.zip")
+        try fixture.addBrowser(.chrome, profiles: ["Default": "A", "Profile 1": "B"])
+        try fixture.write([.init(links: link("a.zip"), target: "a.zip")], to: fixture.history(.chrome, finished))
+        try fixture.write([.init(state: .cancelled, links: link("a.zip"), target: "a.zip")], to: fixture.history(.chrome, stopped))
+        let harness = Harness(fixture)
+        let summary = try await harness.importAll()
+        #expect(summary.imported == [.finished: 1] && summary.leftOut == [.alreadyInMacDM: 1])
+        #expect(await harness.inserter.jobs.map(\.status) == [.completed])
     }
 
     // MARK: Continuing

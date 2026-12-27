@@ -93,6 +93,12 @@ final class BrowserImportSession: Identifiable {
         phase = scan == nil ? .idle : .ready
     }
 
+    /// When quitting: also waits until the copies that were made are gone.
+    func stop() async {
+        cancel()
+        await work?.value
+    }
+
     private func perform(_ busy: Phase, _ body: @escaping @Sendable (@escaping @Sendable (BrowserImportProgress) -> Void) async throws
         -> @MainActor @Sendable (BrowserImportSession) -> Void) async {
         run += 1
@@ -192,6 +198,7 @@ enum BrowserImportWording {
         switch reason {
         case .dangerous: String(localized: "The browser warned about the file and it was not kept")
         case .unsupportedLink: String(localized: "Made by a page or an extension, without a web link")
+        case .fromForm: String(localized: "Sent for with a form, so the link alone does not bring it")
         case .alreadyInMacDM: String(localized: "Already in MacDM")
         case .repeated: String(localized: "Listed more than once")
         case .stillDownloading: String(localized: "Still downloading in the browser")

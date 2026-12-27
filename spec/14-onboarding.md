@@ -26,15 +26,15 @@ Browsers: Google Chrome, Chromium, Brave, Microsoft Edge, Arc, Vivaldi. The scan
 | Interrupted, or in progress while the browser is closed | Paused |
 | Cancelled | Paused, from the beginning |
 
-Always left out, with a count and a reason: files the browser warned about and the owner did not keep (an unknown danger number counts as dangerous); links that are not `http` or `https`; what MacDM has already (the same path, or the same link and size); repeats within the list; entries still downloading while the browser is open; incomplete entries; and what is beyond the limits (200,000 entries read for each profile, 20,000 added in one import, the newest first).
+Always left out, with a count and a reason: files the browser warned about and the owner did not keep (an unknown danger number counts as dangerous); links that are not `http` or `https`; unfinished and cancelled entries that a form fetched (`http_method` is not GET), since their link alone brings something else; what MacDM has already (the same path, or the same link and size); repeats within the list; entries still downloading while the browser is open; incomplete entries, and finished ones with a folder or a link where the file was; and what is beyond the limits (200,000 entries read for each profile, 20,000 added in one import, the newest first).
 
-User names and passwords in links are dropped. The referrer is cut to the site for another site, and left out from `https` to `http`. A folder inside a browser's data or MacDM's own is replaced by the download folder.
+User names and passwords in links are dropped. The referrer is cut to the site for another site, and left out from `https` to `http`. For unfinished entries a folder inside a browser's data or MacDM's own is replaced by the download folder; finished entries there are left out, since the list can move a finished file to the Trash.
 
 **Partial files.** Continued only when all of this holds: a regular file ending in `.crdownload`, whose length is exactly the bytes the browser recorded; the full size is known; more than 1 MiB is there; it has not changed for some seconds; and there is a strong `ETag` or a `Last-Modified`. The file is cloned or copied, the last part is dropped as in spec/03, and the engine's validators reject a file that has changed on the server. Otherwise the download starts from the beginning, and the result says why. A browser that fetches one file over several connections leaves gaps; its file is longer than the bytes recorded, so it is not continued.
 
 **Problems** belong to one profile and do not stop the others: no history, busy (a change half written, which only the browser may undo), damaged, unknown format, too large, too slow, unreadable. A lock that the browser holds does not matter.
 
-Stopping an import adds nothing and removes the copies already made.
+Stopping an import, or quitting MacDM, adds nothing and removes the copies already made.
 
 ## 3. Welcome window
 
