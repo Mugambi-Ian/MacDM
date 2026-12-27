@@ -59,13 +59,17 @@ final class OtherAppImportSession {
     var canImport: Bool { phase == .ready && chosen.contains { !$0.counts.isEmpty } }
     func count(_ kind: OtherAppDownloadKind) -> Int { chosen.reduce(0) { $0 + ($1.counts[kind] ?? 0) } }
 
-    func startImport() async {
-        guard canImport else { return }
+    /// False when it was stopped, also when that came too late to undo it.
+    @discardableResult
+    func startImport() async -> Bool {
+        guard canImport else { return true }
+        let current = run + 1
         let apps = Set(chosen.map(\.app))
         await perform(.importing) { [importer] progress in
             let summary = try await importer.importDownloads(from: apps, progress: progress)
             return { $0.phase = .finished(summary) }
         }
+        return run == current
     }
 
     /// Stops what is going on. Nothing has been added by an import that did not finish.

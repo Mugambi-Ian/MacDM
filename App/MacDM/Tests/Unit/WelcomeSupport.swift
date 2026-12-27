@@ -86,6 +86,8 @@ final class FakeOtherApps: OtherAppImporting {
         /// Waits here until it is cancelled.
         var hangs = false
         var progress: [OtherAppProgress] = []
+        /// Stopping comes too late: it waits until it is cancelled and imports all the same.
+        var isLate = false
         var stopped = 0
         var imported: [Set<OtherApp>] = []
     }
@@ -114,6 +116,7 @@ final class FakeOtherApps: OtherAppImporting {
     }
     func importDownloads(from apps: Set<OtherApp>, progress: @escaping @Sendable (OtherAppProgress) -> Void) async throws -> OtherAppImportSummary {
         self[\.imported].append(apps)
+        if self[\.isLate] { try? await Task.sleep(for: .seconds(3_600)) }
         try await pass(progress)
         return self[\.summary]
     }

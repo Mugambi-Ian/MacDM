@@ -168,6 +168,19 @@ struct WelcomeTests {
         #expect(otherApps[\.stopped] == 1 && browsers[\.imported].isEmpty && welcome.action == .startImport)
     }
 
+    @Test func stoppingTooLateStillStopsTheRest() async throws {
+        otherApps[\.scan] = OtherAppSamples.scan
+        otherApps[\.summary] = OtherAppSamples.summary
+        otherApps[\.isLate] = true
+        let welcome = try open()
+        await goToImport(welcome)
+        let work = Task { await welcome.startImport() }
+        await fixture.eventually { welcome.managers.apps.phase == .importing && !otherApps[\.imported].isEmpty }
+        welcome.stopImport()
+        await work.value
+        #expect(welcome.managers.apps.phase == .finished(OtherAppSamples.summary) && browsers[\.imported].isEmpty)
+    }
+
     @Test func quittingDuringHyperDMsImportStartsNoOther() async throws {
         offerHyperDM()
         otherApps[\.scan] = OtherAppSamples.scan

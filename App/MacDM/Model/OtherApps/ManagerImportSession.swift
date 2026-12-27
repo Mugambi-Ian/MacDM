@@ -55,8 +55,7 @@ final class ManagerImportSession: Identifiable {
         if wantsHyperDM { await hyperDM?.commit() }
         guard !isClosed else { return false }
         guard apps.canImport else { return true }
-        await apps.startImport()
-        return apps.phase != .ready && !isClosed
+        return await apps.startImport() && !isClosed
     }
 
     func close() {
