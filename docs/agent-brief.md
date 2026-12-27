@@ -35,6 +35,16 @@ worktrees. Stay inside the files your work package owns.
    not call `waitUntilExit` from async code (use the termination handler). A runaway test in WP2
    forked for several minutes; do not repeat it.
 
+8. **Temporary files.** Several agents share this Mac and may share a scratch folder. Create your own
+   uniquely named folder with `mktemp -d` for logs, probes and throwaway programs, and delete only
+   what is inside it. Never run a wildcard delete in a folder you did not create.
+9. **Settings are saved only through `SettingsStoring.update { }`** (read, change, write as one
+   step). There is no `save`. A closure passed to it or to `AppModel.updateSettings` may run more
+   than once, so create ids and dates outside it.
+10. **Timing limits in tests must not depend on how busy the Mac is.** Other agents are building
+   and testing at the same time and the load is often high. Use the injected clock; where real
+   time is unavoidable, leave a wide margin.
+
 ## Contracts are frozen
 
 `MacDMModels` and every public signature created in WP0 are frozen. Implement the bodies marked
