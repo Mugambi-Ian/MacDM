@@ -1,0 +1,339 @@
+import Foundation
+
+/// Whoever supplies blocks: a connected peer, or later a web seed, which has every piece and is
+/// never choked. The picker knows sources only by this number.
+typealias SourceID = Int
+
+/// What a selection strategy may know about a piece.
+struct PieceCandidate: Sendable {
+    var piece: Int
+    /// -1, 0, 1: the highest of the wanted files it touches.
+    var priority: Int
+    /// Connected sources that have it.
+    var availability: Int
+}
+
+/// Decides which new piece to start. Rarest first now; sequential and first/last-piece-first later.
+protocol PieceSelecting: Sendable {
+    /// `candidates` is not empty; none is started yet and the source has all of them.
+    /// Returns one of their piece numbers.
+    func select(from candidates: [PieceCandidate], verifiedCount: Int) -> Int
+}
+
+/// Highest priority first; the first 4 pieces at random, then the rarest, ties at random.
+struct RarestFirst: PieceSelecting {
+    static let randomPieces = 4
+
+    func select(from candidates: [PieceCandidate], verifiedCount: Int) -> Int {
+        let isRandom = verifiedCount < Self.randomPieces
+        var best = candidates[0]
+        var ties = 1
+        for candidate in candidates.dropFirst() {
+            if candidate.priority != best.priority {
+                guard candidate.priority > best.priority else { continue }
+            } else if isRandom || candidate.availability == best.availability {
+                // Each of the ties ends up chosen with the same probability.
+                ties += 1
+                if Int.random(in: 0..<ties) == 0 { best = candidate }
+                continue
+            } else {
+                guard candidate.availability < best.availability else { continue }
+            }
+            best = candidate
+            ties = 1
+        }
+        return best.piece
+    }
+}
+
+/// Tracks every piece and block that is still missing and hands out requests (spec/13 section 6.6).
+/// Buffers received blocks until their piece is complete, within a limit.
+struct PiecePicker {
+    private struct Block {
+        var data: Data?
+        /// From whom `data` came.
+        var supplier: SourceID?
+        var requested: [SourceID] = []
+    }
+
+    private struct Partial {
+        var blocks: [Block]
+        var missing: Int
+        /// Blocks neither received nor requested.
+        var open: Int
+        let order: Int
+        let size: Int
+        /// After a failed check the piece comes from a single source, so that its result says who lied.
+        var isExclusive: Bool
+        var owner: SourceID?
+    }
+
+    struct CompletedPiece: Sendable {
+        var piece: Int
+        var parts: [Data]
+        var suppliers: [SourceID]
+    }
+
+    enum Received {
+        /// Not asked for, or already there.
+        case unwanted
+        /// Sources that were asked for the same block and should be told not to send it.
+        case accepted(cancel: [SourceID], completed: CompletedPiece?)
+    }
+
+    private let geometry: PieceGeometry
+    var strategy: any PieceSelecting
+    /// Bytes of started pieces that may be in memory, including those being checked and written.
+    let cacheLimit: Int
+
+    /// On disk and right.
+    private(set) var verified: Bitfield
+    /// nil: not wanted.
+    private var priorities: [Int?]
+    private var availability: [Int]
+    /// Sources that have everything are counted once instead of in every piece.
+    private var completeSources = 0
+    private var partials: [Int: Partial] = [:]
+    /// Complete and being checked or written.
+    private var settling: Set<Int> = []
+    /// Wanted, not verified, not started.
+    private var waiting: Set<Int> = []
+    private var exclusive: Set<Int> = []
+    /// Never ask these sources for the piece again.
+    private var excluded: [Int: Set<SourceID>] = [:]
+    private var cachedBytes = 0
+    private var counter = 0
+    /// Sum of `open` over `partials`.
+    private var openBlocks = 0
+
+    init(geometry: PieceGeometry, verified: Bitfield, priorities: [Int?], strategy: any PieceSelecting = RarestFirst(),
+         cacheLimit: Int = 128 * 1024 * 1024) {
+        self.geometry = geometry
+        self.verified = verified
+        self.priorities = priorities
+        self.strategy = strategy
+        self.cacheLimit = cacheLimit
+        availability = [Int](repeating: 0, count: geometry.pieceCount)
+        waiting = Set((0..<geometry.pieceCount).filter { priorities[$0] != nil && !verified[$0] })
+    }
+
+    // MARK: State
+
+    var isComplete: Bool { waiting.isEmpty && partials.isEmpty && settling.isEmpty }
+    func isNeeded(_ piece: Int) -> Bool { geometry.isValid(piece) && priorities[piece] != nil && !verified[piece] }
+    var startedPieces: [Int] { Array(partials.keys) }
+    /// Bytes received for pieces that are not complete.
+    var bufferedBytes: Int { cachedBytes }
+
+    /// Whether a source with these pieces has something this torrent still needs.
+    func needsAny(of have: Bitfield) -> Bool {
+        guard have.hasAny(notIn: verified) else { return false }
+        if have.isComplete { return !isComplete }
+        return waiting.contains { have[$0] } || partials.keys.contains { have[$0] } || settling.contains { have[$0] }
+    }
+
+    /// Copies among the sources: whole ones, plus the share of pieces that have one more.
+    func distributedCopies() -> Double {
+        guard let least = availability.min() else { return 0 }
+        let more = availability.count { $0 > least }
+        return Double(completeSources + least) + Double(more) / Double(availability.count)
+    }
+
+    /// Received blocks of a started piece, for the progress map.
+    func receivedBytes(of piece: Int) -> Int {
+        partials[piece]?.blocks.reduce(0) { $0 + ($1.data?.count ?? 0) } ?? 0
+    }
+
+    // MARK: Sources
+
+    mutating func addSource(_ have: Bitfield) {
+        if have.isComplete { completeSources += 1 } else { for piece in have.indexes { availability[piece] += 1 } }
+    }
+
+    /// The source has gained `piece`; `have` already includes it.
+    mutating func sourceGained(_ piece: Int, _ have: Bitfield) {
+        if have.isComplete {
+            for index in have.indexes where index != piece { availability[index] -= 1 }
+            completeSources += 1
+        } else {
+            availability[piece] += 1
+        }
+    }
+
+    mutating func removeSource(_ source: SourceID, _ have: Bitfield) {
+        if have.isComplete { completeSources -= 1 } else { for piece in have.indexes { availability[piece] -= 1 } }
+        releaseAll(of: source)
+        for piece in Array(excluded.keys) { excluded[piece]?.remove(source) }
+        // A started piece that nobody can finish must not hold memory that others need.
+        guard cachedBytes >= cacheLimit / 2, completeSources == 0 else { return }
+        for piece in Array(partials.keys) where availability[piece] == 0 { restart(piece) }
+    }
+
+    // MARK: Requests
+
+    /// Up to `count` blocks for this source to fetch.
+    mutating func pick(for source: SourceID, have: Bitfield, count: Int) -> [BlockRequest] {
+        var result: [BlockRequest] = []
+        guard count > 0 else { return result }
+        if openBlocks > 0 {
+            // Finish what is started: highest priority, then oldest.
+            let started = partials.filter { $0.value.open > 0 && have[$0.key] && mayUse($0.key, source) }
+                .sorted { a, b in
+                    let (first, second) = (priorities[a.key] ?? -1, priorities[b.key] ?? -1)
+                    return first != second ? first > second : a.value.order < b.value.order
+                }
+            for (piece, _) in started {
+                take(from: piece, source, count, &result)
+                if result.count >= count { return result }
+            }
+        }
+        while result.count < count, let piece = startPiece(for: source, have) { take(from: piece, source, count, &result) }
+        if result.count < count, openBlocks == 0, waiting.isEmpty { endGame(source, have, count, &result) }
+        return result
+    }
+
+    private func mayUse(_ piece: Int, _ source: SourceID) -> Bool {
+        if excluded[piece]?.contains(source) == true { return false }
+        guard let partial = partials[piece], partial.isExclusive, let owner = partial.owner else { return true }
+        return owner == source
+    }
+
+    private mutating func startPiece(for source: SourceID, _ have: Bitfield) -> Int? {
+        guard !waiting.isEmpty else { return nil }
+        var candidates: [PieceCandidate] = []
+        for piece in waiting where have[piece] && excluded[piece]?.contains(source) != true {
+            guard cachedBytes == 0 || cachedBytes + geometry.size(of: piece) <= cacheLimit else { return nil }
+            candidates.append(PieceCandidate(piece: piece, priority: priorities[piece] ?? 0, availability: availability[piece]))
+        }
+        guard !candidates.isEmpty else { return nil }
+        let piece = strategy.select(from: candidates, verifiedCount: verified.setCount)
+        guard waiting.remove(piece) != nil else { return nil }
+        let count = geometry.blockCount(of: piece)
+        counter += 1
+        partials[piece] = Partial(blocks: [Block](repeating: Block(), count: count), missing: count, open: count, order: counter,
+                                  size: geometry.size(of: piece), isExclusive: exclusive.contains(piece), owner: nil)
+        openBlocks += count
+        cachedBytes += geometry.size(of: piece)
+        return piece
+    }
+
+    private mutating func take(from piece: Int, _ source: SourceID, _ count: Int, _ result: inout [BlockRequest]) {
+        guard var partial = partials.removeValue(forKey: piece) else { return }
+        for index in partial.blocks.indices where result.count < count && partial.open > 0 {
+            guard partial.blocks[index].data == nil, partial.blocks[index].requested.isEmpty else { continue }
+            partial.blocks[index].requested = [source]
+            partial.open -= 1
+            openBlocks -= 1
+            if partial.isExclusive { partial.owner = source }
+            result.append(request(piece, index))
+        }
+        partials[piece] = partial
+    }
+
+    /// Every missing block has been requested: ask this source for some of them as well.
+    private mutating func endGame(_ source: SourceID, _ have: Bitfield, _ count: Int, _ result: inout [BlockRequest]) {
+        for piece in partials.keys.sorted() where have[piece] && mayUse(piece, source) && partials[piece]?.isExclusive == false {
+            for index in partials[piece]!.blocks.indices {
+                guard result.count < count else { return }
+                let block = partials[piece]!.blocks[index]
+                guard block.data == nil, !block.requested.contains(source), block.requested.count < 4 else { continue }
+                partials[piece]!.blocks[index].requested.append(source)
+                result.append(request(piece, index))
+            }
+        }
+    }
+
+    private func request(_ piece: Int, _ block: Int) -> BlockRequest {
+        BlockRequest(piece: piece, offset: block * PieceGeometry.blockSize, length: geometry.blockSize(of: piece, block))
+    }
+
+    /// The source will not deliver this block.
+    mutating func release(_ request: BlockRequest, of source: SourceID) {
+        let index = request.offset / PieceGeometry.blockSize
+        guard var partial = partials.removeValue(forKey: request.piece) else { return }
+        defer { partials[request.piece] = partial }
+        guard partial.blocks.indices.contains(index), let place = partial.blocks[index].requested.firstIndex(of: source) else { return }
+        partial.blocks[index].requested.remove(at: place)
+        if partial.blocks[index].requested.isEmpty, partial.blocks[index].data == nil {
+            partial.open += 1
+            openBlocks += 1
+        }
+    }
+
+    /// The source is choking, stalled, or gone: everything it was asked for goes to others.
+    mutating func releaseAll(of source: SourceID) {
+        // An exclusive piece starts again, because mixed sources would prove nothing.
+        for piece in partials.filter({ $0.value.isExclusive && $0.value.owner == source }).keys { restart(piece) }
+        for (piece, partial) in partials {
+            for (index, block) in partial.blocks.enumerated() where block.requested.contains(source) {
+                release(request(piece, index), of: source)
+            }
+        }
+    }
+
+    /// Takes a block. The caller has checked that the source was asked for it.
+    mutating func receive(_ block: BlockRequest, _ data: Data, from source: SourceID) -> Received {
+        let index = block.offset / PieceGeometry.blockSize
+        guard geometry.contains(block), block.offset % PieceGeometry.blockSize == 0, data.count == block.length,
+              data.count == geometry.blockSize(of: block.piece, index), var partial = partials.removeValue(forKey: block.piece)
+        else { return .unwanted }
+        guard partial.blocks[index].data == nil, !partial.isExclusive || partial.owner == source else {
+            partials[block.piece] = partial
+            return .unwanted
+        }
+        if partial.blocks[index].requested.isEmpty {
+            partial.open -= 1
+            openBlocks -= 1
+        }
+        let others = partial.blocks[index].requested.filter { $0 != source }
+        partial.blocks[index] = Block(data: data, supplier: source)
+        partial.missing -= 1
+        guard partial.missing == 0 else {
+            partials[block.piece] = partial
+            return .accepted(cancel: others, completed: nil)
+        }
+        settling.insert(block.piece)
+        return .accepted(cancel: others, completed: CompletedPiece(
+            piece: block.piece, parts: partial.blocks.compactMap(\.data), suppliers: partial.blocks.compactMap(\.supplier)))
+    }
+
+    // MARK: Results
+
+    /// The piece was right and is on disk.
+    mutating func pieceVerified(_ piece: Int) {
+        guard settling.remove(piece) != nil else { return }
+        cachedBytes -= geometry.size(of: piece)
+        verified[piece] = true
+        exclusive.remove(piece)
+        excluded[piece] = nil
+    }
+
+    /// The piece was wrong. It is fetched again from one source, and not from `excluding`.
+    mutating func pieceFailed(_ piece: Int, excluding source: SourceID?) {
+        guard settling.remove(piece) != nil else { return }
+        cachedBytes -= geometry.size(of: piece)
+        exclusive.insert(piece)
+        if let source { excluded[piece, default: []].insert(source) }
+        if priorities[piece] != nil { waiting.insert(piece) }
+    }
+
+    /// Forgets the blocks of a started piece.
+    private mutating func restart(_ piece: Int) {
+        guard let partial = partials.removeValue(forKey: piece) else { return }
+        openBlocks -= partial.open
+        cachedBytes -= partial.size
+        if priorities[piece] != nil { waiting.insert(piece) }
+    }
+
+    /// Applies a new selection. Pieces no longer wanted are dropped, also when partly fetched;
+    /// returns those, so that their requests can be cancelled.
+    mutating func setPriorities(_ new: [Int?]) -> Set<Int> {
+        priorities = new
+        waiting = Set((0..<geometry.pieceCount).filter {
+            new[$0] != nil && !verified[$0] && partials[$0] == nil && !settling.contains($0)
+        })
+        let dropped = partials.keys.filter { new[$0] == nil }
+        for piece in dropped { restart(piece) }
+        return Set(dropped)
+    }
+}

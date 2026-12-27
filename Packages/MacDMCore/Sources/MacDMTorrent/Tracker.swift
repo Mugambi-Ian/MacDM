@@ -1,0 +1,194 @@
+import Foundation
+
+enum AnnounceEvent: UInt32, Sendable, Equatable {
+    // Raw values from BEP 15.
+    case none = 0, completed = 1, started = 2, stopped = 3
+
+    var httpValue: String? {
+        switch self {
+        case .none: nil
+        case .completed: "completed"
+        case .started: "started"
+        case .stopped: "stopped"
+        }
+    }
+}
+
+struct AnnounceRequest: Sendable, Equatable {
+    var infoHash: Digest20
+    var peerID: PeerID
+    /// Where peers can reach us.
+    var port: UInt16
+    var uploaded: Int64
+    var downloaded: Int64
+    var left: Int64
+    var event: AnnounceEvent
+    /// Lets the tracker recognise us after our address changes.
+    var key: UInt32
+    var wanted = 80
+}
+
+struct AnnounceResponse: Sendable, Equatable {
+    static let maximumPeers = 1_000
+    /// Seconds.
+    var interval: Int64
+    var minimumInterval: Int64?
+    var peers: [PeerAddress]
+    var seeds: Int?
+    var leechers: Int?
+}
+
+/// Never contains the tracker's address, which can carry a passkey.
+struct TrackerError: Error, Equatable {
+    var message: String
+    init(_ message: String) { self.message = message }
+
+    /// What a tracker says about a failure is shown to the owner, so it is cut and cleaned, and
+    /// left out when it quotes an address.
+    init(fromTracker text: String) {
+        let clean = String(text.unicodeScalars.filter { $0.properties.generalCategory != .control }.prefix(200).map(Character.init))
+        message = clean.isEmpty || clean.contains("://") ? "The tracker refused the request." : clean
+    }
+}
+
+protocol TrackerAnnouncing: Sendable {
+    /// Throws a `TrackerError` or `CancellationError`.
+    func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse
+}
+
+/// Picks HTTP or UDP by scheme, and asks the network policy first.
+struct TrackerClient: TrackerAnnouncing {
+    let http: HTTPTracker
+    let udp: UDPTracker
+    let policy: NetworkPolicy
+
+    init(session configuration: @Sendable (URLSessionConfiguration) -> Void, policy: NetworkPolicy, time: TimeSource, userAgent: String) {
+        http = HTTPTracker(configure: configuration, policy: policy, userAgent: userAgent)
+        udp = UDPTracker(time: time, loopbackOnly: policy.loopbackOnly)
+        self.policy = policy
+    }
+
+    func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse {
+        guard let parts = URLComponents(string: address), let host = parts.host, !host.isEmpty else {
+            throw TrackerError("The tracker's address is not valid.")
+        }
+        let bare = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+        guard policy.allowsHost(bare) else { throw TrackerError("The tracker's address is not allowed.") }
+        switch parts.scheme?.lowercased() {
+        case "http", "https": return try await http.announce(request, to: address)
+        case "udp":
+            guard let port = parts.port.flatMap({ UInt16(exactly: $0) }), port != 0 else { throw TrackerError("The tracker's address has no port.") }
+            return try await udp.announce(request, host: bare, port: port)
+        default: throw TrackerError("The tracker's address is not supported.")
+        }
+    }
+}
+
+/// BEP 3, with compact peers (BEP 23, BEP 7).
+final class HTTPTracker: Sendable {
+    static let responseLimit = 1024 * 1024
+
+    private let session: URLSession
+
+    init(configure: @Sendable (URLSessionConfiguration) -> Void, policy: NetworkPolicy, userAgent: String) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 30
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpAdditionalHeaders = ["User-Agent": userAgent]
+        configure(configuration)
+        session = URLSession(configuration: configuration, delegate: RedirectRules(policy: policy), delegateQueue: nil)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    /// Redirects stay within http and https.
+    private final class RedirectRules: NSObject, URLSessionTaskDelegate {
+        let policy: NetworkPolicy
+        init(policy: NetworkPolicy) { self.policy = policy }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(),
+                  policy.allowsHost(host)
+            else { return nil }
+            return request
+        }
+    }
+
+    /// Adds the parameters by hand: `info_hash` is raw bytes, and the query the address already has
+    /// (a passkey, perhaps) must stay as it is.
+    static func url(_ request: AnnounceRequest, _ address: String) -> URL? {
+        func escape(_ bytes: Data) -> String {
+            bytes.map { byte in
+                switch byte {
+                case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                     UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "~"):
+                    String(UnicodeScalar(byte))
+                default: String(format: "%%%02X", byte)
+                }
+            }.joined()
+        }
+        var query = "info_hash=\(escape(request.infoHash.bytes))&peer_id=\(escape(request.peerID.bytes))"
+            + "&port=\(request.port)&uploaded=\(request.uploaded)&downloaded=\(request.downloaded)&left=\(request.left)"
+            + "&compact=1&numwant=\(request.wanted)&key=\(String(format: "%08X", request.key))"
+        if let event = request.event.httpValue { query += "&event=\(event)" }
+        let base = address.prefix { $0 != "#" }
+        return URL(string: base + (base.contains("?") ? "&" : "?") + query)
+    }
+
+    func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse {
+        guard let url = Self.url(request, address) else { throw TrackerError("The tracker's address is not valid.") }
+        var body = Data()
+        let status: Int
+        do {
+            let (bytes, response) = try await session.bytes(from: url)
+            guard let response = response as? HTTPURLResponse else { throw TrackerError("The tracker sent an invalid response.") }
+            status = response.statusCode
+            guard response.expectedContentLength <= Self.responseLimit else { throw TrackerError("The tracker's response is too large.") }
+            for try await byte in bytes {
+                body.append(byte)
+                guard body.count <= Self.responseLimit else { throw TrackerError("The tracker's response is too large.") }
+            }
+        } catch let error as TrackerError {
+            throw error
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            // `localizedDescription` can name the address.
+            throw TrackerError((error as? URLError)?.code == .timedOut ? "The tracker did not answer in time." : "The tracker could not be reached.")
+        }
+        // A failure reason may come with any status.
+        if let answer = try? Self.parse(body) { return try answer.get() }
+        throw TrackerError(status == 200 ? "The tracker sent an invalid response." : "The tracker answered with error \(status).")
+    }
+
+    /// Throws when the body is not a tracker's answer at all.
+    static func parse(_ body: Data) throws -> Result<AnnounceResponse, TrackerError> {
+        let value = try BencodeDecoder.decode(body, limit: responseLimit)
+        guard value.dictionaryValue != nil else { throw BencodeError.notADictionary }
+        if let reason = value["failure reason"]?.bytesValue {
+            return .failure(TrackerError(fromTracker: String(decoding: reason, as: UTF8.self)))
+        }
+        guard let interval = value["interval"]?.integerValue else { throw BencodeError.unexpectedByte }
+        var peers: [PeerAddress] = []
+        switch value["peers"] {
+        case .bytes(let compact): peers = PeerAddress.compact(compact, isIPv6: false, limit: AnnounceResponse.maximumPeers)
+        case .list(let list):
+            peers = list.prefix(AnnounceResponse.maximumPeers).compactMap { entry in
+                guard let host = entry["ip"]?.stringValue, let port = entry["port"]?.integerValue.flatMap({ UInt16(exactly: $0) }), port != 0
+                else { return nil }
+                return PeerAddress(host: host, port: port)
+            }
+        default: break
+        }
+        if let compact = value["peers6"]?.bytesValue {
+            peers += PeerAddress.compact(compact, isIPv6: true, limit: AnnounceResponse.maximumPeers)
+        }
+        func count(_ key: String) -> Int? { value[key]?.integerValue.flatMap { $0 >= 0 ? Int($0) : nil } }
+        return .success(AnnounceResponse(interval: interval, minimumInterval: value["min interval"]?.integerValue, peers: peers,
+                                         seeds: count("complete"), leechers: count("incomplete")))
+    }
+}

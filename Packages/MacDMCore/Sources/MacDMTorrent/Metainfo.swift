@@ -1,0 +1,220 @@
+import Foundation
+import MacDMModels
+
+/// A parsed `.torrent` file. Everything in it has been checked (spec/13 sections 4 and 5).
+struct Metainfo: Sendable, Equatable {
+    struct File: Sendable, Equatable {
+        /// Sanitised, relative to the torrent's folder. Empty for padding.
+        var path: [String]
+        var length: Int64
+        /// Position in the torrent's byte stream.
+        var offset: Int64
+        /// Padding (BEP 47) and symbolic links: never written to disk, read as zeros.
+        var isPadding: Bool
+    }
+
+    static let maximumTotal: Int64 = 1 << 40
+    static let maximumFiles = 100_000
+    static let maximumPathBytes = 1_024
+    static let pieceLengths: ClosedRange<Int64> = (16 * 1024)...(64 * 1024 * 1024)
+    private static let maximumAddresses = 100
+    private static let maximumAddressLength = 2_048
+
+    let infoHash: InfoHash
+    /// The `info` value exactly as received.
+    let rawInfo: Data
+    let name: String
+    let isSingleFile: Bool
+    let pieceLength: Int64
+    let pieceHashes: [Digest20]
+    let files: [File]
+    let totalLength: Int64
+    let isPrivate: Bool
+    let trackers: [[String]]
+    let webSeeds: [String]
+
+    var pieceCount: Int { pieceHashes.count }
+
+    /// Parses a `.torrent` file. Throws `.invalidTorrent`, `.unsafePath`, or `.v2Unsupported`.
+    init(torrentFile data: Data) throws(EngineError) {
+        let top: (values: [Data: Bencode], ranges: [Data: Range<Int>])
+        do {
+            top = try BencodeDecoder.decodeDictionary(data, limit: BencodeDecoder.metainfoLimit)
+        } catch {
+            throw .invalidTorrent("bencode: \(error)")
+        }
+        let key = Data("info".utf8)
+        guard let info = top.values[key], let range = top.ranges[key] else { throw .invalidTorrent("no info dictionary") }
+        let start = data.startIndex
+        let raw = Data(data[(start + range.lowerBound)..<(start + range.upperBound)])
+        let values = Bencode.dictionary(top.values)
+        try self.init(info: info, raw: raw, trackers: Self.trackers(values), webSeeds: Self.webSeeds(values["url-list"]))
+    }
+
+    /// For metadata fetched from peers (BEP 9). The caller compares `infoHash` with the one it wanted.
+    init(rawInfo: Data, trackers: [[String]], webSeeds: [String]) throws(EngineError) {
+        let info: Bencode
+        do {
+            info = try BencodeDecoder.decode(rawInfo, limit: BencodeDecoder.metainfoLimit)
+        } catch {
+            throw .invalidTorrent("bencode: \(error)")
+        }
+        try self.init(info: info, raw: rawInfo, trackers: Self.cleanTiers(trackers), webSeeds: webSeeds)
+    }
+
+    private init(info: Bencode, raw: Data, trackers: [[String]], webSeeds: [String]) throws(EngineError) {
+        guard info.dictionaryValue != nil else { throw .invalidTorrent("info is not a dictionary") }
+        guard let pieces = info["pieces"]?.bytesValue else {
+            if info["meta version"]?.integerValue == 2 { throw .v2Unsupported }
+            throw .invalidTorrent("no piece hashes")
+        }
+        guard let pieceLength = info["piece length"]?.integerValue, Self.pieceLengths.contains(pieceLength),
+              pieceLength.nonzeroBitCount == 1
+        else { throw .invalidTorrent("piece length") }
+        guard let rawName = (info["name.utf-8"] ?? info["name"])?.bytesValue else { throw .invalidTorrent("no name") }
+        name = try Self.component(rawName)
+
+        var files: [File] = []
+        switch (info["length"], info["files"]) {
+        case (let length?, nil):
+            guard let length = length.integerValue, length > 0, length <= Self.maximumTotal else { throw .invalidTorrent("length") }
+            files = [File(path: [name], length: length, offset: 0, isPadding: false)]
+            totalLength = length
+            isSingleFile = true
+        case (nil, let list?):
+            guard let list = list.listValue, !list.isEmpty else { throw .invalidTorrent("files") }
+            guard list.count <= Self.maximumFiles else { throw .unsafePath }
+            var offset: Int64 = 0
+            files.reserveCapacity(list.count)
+            for entry in list {
+                guard let length = entry["length"]?.integerValue, length >= 0, length <= Self.maximumTotal - offset
+                else { throw .invalidTorrent("file length") }
+                let attributes = entry["attr"]?.bytesValue ?? Data()
+                let isPadding = attributes.contains(UInt8(ascii: "p")) || attributes.contains(UInt8(ascii: "l"))
+                files.append(File(path: isPadding ? [] : try Self.path(entry, root: name), length: length,
+                                  offset: offset, isPadding: isPadding))
+                offset += length
+            }
+            guard offset > 0, files.contains(where: { !$0.isPadding }) else { throw .invalidTorrent("no content") }
+            try Self.checkCollisions(files)
+            totalLength = offset
+            isSingleFile = false
+        default:
+            throw .invalidTorrent("needs either length or files")
+        }
+
+        let (whole, rest) = totalLength.quotientAndRemainder(dividingBy: pieceLength)
+        guard pieces.count % 20 == 0, Int64(pieces.count / 20) == whole + (rest > 0 ? 1 : 0)
+        else { throw .invalidTorrent("piece hashes do not match the size") }
+        pieceHashes = stride(from: pieces.startIndex, to: pieces.endIndex, by: 20).compactMap { Digest20(pieces[$0..<($0 + 20)]) }
+
+        self.files = files
+        self.pieceLength = pieceLength
+        self.trackers = trackers
+        self.webSeeds = webSeeds
+        isPrivate = info["private"]?.integerValue == 1
+        rawInfo = raw
+        infoHash = InfoHash(v1: Digest20(sha1: raw))
+    }
+
+    /// A `.torrent` file with the same `info` bytes.
+    func torrentFile() -> Data {
+        var output = Data("d".utf8)
+        func append(_ key: String, _ value: Data) {
+            output.append(Bencode.string(key).encoded())
+            output.append(value)
+        }
+        // Keys in sorted order.
+        if let first = trackers.first?.first {
+            append("announce", Bencode.string(first).encoded())
+            append("announce-list", Bencode.list(trackers.map { .list($0.map(Bencode.string)) }).encoded())
+        }
+        append("info", rawInfo)
+        if !webSeeds.isEmpty { append("url-list", Bencode.list(webSeeds.map(Bencode.string)).encoded()) }
+        output.append(UInt8(ascii: "e"))
+        return output
+    }
+
+    /// Indexes into `files` of what the owner sees, in the order of `TorrentState.files`.
+    var visibleFiles: [Int] { files.indices.filter { !files[$0].isPadding } }
+
+    func state(magnet: String? = nil) -> TorrentState {
+        TorrentState(infoHash: infoHash.hex, magnet: magnet, metadataComplete: true, pieceLength: pieceLength,
+                     pieceCount: pieceCount, isPrivate: isPrivate,
+                     files: visibleFiles.map { TorrentFile(path: files[$0].path, length: files[$0].length) },
+                     trackers: trackers, webSeeds: webSeeds)
+    }
+
+    // MARK: Paths
+
+    private static func component(_ bytes: Data) throws(EngineError) -> String {
+        // Text that is not UTF-8 gets replacement characters; two files that then look alike are refused.
+        let text = String(decoding: bytes, as: UTF8.self)
+        guard !text.isEmpty, text != ".", text != "..", !text.hasPrefix("/"), bytes.count <= maximumPathBytes else { throw .unsafePath }
+        let name = FileName.sanitise(text)
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0) else { throw .unsafePath }
+        return name
+    }
+
+    private static func path(_ entry: Bencode, root: String) throws(EngineError) -> [String] {
+        guard let parts = (entry["path.utf-8"] ?? entry["path"])?.listValue else { throw .invalidTorrent("file path") }
+        guard !parts.isEmpty, parts.count <= maximumPathBytes / 2 else { throw .unsafePath }
+        var result: [String] = []
+        for part in parts {
+            guard let bytes = part.bytesValue else { throw .invalidTorrent("file path") }
+            result.append(try component(bytes))
+        }
+        guard result.reduce(root.utf8.count, { $0 + 1 + $1.utf8.count }) <= maximumPathBytes else { throw .unsafePath }
+        return result
+    }
+
+    /// Two files at one path, or a file where another needs a folder. Compares as loosely as any
+    /// macOS volume format does.
+    private static func checkCollisions(_ files: [File]) throws(EngineError) {
+        var fileKeys: Set<String> = []
+        var folderKeys: Set<String> = []
+        for file in files where !file.isPadding {
+            let parts = file.path.map { $0.uppercased().lowercased().precomposedStringWithCanonicalMapping }
+            guard fileKeys.insert(parts.joined(separator: "/")).inserted else { throw .unsafePath }
+            for depth in 1..<max(parts.count, 1) { folderKeys.insert(parts[..<depth].joined(separator: "/")) }
+        }
+        guard fileKeys.isDisjoint(with: folderKeys) else { throw .unsafePath }
+    }
+
+    // MARK: Addresses
+
+    /// `http`, `https`, and `udp` only.
+    static func isTracker(_ address: String) -> Bool { isAddress(address, schemes: ["http", "https", "udp"]) }
+
+    private static func isAddress(_ address: String, schemes: Set<String>) -> Bool {
+        guard address.utf8.count <= maximumAddressLength, let parts = URLComponents(string: address),
+              let scheme = parts.scheme?.lowercased(), let host = parts.host, !host.isEmpty
+        else { return false }
+        return schemes.contains(scheme)
+    }
+
+    private static func trackers(_ top: Bencode) -> [[String]] {
+        let tiers = (top["announce-list"]?.listValue ?? []).map { ($0.listValue ?? []).compactMap(\.stringValue) }
+        let clean = cleanTiers(tiers)
+        return clean.isEmpty ? cleanTiers([[top["announce"]?.stringValue].compactMap { $0 }]) : clean
+    }
+
+    /// Drops what cannot be used and what is repeated.
+    static func cleanTiers(_ tiers: [[String]]) -> [[String]] {
+        var seen: Set<String> = []
+        return tiers.map { tier in
+            tier.filter { isTracker($0) && seen.count < maximumAddresses && seen.insert($0).inserted }
+        }.filter { !$0.isEmpty }
+    }
+
+    private static func webSeeds(_ value: Bencode?) -> [String] {
+        cleanWebSeeds(value?.stringValue.map { [$0] } ?? (value?.listValue ?? []).compactMap(\.stringValue))
+    }
+
+    static func cleanWebSeeds(_ addresses: [String]) -> [String] {
+        var seen: Set<String> = []
+        return addresses.filter {
+            seen.count < maximumAddresses && isAddress($0, schemes: ["http", "https"]) && seen.insert($0).inserted
+        }
+    }
+}

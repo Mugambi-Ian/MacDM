@@ -1,0 +1,307 @@
+import Foundation
+import MacDMModels
+import Synchronization
+
+/// What the torrent client needs from the app.
+public struct TorrentEnvironment: Sendable {
+    public var paths: AppPaths
+    public var settings: @Sendable () -> Settings
+    public var clock: any Clock<Duration>
+    public var network: NetworkPolicy
+    /// Adjusts the session used for HTTP trackers. Tests add the loopback guard.
+    public var configureSession: @Sendable (URLSessionConfiguration) -> Void
+    /// The HTTP engine's global bucket, so that both kinds of download share one limit. nil: the
+    /// client keeps its own, set with `setLimits`.
+    public var sharedDownloadLimiter: (any TransferLimiting)?
+
+    // Where later features plug in.
+    var extensions: [@Sendable () -> any PeerExtension] = []
+    var metadataFetcher: (@Sendable () -> any MetadataFetching)?
+    var peerSources: [any PeerSourcing] = []
+    var capabilities: PeerCapabilities = [.extensionProtocol, .dht]
+    var strategy: @Sendable (Job) -> any PieceSelecting = { _ in RarestFirst() }
+    /// nil: TCP.
+    var connector: (any StreamConnecting)?
+    /// nil: HTTP and UDP.
+    var tracker: (any TrackerAnnouncing)?
+
+    public init(paths: AppPaths, settings: @escaping @Sendable () -> Settings, network: NetworkPolicy,
+                clock: any Clock<Duration> = ContinuousClock(),
+                configureSession: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in },
+                sharedDownloadLimiter: (any TransferLimiting)? = nil) {
+        self.paths = paths
+        self.settings = settings
+        self.network = network
+        self.clock = clock
+        self.configureSession = configureSession
+        self.sharedDownloadLimiter = sharedDownloadLimiter
+    }
+}
+
+/// MacDM's BitTorrent client (spec/13).
+public final class TorrentClient: TorrentDownloading {
+    private struct Entry {
+        let session: TorrentSession
+        let download: TokenBucket
+        var partialPath: String?
+    }
+
+    private struct State {
+        var entries: [Job.ID: Entry] = [:]
+        /// Sessions that are saying goodbye to their trackers.
+        var ending: [Job.ID: TorrentSession] = [:]
+        var jobLimits: [Job.ID: Int64] = [:]
+        var port: PortStatus
+        var isShutDown = false
+        var hasWarnedAboutPort = false
+    }
+
+    private let environment: TorrentEnvironment
+    private let time: TimeSource
+    private let files: TorrentFiles
+    private let budget: ConnectionBudget
+    private let globalDownload: TokenBucket
+    private let globalUpload: TokenBucket
+    private let connector: any StreamConnecting
+    private let tracker: any TrackerAnnouncing
+    private let state: Mutex<State>
+    private let listener: PeerListener
+    /// The UDP side of the torrent port. Closed until a handler registers.
+    let udp: UDPPort
+
+    public init(environment: TorrentEnvironment) {
+        self.environment = environment
+        let settings = environment.settings()
+        let time = TimeSource.make(environment.clock)
+        self.time = time
+        files = TorrentFiles(paths: environment.paths)
+        budget = ConnectionBudget(maximum: settings.torrentMaxPeersTotal)
+        globalDownload = TokenBucket(time: time)
+        globalUpload = TokenBucket(rate: settings.torrentUploadLimit, time: time)
+        let networkQueue = DispatchQueue(label: "local.macdm.torrent.network")
+        connector = environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue)
+        tracker = environment.tracker ?? TrackerClient(session: environment.configureSession, policy: environment.network, time: time,
+                                                       userAgent: settings.userAgent)
+        state = Mutex(State(port: PortStatus(configured: Self.port(settings))))
+        udp = UDPPort(policy: environment.network)
+        let route = RouteBox()
+        listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue) { hash, stream, handshake in
+            route.client.withLock { $0.value }?.route(hash, stream, handshake) ?? false
+        }
+        route.client.withLock { $0.value = self }
+    }
+
+    /// Lets the listener, which the client owns, find the client.
+    private final class RouteBox: Sendable {
+        struct Weak { weak var value: TorrentClient? }
+        let client = Mutex(Weak())
+    }
+
+    private static func port(_ settings: Settings) -> UInt16 { UInt16(exactly: settings.torrentPort) ?? 0 }
+
+    // MARK: TorrentDownloading
+
+    public func inspect(_ input: TorrentInput) async throws -> TorrentPreview {
+        switch input {
+        case .file(let data):
+            let metainfo = try Metainfo(torrentFile: data)
+            do { try files.saveMetainfo(data, for: metainfo.infoHash) } catch {
+                throw EngineError.diskError(errno: (error as? POSIXError)?.code.rawValue ?? EIO)
+            }
+            let state = metainfo.state()
+            return TorrentPreview(name: metainfo.name, sourceURL: files.metainfoURL(metainfo.infoHash), totalBytes: state.wantedBytes, state: state)
+        case .magnet(let text):
+            let link = try MagnetLink(text)
+            let uri = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: uri) else { throw EngineError.invalidTorrent("magnet link") }
+            return TorrentPreview(name: link.displayName ?? link.infoHash.hex, sourceURL: url, totalBytes: nil, state: link.state(uri: uri))
+        }
+    }
+
+    public func start(_ job: Job, resume: Bool) -> AsyncStream<JobEvent> {
+        let (stream, output) = AsyncStream<JobEvent>.makeStream()
+        func refuse(_ error: EngineError) -> AsyncStream<JobEvent> {
+            output.yield(.failed(error, nil))
+            output.finish()
+            return stream
+        }
+        guard let hash = job.torrent.flatMap({ Digest20(hex: $0.infoHash) }).map({ InfoHash(v1: $0) }) else {
+            return refuse(.invalidTorrent("The job has no info-hash."))
+        }
+        let settings = environment.settings()
+        let download = TokenBucket(time: time)
+        let limits = self.limits(settings, download)
+
+        enum Outcome { case start(TorrentSession, previous: TorrentSession?), attach(TorrentSession), refuse(EngineError) }
+        let outcome: Outcome = state.withLock { state in
+            guard !state.isShutDown else { return .refuse(.jobAlreadyRunning) }
+            if let entry = state.entries[job.id] { return job.status == .completed ? .attach(entry.session) : .refuse(.jobAlreadyRunning) }
+            guard !state.entries.values.contains(where: { $0.session.infoHash == hash }) else { return .refuse(.jobAlreadyRunning) }
+            download.setRate(state.jobLimits[job.id] ?? job.speedLimit)
+            let session = makeSession(job, hash, resume, settings, limits, output)
+            state.entries[job.id] = Entry(session: session, download: download)
+            return .start(session, previous: state.ending[job.id])
+        }
+        switch outcome {
+        case .refuse(let error): return refuse(error)
+        case .start(let session, let previous):
+            Task {
+                // Its last words must not reach the trackers after our first.
+                await previous?.ended()
+                await session.run()
+            }
+        case .attach(let session):
+            Task {
+                if await session.attach(job, output) { return }
+                // It is ending on its own: seed with a new session, which decides from what was saved.
+                await session.end(.pause)
+                for await event in start(job, resume: resume) { output.yield(event) }
+                output.finish()
+            }
+        }
+        return stream
+    }
+
+    public func pause(_ id: Job.ID) async { await session(id)?.end(.pause) }
+
+    public func cancel(_ id: Job.ID, deleteFiles: Bool) async {
+        if let session = session(id) { return await session.end(.cancel(deleteFiles: deleteFiles)) }
+        await state.withLock { $0.ending[id] }?.ended()
+        guard deleteFiles, let resume = files.allResumes().first(where: { $0.jobID == id }), let digest = Digest20(hex: resume.infoHash)
+        else { return }
+        let hash = InfoHash(v1: digest)
+        if !resume.isComplete, resume.path.hasSuffix(FileName.partSuffix), let data = files.loadMetainfo(hash),
+           let metainfo = try? Metainfo(torrentFile: data) {
+            let url = URL(filePath: resume.path, directoryHint: .notDirectory)
+            let wanted = TorrentContent.wanted(metainfo, metainfo.state().files)
+            let layout = FileLayout(directory: url.deletingLastPathComponent().path(percentEncoded: false), root: url.lastPathComponent,
+                                    metainfo: metainfo, wanted: wanted)
+            let storage = TorrentStorage(geometry: PieceGeometry(metainfo), layout: layout, isWritable: true)
+            await storage.deletePartial()
+            await storage.closeFiles()
+        }
+        files.deleteResume(hash)
+    }
+
+    public func setFileSelection(_ id: Job.ID, _ files: [TorrentFile]) async { await session(id)?.select(files) }
+    public func setSeeding(_ id: Job.ID, active: Bool) async { await session(id)?.setSeeding(active) }
+
+    public func recheck(_ id: Job.ID) async {
+        if let session = session(id) {
+            // Runs on: progress is in the events and the snapshot, and pause or cancel stop it.
+            Task { await session.recheck() }
+            return
+        }
+        guard var resume = files.allResumes().first(where: { $0.jobID == id }), let digest = Digest20(hex: resume.infoHash) else { return }
+        resume.needsCheck = true
+        try? files.saveResume(resume, for: InfoHash(v1: digest))
+    }
+
+    public func reannounce(_ id: Job.ID) async { await session(id)?.reannounce() }
+    public func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { await session(id)?.snapshot() }
+
+    public func settingsDidChange() async {
+        let settings = environment.settings()
+        budget.setMaximum(settings.torrentMaxPeersTotal)
+        globalUpload.setRate(settings.torrentUploadLimit)
+        let entries = state.withLock { state in
+            state.port.configured = Self.port(settings)
+            return Array(state.entries.values)
+        }
+        for entry in entries { await entry.session.apply(limits(settings, entry.download), seedPolicy: settings.torrentSeedPolicy) }
+        if !entries.isEmpty { _ = await preparePort() }
+    }
+
+    public func shutDown() async {
+        let sessions = state.withLock { state in
+            state.isShutDown = true
+            return state.entries.values.map(\.session) + state.ending.values
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for session in sessions { group.addTask { await session.end(.pause) } }
+        }
+        await listener.stop()
+    }
+
+    // MARK: Beyond the protocol
+
+    /// Bytes per second; nil means none. Like `Downloading.setLimits`. `global` has no effect when
+    /// the environment brings a shared limiter.
+    public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async {
+        globalDownload.setRate(global)
+        state.withLock { state in
+            state.jobLimits = perJob
+            for (id, entry) in state.entries { entry.download.setRate(perJob[id]) }
+        }
+    }
+
+    // MARK: Sessions
+
+    func session(_ id: Job.ID) -> TorrentSession? { state.withLock { $0.entries[id]?.session } }
+    var portStatus: PortStatus { state.withLock { $0.port } }
+    var connectionCount: Int { budget.total }
+
+    private func limits(_ settings: Settings, _ job: TokenBucket) -> SessionLimits {
+        SessionLimits(download: [environment.sharedDownloadLimiter ?? globalDownload, job], upload: [globalUpload],
+                      maximumPeers: max(1, settings.torrentMaxPeersPerTorrent), uploadSlots: max(1, settings.torrentUploadSlots))
+    }
+
+    private func makeSession(_ job: Job, _ hash: InfoHash, _ resume: Bool, _ settings: Settings, _ limits: SessionLimits,
+                             _ output: AsyncStream<JobEvent>.Continuation) -> TorrentSession {
+        let services = TorrentServices(
+            time: time, files: files, budget: budget, connector: connector, tracker: tracker,
+            preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
+            port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
+            isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
+            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: environment.peerSources)
+        let id = job.id
+        return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,
+                              seedPolicy: settings.torrentSeedPolicy, capabilities: environment.capabilities,
+                              strategy: environment.strategy(job), output: output) { [weak self] in
+            self?.state.withLock { $0.ending[id] = nil }
+        } onStop: { [weak self] in
+            self?.state.withLock { state in
+                guard let entry = state.entries.removeValue(forKey: id) else { return }
+                state.ending[id] = entry.session
+            }
+        }
+    }
+
+    /// Two torrents with the same name must not share a partial file. True when the path is now ours.
+    private func claim(_ path: String, for id: Job.ID) -> Bool {
+        state.withLock { state in
+            guard !state.entries.contains(where: { $0.key != id && $0.value.partialPath == path }) else { return false }
+            state.entries[id]?.partialPath = path
+            return true
+        }
+    }
+
+    private func route(_ hash: Digest20, _ stream: any ByteStream, _ handshake: PeerHandshake) -> Bool {
+        guard let session = state.withLock({ $0.entries.values.first { $0.session.infoHash.wireHashes.contains(hash) }?.session }) else { return false }
+        session.post { $0.adopt(stream, handshake) }
+        return true
+    }
+
+    /// Opens or closes the listener as the settings say.
+    private func preparePort() async -> PortStatus {
+        let settings = environment.settings()
+        var listening: UInt16?
+        var isInUse = false
+        if settings.torrentListenEnabled {
+            await listener.listen(on: Self.port(settings))
+            listening = await listener.port
+            isInUse = await listener.isPortInUse
+        } else {
+            await listener.stop()
+        }
+        let (status, sessions) = state.withLock { state in
+            let isNew = isInUse && !state.hasWarnedAboutPort
+            state.hasWarnedAboutPort = isInUse
+            state.port.listening = listening
+            state.port.configured = Self.port(settings)
+            return (state.port, isNew ? state.entries.values.map(\.session) : [])
+        }
+        for session in sessions { await session.warn(.portInUse(Int(status.configured))) }
+        return status
+    }
+}

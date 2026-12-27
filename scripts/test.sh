@@ -16,6 +16,8 @@ fi
 
 print "== Range server"
 python3 Tools/rangeserver/test_rangeserver.py
+print "== BitTorrent tracker"
+python3 Tools/bttracker/test_tracker.py
 print "== Package"
 swift test --package-path $package --parallel
 

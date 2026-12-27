@@ -1,0 +1,604 @@
+import CryptoKit
+import Foundation
+import MacDMModels
+
+/// A block of a piece that failed its check, and who sent it.
+struct Suspect: Sendable {
+    var source: PeerIdentity
+    var block: Int
+    var digest: Data
+}
+
+enum DisconnectReason {
+    /// Closed by the other side, timed out, or could not be reached.
+    case failed
+    /// Sent something the protocol does not allow.
+    case violation
+    case banned
+    case duplicate
+    case myself
+    /// Nothing left to exchange, or no room.
+    case useless
+}
+
+// Connections and messages (spec/13 section 6). Everything a peer sends is checked before use.
+extension TorrentSession {
+    static let handshakeTimeout = Duration.seconds(10)
+    static let keepAliveInterval = Duration.seconds(120)
+    static let silenceLimit = Duration.seconds(240)
+    static let blockTimeout = Duration.seconds(60)
+    static let largestServedBlock = 128 * 1024
+    private static let readSize = 256 * 1024
+    /// Data per peer between disk and network.
+    private static let uploadWindow = 512 * 1024
+    private static let maximumUnsent = 4 * 1024 * 1024
+    private static let maximumUploadQueue = 1_000
+    private static let maximumUnsolicited = 500
+
+    // MARK: Addresses
+
+    func addPeers(_ addresses: [PeerAddress], _ origin: PeerOrigin) {
+        for address in addresses where known.count < KnownPeer.maximum {
+            guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !banned.contains(address.banKey) else { continue }
+            known[address] = KnownPeer(origin: origin)
+        }
+    }
+
+    func connectMore(_ now: Duration) {
+        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers else { return }
+        let ready = known.filter { address, peer in
+            peer.connection == nil && peer.nextAttempt <= now && !(peer.isSeed && isComplete) && !banned.contains(address.banKey)
+        }
+        // Those that worked before come first.
+        for (address, _) in ready.shuffled().sorted(by: { $0.value.hasConnected && !$1.value.hasConnected }) {
+            guard peers.count < limits.maximumPeers, services.budget.beginOutgoing() else { return }
+            guard let stream = services.connector.stream(to: address) else {
+                services.budget.outgoingSettled()
+                services.budget.end()
+                known[address] = nil
+                continue
+            }
+            let peer = addPeer(stream, isIncoming: false)
+            known[address]?.connection = peer.id
+            stream.open { [weak self, id = peer.id] error in self?.post { $0.opened(id, error == nil) } }
+        }
+    }
+
+    private func addPeer(_ stream: any ByteStream, isIncoming: Bool) -> Peer {
+        nextSourceID += 1
+        let peer = Peer(id: nextSourceID, stream: stream, isIncoming: isIncoming, now: now)
+        peers[peer.id] = peer
+        return peer
+    }
+
+    private func opened(_ id: SourceID, _ isOpen: Bool) {
+        // A peer that is gone has settled its attempt when it was disconnected.
+        guard let peer = peers[id], peer.state == .connecting else { return }
+        guard isOpen else { return disconnect(peer, .failed) }
+        services.budget.outgoingSettled()
+        peer.state = .handshaking
+        write(PeerHandshake(capabilities: capabilities, infoHash: infoHash.wire, peerID: peerID).encoded, to: peer)
+        peer.stream.read(minimum: PeerHandshake.length, maximum: PeerHandshake.length) { [weak self] data, _ in
+            self?.post { session in
+                guard let peer = session.peers[id] else { return }
+                guard let handshake = PeerHandshake(data), session.infoHash.wireHashes.contains(handshake.infoHash) else {
+                    return session.disconnect(peer, .violation)
+                }
+                session.shookHands(peer, handshake)
+            }
+        }
+    }
+
+    /// An incoming connection whose handshake names this torrent.
+    func adopt(_ stream: any ByteStream, _ handshake: PeerHandshake) {
+        guard isNetworking, peers.count < limits.maximumPeers, !banned.contains(stream.remote.banKey), services.budget.beginIncoming()
+        else { return stream.close() }
+        let peer = addPeer(stream, isIncoming: true)
+        write(PeerHandshake(capabilities: capabilities, infoHash: handshake.infoHash, peerID: peerID).encoded, to: peer)
+        shookHands(peer, handshake)
+    }
+
+    private func shookHands(_ peer: Peer, _ handshake: PeerHandshake) {
+        guard handshake.peerID != peerID else { return disconnect(peer, .myself) }
+        if let other = peers.values.first(where: { $0.id != peer.id && $0.isReady && $0.peerID == handshake.peerID }) {
+            // Both sides may have connected at the same moment. Both must drop the same connection:
+            // the one opened by the side with the lower id.
+            let mineWins = handshake.peerID.bytes.lexicographicallyPrecedes(peerID.bytes)
+            let keepsNew = other.isIncoming != peer.isIncoming && peer.isIncoming != mineWins
+            guard keepsNew else { return disconnect(peer, .duplicate) }
+            disconnect(other, .duplicate)
+        }
+        peer.peerID = handshake.peerID
+        peer.capabilities = handshake.capabilities
+        peer.state = .ready
+        peer.lastReceived = now
+        if let address = peer.listenAddress {
+            known[address]?.hasConnected = true
+            known[address]?.failures = 0
+        }
+        identities[peer.id] = peer.identity
+        if identities.count > 4_000, let oldest = identities.keys.min() { identities[oldest] = nil }
+
+        if let content {
+            peer.have = Bitfield(count: content.geometry.pieceCount)
+            if content.picker.verified.setCount > 0 { send(.bitfield(content.picker.verified.data), to: peer) }
+        }
+        if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
+        if peer.capabilities.contains(.dht), content?.metainfo.isPrivate == false, services.peerSources.contains(where: { $0.kind == .dht }) {
+            send(.port(services.port().announced), to: peer)
+        }
+        read(peer)
+    }
+
+    /// The metadata has arrived: what the peer said before can be understood now.
+    func adoptEarlyState(of peer: Peer) {
+        guard peer.have == nil, let content else { return }
+        let count = content.geometry.pieceCount
+        var have = Bitfield(count: count)
+        if let bits = peer.earlyBitfield {
+            guard let field = Bitfield(count: count, wire: bits) else { return disconnect(peer, .violation) }
+            have = field
+        }
+        for piece in peer.earlyHaves {
+            guard content.geometry.isValid(piece) else { return disconnect(peer, .violation) }
+            have[piece] = true
+        }
+        peer.earlyBitfield = nil
+        peer.earlyHaves = []
+        peer.have = have
+        self.content?.picker.addSource(have)
+        haveChanged(peer)
+        updateInterest(peer)
+    }
+
+    // MARK: Leaving
+
+    func disconnect(_ peer: Peer, _ reason: DisconnectReason) {
+        guard peers.removeValue(forKey: peer.id) != nil else { return }
+        let wasReady = peer.isReady
+        if peer.state == .connecting { services.budget.outgoingSettled() }
+        services.budget.end()
+        peer.state = .closing
+        peer.stream.close()
+        if let have = peer.have { content?.picker.removeSource(peer.id, have) }
+        if peer.handshake != nil, let host { for handler in handlers { handler.peerGone(peer.id, host) } }
+
+        for address in Set([peer.stream.remote, peer.listenAddress].compactMap { $0 }) where known[address]?.connection == peer.id {
+            switch reason {
+            case .myself:
+                selfAddresses.insert(address)
+                known[address] = nil
+            case .banned: known[address] = nil
+            case .failed where wasReady, .useless, .duplicate: known[address]?.ended(now)
+            case .failed, .violation: known[address]?.failed(now)
+            }
+        }
+    }
+
+    func disconnectAll() { for peer in Array(peers.values) { disconnect(peer, .useless) } }
+
+    /// The peer sent wrong data. Counted by address, so that reconnecting does not clear it.
+    func strike(_ source: PeerIdentity) {
+        let key = source.address.banKey
+        strikes[key, default: 0] += 1
+        guard strikes[key, default: 0] >= Self.maximumStrikes else { return }
+        banned.insert(key)
+        for peer in Array(peers.values) where peer.identity.address == key || peer.stream.remote.banKey == key { disconnect(peer, .banned) }
+        for address in known.keys where address.banKey == key { known[address] = nil }
+    }
+
+    func strike(_ id: SourceID) { if let source = peers[id]?.identity ?? identities[id] { strike(source) } }
+
+    /// Timeouts and rates, four times a second.
+    func maintainPeers(_ now: Duration) {
+        for peer in Array(peers.values) {
+            peer.download.update(now: now)
+            peer.upload.update(now: now)
+            guard peer.isReady else {
+                if now - peer.since >= Self.handshakeTimeout { disconnect(peer, .failed) }
+                continue
+            }
+            // While we do not read, silence is our own doing.
+            if !peer.isThrottled, now - peer.lastReceived >= Self.silenceLimit {
+                disconnect(peer, .failed)
+                continue
+            }
+            if now - peer.lastSent >= Self.keepAliveInterval { send(.keepAlive, to: peer) }
+            if !peer.isThrottled, let oldest = peer.requests.values.min(), now - max(oldest, peer.lastBlock) >= Self.blockTimeout {
+                peer.isSnubbed = true
+                peer.pipeline = 1
+                releaseRequests(of: peer)
+            }
+        }
+    }
+
+    /// Everything asked of this peer goes to others.
+    private func releaseRequests(of peer: Peer) {
+        for block in Array(peer.requests.keys) { peer.drop(block) }
+        content?.picker.releaseAll(of: peer.id)
+    }
+
+    // MARK: Reading
+
+    private func read(_ peer: Peer) {
+        peer.stream.read(minimum: 1, maximum: Self.readSize) { [weak self, id = peer.id] data, isAtEnd in
+            self?.post { $0.received(id, data, isAtEnd) }
+        }
+    }
+
+    private func received(_ id: SourceID, _ data: Data, _ isAtEnd: Bool) {
+        guard let peer = peers[id] else { return }
+        // While draining, only the end of the stream is of interest.
+        if phase == .draining || phase == .stopping {
+            if isAtEnd { disconnect(peer, .useless) } else { read(peer) }
+            return
+        }
+        var payload = 0
+        if !data.isEmpty {
+            peer.lastReceived = now
+            peer.parser.append(data)
+            do {
+                for message in try peer.parser.messages() {
+                    if case .piece(_, _, let block) = message { payload += block.count }
+                    guard handle(message, from: peer) else { return disconnect(peer, .violation) }
+                    // The message may have ended the connection, or the session.
+                    guard peers[id] != nil else { return }
+                }
+            } catch {
+                return disconnect(peer, .violation)
+            }
+        }
+        guard !isAtEnd else { return disconnect(peer, .failed) }
+        requestMore(peer)
+
+        let delay = payload > 0 ? SessionLimits.delay(limits.download, payload) : .zero
+        guard delay > .zero else { return read(peer) }
+        // Not reading fills the peer's window: that is what slows it down.
+        peer.isThrottled = true
+        after(delay) { session in
+            guard let peer = session.peers[id] else { return }
+            peer.isThrottled = false
+            peer.lastBlock = session.now
+            peer.lastReceived = session.now
+            session.read(peer)
+        }
+    }
+
+    /// False: the message is not allowed.
+    private func handle(_ message: PeerMessage, from peer: Peer) -> Bool {
+        switch message {
+        case .keepAlive, .unknown: return true
+        case .choke:
+            peer.isChoking = true
+            releaseRequests(of: peer)
+        case .unchoke:
+            peer.isChoking = false
+            peer.lastBlock = now
+        case .interested:
+            peer.isInterested = true
+            if peers.values.count(where: { !$0.amChoking }) < limits.uploadSlots { rechoke(now, isScheduled: false) }
+        case .notInterested:
+            peer.isInterested = false
+        case .have(let piece): return receivedHave(piece, from: peer)
+        case .bitfield(let bits): return receivedBitfield(bits, from: peer)
+        case .request(let block): return receivedRequest(block, from: peer)
+        case .cancel(let block): peer.uploads.removeAll { $0 == block }
+        case .piece(let index, let offset, let data):
+            return receivedBlock(BlockRequest(piece: index, offset: offset, length: data.count), data, from: peer)
+        case .port(let port):
+            if port != 0, content?.metainfo.isPrivate == false, let node = PeerAddress(ip: peer.stream.remote.ip, port: port) {
+                for source in services.peerSources { source.nodeOffered(node) }
+            }
+        case .extended(let id, let payload): return receivedExtended(id, payload, from: peer)
+        }
+        return true
+    }
+
+    private func receivedHave(_ piece: Int, from peer: Peer) -> Bool {
+        guard let content else {
+            // Without metadata the number of pieces is unknown, so only the amount can be limited.
+            guard peer.earlyHaves.count < 100_000 else { return false }
+            peer.earlyHaves.insert(piece)
+            return true
+        }
+        guard content.geometry.isValid(piece) else { return false }
+        guard peer.have?[piece] == false else { return true }
+        peer.have?[piece] = true
+        if let have = peer.have { self.content?.picker.sourceGained(piece, have) }
+        haveChanged(peer)
+        if !peer.amInterested, !content.isFinished, content.picker.isNeeded(piece) { setInterested(true, peer) }
+        return true
+    }
+
+    private func receivedBitfield(_ bits: Data, from peer: Peer) -> Bool {
+        guard peer.mayStillSendBitfield else { return false }
+        peer.mayStillSendBitfield = false
+        guard let content else {
+            peer.earlyBitfield = bits
+            return true
+        }
+        guard peer.have?.setCount == 0, let have = Bitfield(count: content.geometry.pieceCount, wire: bits) else { return false }
+        peer.have = have
+        self.content?.picker.addSource(have)
+        haveChanged(peer)
+        updateInterest(peer)
+        return true
+    }
+
+    private func haveChanged(_ peer: Peer) {
+        guard peer.isSeed else { return }
+        if let address = peer.listenAddress { known[address]?.isSeed = true }
+        if phase == .seeding { disconnect(peer, .useless) }
+    }
+
+    func updateInterest(_ peer: Peer) {
+        guard let content, let have = peer.have else { return }
+        setInterested(!content.isFinished && content.picker.needsAny(of: have), peer)
+    }
+
+    private func setInterested(_ value: Bool, _ peer: Peer) {
+        guard peer.amInterested != value else { return }
+        peer.amInterested = value
+        send(value ? .interested : .notInterested, to: peer)
+    }
+
+    // MARK: Downloading
+
+    func requestMore(_ peer: Peer) {
+        guard phase == .downloading, peer.isReady, !peer.isChoking, peer.amInterested, let have = peer.have else { return }
+        // About one second of data on its way.
+        let target = peer.isSnubbed ? 1 : max(Peer.initialPipeline, Int(min(peer.download.bytesPerSecond, 1e9)) / PieceGeometry.blockSize + Peer.initialPipeline)
+        peer.pipeline = min(target, Peer.maximumPipeline, peer.handshake?.requestQueue ?? Peer.maximumPipeline)
+        let count = peer.pipeline - peer.requests.count
+        guard count > 0, let blocks = content?.picker.pick(for: peer.id, have: have, count: count) else { return }
+        for block in blocks {
+            peer.requests[block] = now
+            peer.dropped.remove(block)
+            send(.request(block), to: peer)
+        }
+    }
+
+    private func receivedBlock(_ block: BlockRequest, _ data: Data, from peer: Peer) -> Bool {
+        guard let content, content.geometry.contains(block) else { return false }
+        if peer.requests.removeValue(forKey: block) == nil, peer.dropped.remove(block) == nil {
+            peer.unsolicited += 1
+            return peer.unsolicited <= Self.maximumUnsolicited
+        }
+        peer.lastBlock = now
+        peer.isSnubbed = false
+        peer.download.add(data.count)
+        peer.downloaded += Int64(data.count)
+        downloadMeter.add(data.count)
+        sessionDownloaded += Int64(data.count)
+        guard phase == .downloading, case .accepted(let others, let completed)? = self.content?.picker.receive(block, data, from: peer.id)
+        else { return true }
+        for id in others {
+            guard let other = peers[id], other.requests[block] != nil else { continue }
+            other.drop(block)
+            send(.cancel(block), to: other)
+            requestMore(other)
+        }
+        if let completed { verify(completed) }
+        return true
+    }
+
+    /// Hashes a complete piece, writes it if it is right, and comes back with the result.
+    private func verify(_ completed: PiecePicker.CompletedPiece) {
+        guard let content else { return }
+        let (verifier, storage, epoch) = (content.verifier, content.storage, epoch)
+        let needsDigests = suspects[completed.piece] != nil
+        HashQueue.shared.async { [weak self] in
+            func digests() -> [Data] { completed.parts.map { Data(Insecure.SHA1.hash(data: $0)) } }
+            guard verifier.isValid(piece: completed.piece, completed.parts) else {
+                let wrong = digests()
+                self?.post { $0.pieceFailed(completed, wrong, epoch) }
+                return
+            }
+            let right = needsDigests ? digests() : []
+            var data = Data(capacity: completed.parts.reduce(0) { $0 + $1.count })
+            for part in completed.parts { data.append(part) }
+            storage.post { [weak self, data] storage in
+                do throws(StorageError) {
+                    try storage.write(data, piece: completed.piece)
+                    self?.post { $0.pieceStored(completed.piece, right, epoch) }
+                } catch {
+                    self?.post { if $0.epoch == epoch { $0.diskFailed(error) } }
+                }
+            }
+        }
+    }
+
+    private func pieceStored(_ piece: Int, _ digests: [Data], _ epoch: Int) {
+        guard epoch == self.epoch, phase == .downloading, let content else { return }
+        self.content?.pieceVerified(piece)
+        downloaded += Int64(content.geometry.size(of: piece))
+        if let accused = suspects.removeValue(forKey: piece), !digests.isEmpty {
+            // Now it is known which blocks were wrong. One strike for each failed piece and sender.
+            let guilty = Set(accused.filter { $0.block < digests.count && $0.digest != digests[$0.block] }.map(\.source))
+            for source in guilty { strike(source) }
+        }
+        for peer in peers.values where peer.isReady { send(.have(piece), to: peer) }
+        if self.content?.picker.isComplete == true {
+            for peer in peers.values where peer.isReady { updateInterest(peer) }
+            finishDownload()
+        }
+    }
+
+    private func pieceFailed(_ completed: PiecePicker.CompletedPiece, _ digests: [Data], _ epoch: Int) {
+        guard epoch == self.epoch, phase == .downloading else { return }
+        let senders = Set(completed.suppliers)
+        if senders.count == 1, let sender = senders.first {
+            content?.picker.pieceFailed(completed.piece, excluding: sender)
+            strike(sender)
+        } else {
+            // Any of them may have lied. The piece now comes from one source, which settles it.
+            content?.picker.pieceFailed(completed.piece, excluding: nil)
+            suspects[completed.piece] = zip(completed.suppliers, digests).enumerated().compactMap { block, entry in
+                identities[entry.0].map { Suspect(source: $0, block: block, digest: entry.1) }
+            }
+        }
+    }
+
+    // MARK: Uploading
+
+    func rechoke(_ now: Duration, isScheduled: Bool = true) {
+        if isScheduled { nextChoke = now + Choker.interval }
+        let interested = peers.values.filter { $0.isReady && $0.isInterested && !($0.isSeed) }.map {
+            Choker.Candidate(id: $0.id, rate: isComplete ? $0.upload.bytesPerSecond : $0.download.bytesPerSecond, isSnubbed: $0.isSnubbed)
+        }
+        let chosen = choker.choose(interested, slots: limits.uploadSlots, now: now)
+        for peer in peers.values where peer.isReady {
+            let choke = !chosen.contains(peer.id)
+            guard peer.amChoking != choke else { continue }
+            peer.amChoking = choke
+            if choke { peer.uploads = [] } else { peer.ignoredRequests = 0 }
+            send(choke ? .choke : .unchoke, to: peer)
+        }
+    }
+
+    private func receivedRequest(_ block: BlockRequest, from peer: Peer) -> Bool {
+        guard let content, content.geometry.contains(block), block.length <= Self.largestServedBlock else { return false }
+        guard !peer.amChoking else {
+            // Normal for a moment after a choke; a flood is not.
+            peer.ignoredRequests += 1
+            return peer.ignoredRequests <= Self.maximumUploadQueue
+        }
+        guard content.picker.verified[block.piece] else { return false }
+        guard peer.uploads.count < Self.maximumUploadQueue else { return false }
+        guard !peer.uploads.contains(block) else { return true }
+        peer.uploads.append(block)
+        upload(to: peer)
+        return true
+    }
+
+    private func upload(to peer: Peer) {
+        guard let storage = content?.storage else { return }
+        while !peer.isUploadDelayed, peer.uploading < Self.uploadWindow, !peer.uploads.isEmpty {
+            let block = peer.uploads.removeFirst()
+            peer.uploading += block.length
+            storage.post { [weak self, id = peer.id] storage in
+                let result: Result<Data, StorageError>
+                do throws(StorageError) { result = .success(try storage.readForUpload(block)) } catch { result = .failure(error) }
+                self?.post { $0.uploadRead(id, block, result) }
+            }
+            let delay = SessionLimits.delay(limits.upload, block.length)
+            if delay > .zero {
+                peer.isUploadDelayed = true
+                after(delay) { [id = peer.id] session in
+                    guard let peer = session.peers[id] else { return }
+                    peer.isUploadDelayed = false
+                    session.upload(to: peer)
+                }
+            }
+        }
+    }
+
+    private func uploadRead(_ id: SourceID, _ block: BlockRequest, _ result: Result<Data, StorageError>) {
+        guard let peer = peers[id] else { return }
+        guard case .success(let data) = result else {
+            peer.uploading -= block.length
+            if case .failure(let error) = result { uploadFailed(error) }
+            return
+        }
+        guard isNetworking else { return }
+        flush(peer)
+        let frame = PeerMessage.piece(index: block.piece, offset: block.offset, data: data).encoded
+        peer.lastSent = now
+        // Counted when handed over, so that a seeding goal is not overshot by what is on its way.
+        peer.upload.add(data.count)
+        peer.uploaded += Int64(data.count)
+        uploadMeter.add(data.count)
+        uploaded += Int64(data.count)
+        sessionUploaded += Int64(data.count)
+        peer.stream.write(frame) { [weak self] isOpen in
+            self?.post { session in
+                guard let peer = session.peers[id] else { return }
+                guard isOpen else { return session.disconnect(peer, .failed) }
+                peer.uploading -= block.length
+                session.upload(to: peer)
+            }
+        }
+    }
+
+    // MARK: Extensions
+
+    private func sendExtensionHandshake(_ peer: Peer) {
+        guard let host else { return }
+        var messages: [String: UInt8] = [:]
+        var fields: [String: Bencode] = [:]
+        for (index, handler) in handlers.enumerated() {
+            messages[handler.name] = UInt8(index + 1)
+            fields.merge(handler.handshakeFields(host)) { first, _ in first }
+        }
+        send(.extended(id: 0, payload: ExtensionHandshake.encode(messages: messages, port: services.port().listening.map { _ in services.port().announced },
+                                                                 extra: fields)), to: peer)
+    }
+
+    private func receivedExtended(_ id: UInt8, _ payload: Data, from peer: Peer) -> Bool {
+        guard peer.capabilities.contains(.extensionProtocol), let host else { return false }
+        guard id == 0 else {
+            // An id we never gave out may belong to an extension dropped for a private torrent.
+            guard Int(id) <= handlers.count else { return true }
+            return handlers[Int(id) - 1].receive(payload, from: peer.id, host)
+        }
+        guard let handshake = ExtensionHandshake(payload) else { return false }
+        peer.handshake = handshake
+        if peer.isIncoming, peer.listenAddress == nil, let port = handshake.port, let address = PeerAddress(ip: peer.stream.remote.ip, port: port) {
+            peer.listenAddress = address
+            identities[peer.id] = peer.identity
+            if banned.contains(address.banKey) {
+                disconnect(peer, .banned)
+                return true
+            }
+            addPeers([address], .incoming)
+            if known[address]?.connection == nil { known[address]?.connection = peer.id }
+            known[address]?.hasConnected = true
+            if peer.isSeed { known[address]?.isSeed = true }
+        }
+        for handler in handlers where handshake.messages[handler.name] != nil { handler.peerReady(peer.id, handshake, host) }
+        return true
+    }
+
+    /// Called through `ExtensionHost`.
+    func sendExtended(_ payload: Data, _ name: String, to id: SourceID) -> Bool {
+        guard let peer = peers[id], peer.isReady, let message = peer.handshake?.messages[name] else { return false }
+        send(.extended(id: message, payload: payload), to: peer)
+        return true
+    }
+
+    // MARK: Writing
+
+    /// Messages of one turn go out together.
+    func send(_ message: PeerMessage, to peer: Peer) {
+        guard peer.isReady else { return }
+        peer.outbox.append(message.encoded)
+        guard !peer.isFlushing else { return }
+        peer.isFlushing = true
+        post { [id = peer.id] session in
+            guard let peer = session.peers[id] else { return }
+            session.flush(peer)
+        }
+    }
+
+    func flush(_ peer: Peer) {
+        peer.isFlushing = false
+        guard !peer.outbox.isEmpty else { return }
+        let data = peer.outbox
+        peer.outbox = Data()
+        write(data, to: peer)
+    }
+
+    private func write(_ data: Data, to peer: Peer) {
+        peer.lastSent = now
+        peer.unsent += data.count
+        // A peer that keeps talking but never reads must not fill our memory.
+        guard peer.unsent <= Self.maximumUnsent else { return disconnect(peer, .violation) }
+        peer.stream.write(data) { [weak self, id = peer.id, count = data.count] isOpen in
+            self?.post { session in
+                guard let peer = session.peers[id] else { return }
+                peer.unsent -= count
+                if !isOpen { session.disconnect(peer, .failed) }
+            }
+        }
+    }
+}
