@@ -20,9 +20,9 @@ struct ExtractStage: PipelineStage {
         context.job.postActions?.autoExtract ?? context.settings.autoExtract
     }
 
-    /// An adopted HyperDM download without a hash is verified by the integrity test (spec/03 section 5.6).
+    /// A download that another program began, without a hash, is verified by the integrity test (spec/03 section 5.6).
     private static func wantsTestOnly(_ context: PostContext) -> Bool {
-        context.job.origin == .hyperDM(adopted: true) && context.job.expectedSHA256 == nil
+        context.job.origin.isAdopted && context.job.expectedSHA256 == nil
     }
 
     func run(_ context: inout PostContext) async throws {
@@ -104,7 +104,7 @@ struct ExtractStage: PipelineStage {
         _ outcome: ArchiveExtraction.Outcome, _ source: ArchiveSource, setID: String, in context: inout PostContext
     ) {
         let name = source.first.lastPathComponent
-        let isAdopted = context.job.expectedSHA256 == nil && context.job.origin == .hyperDM(adopted: true)
+        let isAdopted = context.job.expectedSHA256 == nil && context.job.origin.isAdopted
         switch outcome {
         case .extracted(let folder, let trashed, let warnings, let verified):
             if isAdopted, verified { context.job.verification = .passed }

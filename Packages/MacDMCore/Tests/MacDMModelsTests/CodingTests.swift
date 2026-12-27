@@ -59,7 +59,7 @@ private var fullSettings: Settings {
     s.keepRunningWhenWindowCloses.toggle()
     s.removeCompletedAfterDays = 30
     s.confirmQuitWhileDownloading.toggle()
-    s.offerHyperDMImport.toggle()
+    s.welcomeShown.toggle()
     s.defaultConnectionPolicy = .fixed(3)
     s.adaptiveStart = 4
     s.maxRunningJobs = 0
@@ -140,7 +140,7 @@ private var fullSettings: Settings {
     try roundTrip(fullSettings)
 
     let origins: [JobOrigin] = [.manual, .clipboard, .dragDrop, .urlScheme, .service, .shortcut, .browser(name: "Chrome"),
-                                .hyperDM(adopted: true), .feed(id: UUID(), itemGUID: "x")]
+                                .hyperDM(adopted: true), .browserHistory(name: "Google Chrome", adopted: true), .feed(id: UUID(), itemGUID: "x")]
     try roundTrip(origins)
     let states: [SourceState] = [.unknown, .ok, .quarantined, .dead(reason: "gone")]
     try roundTrip(states)

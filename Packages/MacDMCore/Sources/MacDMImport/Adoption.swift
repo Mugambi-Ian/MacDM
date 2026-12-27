@@ -13,6 +13,8 @@ struct AdoptionRefusal: Error, Equatable {
     static let stillChanging = AdoptionRefusal(reason: "The partial file was changed a moment ago")
     static let tooLittle = AdoptionRefusal(reason: "Too little was downloaded to be worth continuing")
     static let noValidator = AdoptionRefusal(reason: "The server gave HyperDM no way to confirm the file is unchanged")
+    static let noBrowserValidator = AdoptionRefusal(reason: "The server gave the browser no way to confirm the file is unchanged")
+    static let unknownSize = AdoptionRefusal(reason: "The browser did not know the size of the whole file")
     static let ambiguous = AdoptionRefusal(reason: "More than one partial file belongs to this address")
     static let unreadable = AdoptionRefusal(reason: "The partial file could not be read")
     static let insideHyperDM = AdoptionRefusal(reason: "The partial file is in Hyper Download Manager's own folder")
@@ -129,10 +131,9 @@ struct Partial {
         }
         guard meta.recordedBytes >= PartialFinder.minimumProgress else { throw .tooLittle }
 
-        etag = meta.etag.flatMap { Self.isEntityTag($0) ? $0 : nil }
-        lastModified = meta.lastModified.flatMap { Self.isHTTPDate($0) ? $0 : nil }
-        // A weak tag cannot be used in If-Range, so it proves nothing.
-        guard (etag != nil && etag?.hasPrefix("W/") == false) || lastModified != nil else { throw .noValidator }
+        etag = meta.etag.flatMap { SavedValidator.isEntityTag($0) ? $0 : nil }
+        lastModified = meta.lastModified.flatMap { SavedValidator.isHTTPDate($0) ? $0 : nil }
+        guard SavedValidator.canConfirm(etag: etag, lastModified: lastModified) else { throw .noValidator }
     }
 
     /// Nothing has touched HyperDM's files since they were checked.
@@ -141,22 +142,30 @@ struct Partial {
               (try? file.readAll(limit: HyperDMMeta.maximumFileSize)) == metaData else { return false }
         return (try? part.identity()) == partIdentity
     }
+}
 
+/// What a server said to tell one version of a file from another.
+enum SavedValidator {
     /// `"…"` or `W/"…"`. A malformed tag would make a server ignore the condition, or worse, break the request.
-    private static func isEntityTag(_ text: String) -> Bool {
+    static func isEntityTag(_ text: String) -> Bool {
         let quoted = text.hasPrefix("W/") ? text.dropFirst(2) : text[...]
         guard quoted.utf8.count > 2, quoted.first == "\"", quoted.last == "\"" else { return false }
         return quoted.dropFirst().dropLast().unicodeScalars.allSatisfy { $0.value > 0x20 && $0.value < 0x7F && $0 != "\"" }
     }
 
     /// For example `Thu, 01 Jan 2026 00:00:00 GMT`.
-    private static func isHTTPDate(_ text: String) -> Bool {
+    static func isHTTPDate(_ text: String) -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
         guard let date = formatter.date(from: text) else { return false }
         return formatter.string(from: date) == text
+    }
+
+    /// A weak tag cannot be used in If-Range, so it proves nothing.
+    static func canConfirm(etag: String?, lastModified: String?) -> Bool {
+        (etag != nil && etag?.hasPrefix("W/") == false) || lastModified != nil
     }
 }
 
@@ -185,8 +194,8 @@ struct Adopter {
                                   url: candidate.meta.url, total: candidate.meta.total, now: hooks.now())
         let total = partial.meta.total
 
-        let target = try await makeTarget(for: job, from: partial.part, total: total, needsFullCopy: candidate.needsFullCopy,
-                                          allowFullCopy: allowFullCopy, progress: progress)
+        let target = try await PartCopier(hooks: hooks).copy(
+            partial.part, size: total, for: job, needsFullCopy: candidate.needsFullCopy, allowFullCopy: allowFullCopy, progress: progress)
         // From here on `target` is a file this method created, so it may delete it.
         do throws(AdoptionRefusal) {
             let segments = try secure(target, partial: partial)
@@ -243,11 +252,15 @@ struct Adopter {
             throw .unreadable
         }
     }
+}
 
-    // MARK: The copy
+/// Makes MacDM's part file from another program's partial file, which is only read.
+struct PartCopier {
+    var hooks: ImportHooks
 
-    private func makeTarget(for job: Job, from source: ReadOnlyFile, total: Int64, needsFullCopy: Bool, allowFullCopy: Bool,
-                            progress: @Sendable (Double) -> Void) async throws(AdoptionRefusal) -> String {
+    /// Returns the path of a new file next to where `job` will be. `size` is how much `source` holds.
+    func copy(_ source: ReadOnlyFile, size total: Int64, for job: Job, needsFullCopy: Bool, allowFullCopy: Bool,
+              progress: @Sendable (Double) -> Void) async throws(AdoptionRefusal) -> String {
         func path(_ attempt: Int) -> String {
             job.destinationDirectory + "/" + FileName.partFileName(for: job.name, attempt: attempt)
         }
@@ -290,6 +303,7 @@ struct Adopter {
         var reported = 0.0
         progress(0)
         while offset < total {
+            try Task.checkCancellation()
             let bytes = try source.read(at: offset, count: Int(min(chunk, total - offset)))
             var written = 0
             while written < bytes.count {
