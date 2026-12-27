@@ -47,6 +47,10 @@ public struct AppPaths: Sendable, Equatable {
     public var jobsBackupFile: URL { file("jobs.json.bak") }
     public var resumeDirectory: URL { directory("resume") }
     public var mediaDirectory: URL { directory("media") }
+    /// Metainfo and resume files of torrents (spec/13 section 4).
+    public var torrentsDirectory: URL { directory("torrents") }
+    /// `.torrent` files that are on their way to becoming a job.
+    public var incomingTorrentsDirectory: URL { torrentsDirectory.appending(path: "incoming", directoryHint: .isDirectory) }
     public var feedsDirectory: URL { directory("feeds") }
     public var importDirectory: URL { directory("import") }
     public var webExtensionDirectory: URL { directory("WebExtension") }

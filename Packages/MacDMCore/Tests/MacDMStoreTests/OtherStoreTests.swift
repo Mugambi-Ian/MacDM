@@ -181,3 +181,45 @@ import Testing
         #expect(await FileHostProfileStore(paths: temp.paths).profile(forHost: "a.test") == nil)
     }
 }
+
+@Suite struct TorrentStoreTests {
+    private let hash = String(repeating: "ab", count: 20)
+
+    @Test func keepsMetainfoPrivateAndDeletesIt() throws {
+        let temp = try TemporaryDirectory()
+        let store = FileTorrentStore(paths: temp.paths)
+        #expect(store.metainfo(hash) == nil)
+        try store.save(metainfo: Data("x".utf8), hash)
+        #expect(store.metainfo(hash.uppercased()) == Data("x".utf8))
+        let file = temp.paths.torrentsDirectory.appending(path: "\(hash).torrent")
+        #expect(try mode(file) == 0o600)
+        store.delete(hash)
+        #expect(!exists(file))
+    }
+
+    @Test func aHashCannotNameAnotherFile() throws {
+        let temp = try TemporaryDirectory()
+        let store = FileTorrentStore(paths: temp.paths)
+        let settings = temp.paths.dataDirectory.appending(path: "settings.torrent")
+        try write("x", to: settings)
+        store.delete("../settings")
+        #expect(exists(settings))
+        #expect(throws: EngineError.self) { try store.save(metainfo: Data(), "../settings") }
+    }
+
+    @Test func deletesOnlyWhatBelongsToNoJob() throws {
+        let temp = try TemporaryDirectory()
+        let store = FileTorrentStore(paths: temp.paths)
+        let folder = temp.paths.torrentsDirectory
+        let other = String(repeating: "cd", count: 20)
+        for name in ["\(hash).torrent", "\(hash).resume", "\(other).torrent", "\(other).resume", "notes.txt"] {
+            try write("x", to: folder.appending(path: name))
+        }
+        try write("x", to: store.fetchDirectory().appending(path: "a.torrent"))
+        store.deleteOrphans(keeping: [hash], fetching: true)
+        #expect(names(in: folder) == ["\(hash).resume", "\(hash).torrent", "incoming", "notes.txt"])
+        #expect(names(in: temp.paths.incomingTorrentsDirectory) == ["a.torrent"])
+        store.deleteOrphans(keeping: [hash], fetching: false)
+        #expect(names(in: temp.paths.incomingTorrentsDirectory).isEmpty)
+    }
+}

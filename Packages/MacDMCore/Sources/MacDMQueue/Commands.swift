@@ -7,10 +7,13 @@ extension QueueController {
 
     func accept(_ draft: JobDraft) -> AddOutcome {
         guard !isShutDown else { return .rejected(JobError(code: "shuttingDown", message: "MacDM is quitting.")) }
+        if draft.torrent != nil { return acceptTorrent(draft) }
         guard let (url, urlAuthorization) = Self.webURL(draft.url) else {
             return .rejected(EngineError.invalidURL.jobError())
         }
-        let kind = draft.kind ?? JobKind.stream(url: url, mimeType: draft.mimeType) ?? .http
+        let isTorrent = torrents != nil && TorrentLink.isTorrent(url, mimeType: draft.mimeType)
+        let kind = draft.kind ?? (isTorrent ? .torrent : JobKind.stream(url: url, mimeType: draft.mimeType) ?? .http)
+        if kind == .torrent, torrents == nil { return .rejected(.torrentsUnavailable) }
         // Taken as a file, a playlist would be a "completed" download without the video.
         if kind.isStream, !environment.streamingVideo { return .rejected(.streamingUnavailable) }
         if !draft.allowDuplicate {
@@ -97,9 +100,12 @@ extension QueueController {
                 if $0.autoCategory { $0.category = .classify(fileName: name) }
             }
             assignArchiveSets(in: job.destinationDirectory)
+            relaunchTorrent(id)
         case .destinationDirectory(let directory):
             // The engine already holds the old folder while the job runs.
             guard !isSettled, job.status != .running, directory.hasPrefix("/") else { return }
+            // What a torrent has so far cannot follow it yet (spec/13 section 20.12).
+            if job.torrent != nil, job.receivedBytes > 0 { return }
             guard directory != job.destinationDirectory else { return }
             change(id) { $0.destinationDirectory = directory }
             // Received bytes stay where they are, and are moved when the download is complete, even to
@@ -139,10 +145,15 @@ extension QueueController {
                 $0.request.hasAuthorization = secrets.authorization != nil
             }
         case .media(let selection):
-            guard job.kind != .http else { return }
+            guard job.kind.isStream else { return }
             change(id) { $0.media = selection }
         case .postActions(let actions):
             change(id) { $0.postActions = actions }
+        case .torrentFiles(let files):
+            guard !isSettled else { return }
+            selectFiles(files, of: id)
+        case .seedPolicy(let policy):
+            setSeedPolicy(policy, of: id)
         }
     }
 
@@ -161,9 +172,10 @@ extension QueueController {
     func replaceLink(_ id: Job.ID, with newURL: URL) async throws {
         guard let (url, authorization) = Self.webURL(newURL) else { throw EngineError.invalidURL }
         guard !isShutDown, let job = jobs[id], let old = job.primaryURL else { throw EngineError.jobNotFound }
+        guard job.torrent == nil else { throw EngineError.invalidURL }
 
         if let run = runs[id] {
-            guard run.phase == .downloading, !run.isMedia else { throw EngineError.jobAlreadyRunning }
+            guard run.phase == .downloading, run.backend == .http else { throw EngineError.jobAlreadyRunning }
             // The engine reads the secret while it checks the new link, so put it back on failure.
             let saved = try secretStore.get(.jobAuthorization(id))
             try storeAuthorization(authorization, for: id)
@@ -268,7 +280,7 @@ extension QueueController {
         let suggested = draft.name.flatMap { $0.isEmpty ? nil : $0 }
         let last = url.lastPathComponent == "/" ? "" : url.lastPathComponent
         var name = FileName.sanitise(suggested ?? last)
-        guard kind != .http else { return name }
+        guard kind.isStream else { return name }
         // The merged file is a video, whatever the playlist is called.
         if suggested == nil, ["m3u8", "mpd"].contains(url.pathExtension.lowercased()) {
             name = FileName.sanitise((last as NSString).deletingPathExtension)
@@ -279,7 +291,7 @@ extension QueueController {
         return name
     }
 
-    private static func sha256(_ text: String) -> String? {
+    static func sha256(_ text: String) -> String? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return value.utf8.count == 64 && value.allSatisfy(\.isHexDigit) ? value : nil
     }
