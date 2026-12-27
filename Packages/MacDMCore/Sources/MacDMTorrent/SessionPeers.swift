@@ -42,6 +42,13 @@ extension TorrentSession {
 
     func addPeers(_ addresses: [PeerAddress], _ origin: PeerOrigin) {
         let maximum = [.dht, .exchange].contains(origin) ? KnownPeer.maximumFromStrangers : KnownPeer.maximum
+        if origin == .local {
+            // Tried first from now on, also when it was known already.
+            for address in addresses where known[address] != nil {
+                known[address]?.origin = .local
+                if known[address]?.failures ?? 0 > 0 { known[address]?.nextAttempt = .zero }
+            }
+        }
         for address in addresses where known.count < maximum {
             guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !banned.contains(address.banKey) else { continue }
             known[address] = KnownPeer(origin: origin)
@@ -61,7 +68,7 @@ extension TorrentSession {
 
     /// Neighbours on the local network first, then those that worked before, and then by the priority on
     /// which both sides agree (BEP 40), or at random where that is unknown.
-    private func order(_ ready: [PeerAddress: KnownPeer]) -> [PeerAddress] {
+    func order(_ ready: [PeerAddress: KnownPeer]) -> [PeerAddress] {
         let port = services.port().announced
         return ready.map { address, peer in
             (address: address, group: peer.origin == .local ? 2 : peer.hasConnected ? 1 : 0,

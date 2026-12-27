@@ -245,7 +245,9 @@ actor TorrentSession: QueueActor {
         activeSources = services.peerSources
         for source in activeSources {
             // Trackers insist on a port; here it is only told when somebody listens on it.
-            let port = { @Sendable [port = services.port] in port().listening.map { _ in port().announced } }
+            // Neighbours do not come through the router, so they need the port on this Mac.
+            let isLocal = source.kind == .local
+            let port = { @Sendable [port = services.port] in port().listening.map { isLocal ? $0 : port().announced } }
             source.start(infoHash, port: port) { [weak self, kind = source.kind] found in
                 self?.post { session in
                     // Not after the torrent has turned out to be private.

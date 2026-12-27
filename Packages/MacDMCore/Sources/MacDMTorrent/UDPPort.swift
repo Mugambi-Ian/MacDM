@@ -54,14 +54,19 @@ actor UDPPort: QueueActor {
     func send(_ packet: Data, to address: PeerAddress) -> Bool {
         guard policy.allowsPeer(address), let descriptor = sockets.first(where: { !policy.loopbackOnly || $0.isIPv6 == address.isIPv6 })?.descriptor
         else { return false }
-        return packet.withUnsafeBytes { bytes in
-            if policy.loopbackOnly, !address.isIPv6 {
+        return Self.send(descriptor, packet, to: address, asIPv6: !policy.loopbackOnly || address.isIPv6)
+    }
+
+    /// `asIPv6`: the socket is one for IPv6, which reaches IPv4 addresses too.
+    static func send(_ descriptor: Int32, _ packet: Data, to address: PeerAddress, asIPv6: Bool) -> Bool {
+        packet.withUnsafeBytes { bytes in
+            if !asIPv6 {
                 var target = sockaddr_in()
                 target.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                 target.sin_family = sa_family_t(AF_INET)
                 target.sin_port = address.port.bigEndian
                 withUnsafeMutableBytes(of: &target.sin_addr) { $0.copyBytes(from: address.ip) }
-                return Self.send(descriptor, bytes, &target)
+                return send(descriptor, bytes, &target)
             }
             var target = sockaddr_in6()
             target.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
@@ -69,7 +74,7 @@ actor UDPPort: QueueActor {
             target.sin6_port = address.port.bigEndian
             let ip = address.isIPv6 ? address.ip : Data(repeating: 0, count: 10) + Data([0xFF, 0xFF]) + address.ip
             withUnsafeMutableBytes(of: &target.sin6_addr) { $0.copyBytes(from: ip) }
-            return Self.send(descriptor, bytes, &target)
+            return send(descriptor, bytes, &target)
         }
     }
 
@@ -146,21 +151,27 @@ actor UDPPort: QueueActor {
     private func drain(_ descriptor: Int32) {
         // Bounded, so that a flood cannot keep this queue from anything else.
         for _ in 0..<256 {
-            var storage = sockaddr_storage()
-            var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
-            var packet = Data(count: 2_048)
-            let count = packet.withUnsafeMutableBytes { buffer in
-                withUnsafeMutablePointer(to: &storage) {
-                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                        recvfrom(descriptor, buffer.baseAddress, buffer.count, 0, $0, &length)
-                    }
-                }
-            }
-            guard count >= 0 else { return }
-            guard count > 0, let address = Self.address(storage), policy.allowsPeer(address) else { continue }
-            packet.count = count
+            guard let (packet, address) = Self.receive(descriptor) else { return }
+            guard let packet, let address, policy.allowsPeer(address) else { continue }
             handlers.first { $0.accepts(packet) }?.receive(packet, from: address)
         }
+    }
+
+    /// The next packet. nil: there is none now. An empty packet or a strange address is nil inside.
+    static func receive(_ descriptor: Int32) -> (packet: Data?, address: PeerAddress?)? {
+        var storage = sockaddr_storage()
+        var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        var packet = Data(count: 2_048)
+        let count = packet.withUnsafeMutableBytes { buffer in
+            withUnsafeMutablePointer(to: &storage) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    recvfrom(descriptor, buffer.baseAddress, buffer.count, 0, $0, &length)
+                }
+            }
+        }
+        guard count >= 0 else { return nil }
+        packet.count = count
+        return (count > 0 ? packet : nil, address(storage))
     }
 
     private static func address(_ storage: sockaddr_storage) -> PeerAddress? {

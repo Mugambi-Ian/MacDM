@@ -19,7 +19,10 @@ public struct TorrentEnvironment: Sendable {
     var metadataFetcher: (@Sendable () -> any MetadataFetching)? = { MetadataExchange() }
     /// nil: no DHT, whatever the settings say.
     var dht: DHTConfiguration? = DHTConfiguration()
-    /// In addition to the DHT.
+    /// How local discovery reaches the network. nil: real multicast, or no discovery at all when
+    /// `network` knows only this Mac.
+    var multicast: (@Sendable () -> any MulticastChannel)?
+    /// In addition to the DHT and local discovery.
     var peerSources: [any PeerSourcing] = []
     var capabilities: PeerCapabilities = [.extensionProtocol, .dht, .fast]
     var strategy: @Sendable (Job) -> any PieceSelecting = { _ in RarestFirst() }
@@ -81,6 +84,7 @@ public final class TorrentClient: TorrentDownloading {
     let udp: UDPPort
     let dht: DHTService?
     let utp: UTPService
+    let localDiscovery: LocalDiscovery?
     let external: ExternalAddresses
 
     public init(environment: TorrentEnvironment) {
@@ -105,6 +109,9 @@ public final class TorrentClient: TorrentDownloading {
             DHTService(configuration: $0, policy: environment.network, time: time, udp: udp,
                        file: environment.paths.dataDirectory.appending(path: "dht.dat", directoryHint: .notDirectory),
                        isEnabled: settings.torrentDHTEnabled, port: Self.port(settings), external: external)
+        }
+        localDiscovery = (environment.multicast?() ?? LiveMulticast(policy: environment.network)).map {
+            LocalDiscovery(channel: $0, policy: environment.network, time: time, isEnabled: settings.torrentLSDEnabled)
         }
         let route = RouteBox()
         let listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue, encryption: encryption, torrents: {
@@ -244,6 +251,7 @@ public final class TorrentClient: TorrentDownloading {
         budget.setMaximum(settings.torrentMaxPeersTotal)
         globalUpload.setRate(settings.torrentUploadLimit)
         await dht?.apply(isEnabled: settings.torrentDHTEnabled, port: Self.port(settings))
+        await localDiscovery?.apply(isEnabled: settings.torrentLSDEnabled)
         let (entries, before) = state.withLock { state in
             let before = state.port
             state.port.configured = Self.port(settings)
@@ -269,6 +277,7 @@ public final class TorrentClient: TorrentDownloading {
         await listener.stop()
         await utp.shutDown()
         await dht?.shutDown()
+        await localDiscovery?.shutDown()
         await removal
     }
 
@@ -280,6 +289,7 @@ public final class TorrentClient: TorrentDownloading {
     /// Call when the network path has changed and after the Mac wakes: the router is asked again.
     public func networkDidChange() async {
         await dht?.networkDidChange()
+        await localDiscovery?.networkDidChange()
         await forwarder.networkChanged()
     }
 
@@ -306,6 +316,7 @@ public final class TorrentClient: TorrentDownloading {
 
     private func makeSession(_ job: Job, _ hash: InfoHash, _ resume: Bool, _ settings: Settings, _ limits: SessionLimits,
                              _ output: AsyncStream<JobEvent>.Continuation) -> TorrentSession {
+        let own: [(any PeerSourcing)?] = [dht, localDiscovery]
         let isLoopbackOnly = environment.network.loopbackOnly
         let ipv6 = environment.ipv6 ?? { isLoopbackOnly ? nil : InternetAddress.ipv6() }
         let services = TorrentServices(
@@ -313,7 +324,7 @@ public final class TorrentClient: TorrentDownloading {
             preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
-            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: (dht.map { [$0] } ?? []) + environment.peerSources,
+            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: own.compactMap { $0 } + environment.peerSources,
             external: external, ipv6: ipv6)
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,

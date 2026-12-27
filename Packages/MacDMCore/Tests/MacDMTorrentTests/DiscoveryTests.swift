@@ -47,7 +47,7 @@ extension DHTService {
     func holds(_ hash: NodeID) -> Bool { node?.store.peers(for: hash, limit: 1, with: PeerAddress(host: "127.0.0.1", port: 1)!, .zero).isEmpty == false }
 }
 
-private extension TorrentSession {
+extension TorrentSession {
     var strikeCounts: [UInt16: Int] { Dictionary(uniqueKeysWithValues: strikes.map { ($0.key.port, $0.value) }) }
     var bannedPorts: Set<UInt16> { Set(banned.map(\.port)) }
     func origin(ofPort port: UInt16) -> PeerOrigin? { known.first { $0.key.port == port }?.value.origin }
