@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LoginLaunch.isLoginItem(NSAppleEventManager.shared().currentAppleEvent) {
             model.desktop?.suppressMainWindow()
         }
+        // Refreshes the unpacked extension folder; a failure is retried from Settings.
+        let extensionInstaller = ExtensionInstaller.bundled(into: model.support.paths)
+        Task.detached { _ = try? extensionInstaller?.installIfNewer() }
         Task {
             await model.start()
             model.desktop?.start()

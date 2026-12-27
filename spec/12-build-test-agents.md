@@ -52,7 +52,30 @@ Signing record (WP0, 2026-12-27): this Mac has one valid Apple Development ident
 Record of R1 outcome (filled in by the Safari work package):
 
 ```
-R1 result: <untested>
+R1 result: partly tested (WP14, 2026-12-27, macOS 26.5.1). Safari itself was never opened.
+
+Verified, with an Apple Development signature and with an ad-hoc one:
+- the app with the embedded appex passes `codesign --verify --deep --strict`;
+- asking from inside the app (`SFSafariExtensionManager.stateOfSafariExtension`), Safari's service
+  returns a state (not enabled) for local.macdm.app.safari, and SFErrorNoExtensionFound for an
+  identifier that does not exist.
+Verified with the Apple Development signature only:
+- after one launch through `scripts/run.sh`, `pluginkit -m -A -v -p com.apple.Safari.web-extension`
+  lists local.macdm.app.safari;
+- the Safari manifest variant loads in the system's WebKit (`WKWebExtension`, off screen) with no
+  manifest or context errors and its module service worker loads. This is not Safari.
+
+Neither the registration nor the state query tells the two signatures apart, so neither shows
+that Safari lists a locally signed extension. No Apple document or SDK header about signing
+requirements was found on this Mac.
+
+For the owner to confirm in Safari, with an Apple Development build and Allow Unsigned Extensions off:
+1. Safari > Settings > Extensions lists MacDM and lets it be turned on.
+2. It is still listed and on after Safari is quit and reopened.
+3. It can be allowed on every website; the options page pairs; the context menu and a click on a
+   captured file type each add a download (C14, needs the capture server).
+If step 1 fails, only the Develop > Allow Unsigned Extensions route remains, and the owner decides
+whether Safari support is worth it.
 ```
 
 ---
