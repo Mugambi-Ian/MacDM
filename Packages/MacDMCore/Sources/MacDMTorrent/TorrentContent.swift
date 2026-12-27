@@ -3,9 +3,11 @@ import MacDMModels
 
 /// What a session knows once it has the metadata: pieces, files, and which of them are done.
 struct TorrentContent {
-    let metainfo: Metainfo
+    private(set) var metainfo: Metainfo
     let geometry: PieceGeometry
-    let verifier: any PieceVerifying
+    private(set) var verifier: any PieceVerifying
+    /// nil for version 1.
+    let map: Version2Map?
     var storage: TorrentStorage
     var picker: PiecePicker
     /// As in `TorrentState.files`.
@@ -24,7 +26,8 @@ struct TorrentContent {
          strategy: any PieceSelecting) {
         self.metainfo = metainfo
         geometry = PieceGeometry(metainfo)
-        verifier = SHA1PieceVerifier(hashes: metainfo.pieceHashes)
+        map = metainfo.version2Map
+        verifier = Self.verifier(metainfo, map, geometry)
         self.storage = storage
         self.files = files
         self.path = path
@@ -32,6 +35,17 @@ struct TorrentContent {
         picker = PiecePicker(geometry: geometry, verified: Bitfield(count: metainfo.pieceCount),
                              priorities: Self.priorities(metainfo, geometry, files), strategy: strategy)
         recount()
+    }
+
+    private static func verifier(_ metainfo: Metainfo, _ map: Version2Map?, _ geometry: PieceGeometry) -> any PieceVerifying {
+        guard let v2 = metainfo.v2, let map else { return SHA1PieceVerifier(hashes: metainfo.pieceHashes) }
+        return MerklePieceVerifier(metainfo, v2, map, geometry)
+    }
+
+    /// The piece hashes of a file have arrived and are right.
+    mutating func addLayer(_ hashes: [Hash32], root: Hash32) {
+        metainfo.addLayer(hashes, root: root)
+        verifier = Self.verifier(metainfo, map, geometry)
     }
 
     /// The selection of a job, checked against the torrent. Everything is wanted when the job has
@@ -114,9 +128,11 @@ struct TorrentContent {
     func pieceRuns(limit: Int = 500) -> [SegmentSnapshot] {
         let started = Set(picker.startedPieces)
         var runs: [SegmentSnapshot] = []
+        // Padding is left out, so that positions fit the sizes shown.
+        var end: Int64 = 0
         for piece in 0..<geometry.pieceCount {
-            let start = geometry.offset(of: piece)
-            let end = start + Int64(geometry.size(of: piece))
+            let start = end
+            end += Int64(geometry.size(of: piece))
             let state: SegmentState
             var cursor = start
             if picker.verified[piece] {

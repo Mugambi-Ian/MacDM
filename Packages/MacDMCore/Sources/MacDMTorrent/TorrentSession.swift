@@ -15,6 +15,8 @@ struct TorrentServices: Sendable {
     let extensions: [@Sendable () -> any PeerExtension]
     let metadataFetcher: (@Sendable () -> any MetadataFetching)?
     let peerSources: [any PeerSourcing]
+    /// The torrent turned out to have these hashes. False when another job has it.
+    let claimHashes: @Sendable (_ hash: InfoHash, _ job: Job.ID) -> Bool
 }
 
 /// One active torrent: its peers, its pieces, its trackers (spec/13). All state is confined to one
@@ -45,7 +47,10 @@ actor TorrentSession: QueueActor {
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     nonisolated let job: Job
+    /// As the job names it: the key of its files. `identity` has every hash known by now.
     nonisolated let infoHash: InfoHash
+    var identity: InfoHash
+    var hashWork = HashWork()
     let services: TorrentServices
     let peerID: PeerID
     let capabilities: PeerCapabilities
@@ -73,6 +78,8 @@ actor TorrentSession: QueueActor {
     private let trackerKey = UInt32.random(in: .min ... .max)
     private var announces: [Int: Task<Void, Never>] = [:]
     private var announceCounter = 0
+    /// The hashes each tracker has accepted.
+    private var announcedHashes: [String: Set<Digest20>] = [:]
 
     var peers: [SourceID: Peer] = [:]
     var known: [PeerAddress: KnownPeer] = [:]
@@ -125,6 +132,7 @@ actor TorrentSession: QueueActor {
          onEnd: @escaping @Sendable (TorrentSession) -> Void, onStop: @escaping @Sendable () -> Void) {
         self.job = job
         self.infoHash = infoHash
+        identity = infoHash
         self.services = services
         self.limits = limits
         self.capabilities = capabilities
@@ -170,6 +178,8 @@ actor TorrentSession: QueueActor {
         }
         do {
             guard let metainfo = try await loadMetainfo() else { return await fetchMetadata() }
+            try joinSwarms(of: metainfo)
+            guard metainfo.isHybrid || metainfo.filesWithoutLayer.isEmpty else { return await fetchMetadata(pending: metainfo) }
             try await open(metainfo)
         } catch let error as EngineError {
             await end(.fail(error))
@@ -193,8 +203,9 @@ actor TorrentSession: QueueActor {
             if source?.scheme?.lowercased() == "magnet" { return nil }
             throw EngineError.invalidTorrent("The stored torrent file is missing.")
         }
-        let metainfo = try Metainfo(torrentFile: stored)
-        guard metainfo.infoHash == hash else { throw EngineError.invalidTorrent("The stored torrent file belongs to another torrent.") }
+        // Checks the piece hashes of a version 2 torrent, which is work for the hash queue.
+        let metainfo = try await Self.offQueue { Result { try Metainfo(torrentFile: stored, isStored: true) } }.get()
+        guard metainfo.infoHash.covers(hash) else { throw EngineError.invalidTorrent("The stored torrent file belongs to another torrent.") }
         return metainfo
     }
 
@@ -204,9 +215,11 @@ actor TorrentSession: QueueActor {
         }
     }
 
-    private func fetchMetadata() async {
+    /// `pending`: the metadata is there, but not all piece hashes.
+    private func fetchMetadata(pending: Metainfo? = nil) async {
         guard !isStopping else { return }
-        guard let fetcher = services.metadataFetcher?() else {
+        let fetcher = pending == nil ? services.metadataFetcher?() : nil
+        guard fetcher != nil || pending != nil else {
             emit(.warning(.media("Getting torrent information from other peers is not available yet.")))
             return await end(.fail(.metadataTimeout))
         }
@@ -214,12 +227,15 @@ actor TorrentSession: QueueActor {
             schedule.merge(link.trackers, now: now)
             addPeers(link.peers, .magnet)
         }
+        if let pending { schedule.merge(pending.trackers, now: now) }
         _ = await services.preparePort()
         guard !isStopping else { return }
         phase = .metadata
         metadataProgressed()
+        hashWork.pending = pending
         startHandlers(with: fetcher)
         startPeerSources()
+        if let pending { fetchLayers(of: pending) }
     }
 
     private func startHandlers(with fetcher: (any MetadataFetching)?) {
@@ -232,15 +248,15 @@ actor TorrentSession: QueueActor {
     }
 
     private func startPeerSources() {
-        guard content?.metainfo.isPrivate != true, activeSources.isEmpty else { return }
+        guard (content?.metainfo ?? hashWork.pending)?.isPrivate != true, activeSources.isEmpty else { return }
         activeSources = services.peerSources
         for source in activeSources {
             // Trackers insist on a port; here it is only told when somebody listens on it.
             let port = { @Sendable [port = services.port] in port().listening.map { _ in port().announced } }
-            source.start(infoHash, port: port) { [weak self, kind = source.kind] found in
+            source.start(identity, port: port) { [weak self, kind = source.kind] found in
                 self?.post { session in
                     // Not after the torrent has turned out to be private.
-                    if session.content?.metainfo.isPrivate != true, !session.activeSources.isEmpty { session.addPeers(found, kind) }
+                    if (session.content?.metainfo ?? session.hashWork.pending)?.isPrivate != true, !session.activeSources.isEmpty { session.addPeers(found, kind) }
                 }
             }
         }
@@ -252,7 +268,7 @@ actor TorrentSession: QueueActor {
     /// The metadata says that this torrent is private: everything a private torrent must not use is
     /// stopped, and peers found that way are left.
     private func becamePrivate() {
-        for source in activeSources { source.stop(infoHash) }
+        for source in activeSources { source.stop(identity) }
         activeSources = []
         handlers.removeAll(where: \.isForbiddenForPrivateTorrents)
         for (address, peer) in known where [.dht, .exchange, .local].contains(peer.origin) {
@@ -263,8 +279,14 @@ actor TorrentSession: QueueActor {
 
     /// Called through `ExtensionHost`.
     func metadataArrived(_ rawInfo: Data) -> Bool {
-        guard infoHash.wireHashes.contains(Digest20(sha1: rawInfo)) else { return false }
-        guard phase == .metadata else { return true }
+        let found = InfoHash(sha1: identity.v1 != nil, sha256: identity.v2 != nil, of: rawInfo)
+        guard phase == .metadata, hashWork.pending == nil else { return found.covers(identity) }
+        guard found.covers(identity) else {
+            // A magnet link with two hashes that belong to different torrents.
+            guard found.v1 == identity.v1 && found.v1 != nil || found.v2 == identity.v2 && found.v2 != nil else { return false }
+            Task { await end(.fail(.hybridMismatch)) }
+            return true
+        }
         phase = .preparing
         let trackers = schedule.addresses
         let webSeeds = job.torrent?.webSeeds ?? []
@@ -274,7 +296,14 @@ actor TorrentSession: QueueActor {
                 let (files, hash) = (services.files, infoHash)
                 let isSaved = await Self.offQueue { (try? files.saveMetainfo(metainfo.torrentFile(), for: hash)) != nil }
                 guard isSaved else { return await end(.fail(.diskError(errno: EIO))) }
+                guard !isStopping else { return }
                 if metainfo.isPrivate { becamePrivate() }
+                try joinSwarms(of: metainfo)
+                guard metainfo.isHybrid || metainfo.filesWithoutLayer.isEmpty else {
+                    phase = .metadata
+                    hashWork.pending = metainfo
+                    return fetchLayers(of: metainfo)
+                }
                 try await open(metainfo)
             } catch let error as EngineError {
                 await end(.fail(error))
@@ -286,6 +315,37 @@ actor TorrentSession: QueueActor {
         }
         return true
     }
+
+    /// The piece hashes of a version 2 magnet link are complete.
+    func proceed(with metainfo: Metainfo) {
+        guard phase == .metadata else { return }
+        phase = .preparing
+        Task {
+            do {
+                let (files, hash) = (services.files, infoHash)
+                let isSaved = await Self.offQueue { (try? files.saveMetainfo(metainfo.torrentFile(), for: hash)) != nil }
+                guard isSaved else { return await end(.fail(.diskError(errno: EIO))) }
+                try await open(metainfo)
+            } catch let error as EngineError {
+                await end(.fail(error))
+            } catch let error as StorageError {
+                await end(end(for: error))
+            } catch {
+                await end(.fail(.diskError(errno: EIO)))
+            }
+        }
+    }
+
+    /// Changes the hashes under which other sources than trackers look for peers.
+    func restartSources(_ change: () -> Void) {
+        let wasRunning = !activeSources.isEmpty
+        for source in activeSources { source.stop(identity) }
+        activeSources = []
+        change()
+        if wasRunning { startPeerSources() }
+    }
+
+    var hasStopped: Bool { isStopping }
 
     /// Prepares the files, checks them if needed, and goes on the network.
     private func open(_ metainfo: Metainfo) async throws {
@@ -343,6 +403,7 @@ actor TorrentSession: QueueActor {
         if let trusted = verified {
             let usable = Self.dropMissing(trusted, PieceGeometry(metainfo), present)
             content?.setVerified(usable, strategy: strategy)
+            findUnconfirmed()
         } else if zip(metainfo.files, present).contains(where: { !$0.isPadding && $1 }) {
             try await check(present)
         }
@@ -405,27 +466,34 @@ actor TorrentSession: QueueActor {
         isCheckUnfinished = true
         epoch += 1
         let (geometry, storage, verifier) = (content.geometry, content.storage, content.verifier)
+        forgetDoubts()
         let candidates = Self.dropMissing(Bitfield(count: geometry.pieceCount, filled: true), geometry, present).indexes
         var verified = Bitfield(count: geometry.pieceCount)
         // Several at once, but not more than 32 MiB in memory.
         let width = min(8, max(1, Int(32 * 1024 * 1024 / geometry.pieceLength)))
         var done = 0
 
-        try await withThrowingTaskGroup(of: (Int, Bool).self) { group in
+        try await withThrowingTaskGroup(of: (Int, PieceCheck).self) { group in
             func add(_ piece: Int) {
                 group.addTask {
                     let data: Data
                     do { data = try await storage.read(piece: piece, offset: 0, length: geometry.size(of: piece)) } catch let error as StorageError {
-                        if error.isMissing { return (piece, false) }
+                        if error.isMissing { return (piece, .wrong(leaves: nil)) }
                         throw error
                     }
-                    return (piece, await Self.offQueue { verifier.isValid(piece: piece, [data]) })
+                    return (piece, await Self.offQueue { verifier.check(piece: piece, [data]) })
                 }
             }
             var next = candidates.makeIterator()
             for _ in 0..<width { if let piece = next.next() { add(piece) } }
-            while let (piece, isValid) = try await group.next() {
-                verified[piece] = isValid
+            while let (piece, result) = try await group.next() {
+                switch result {
+                case .valid(let node):
+                    verified[piece] = true
+                    if let node { confirmLater(piece, node) }
+                case .wrong, .unmatched: break
+                case .disagreement: throw EngineError.hybridMismatch
+                }
                 done += 1
                 checkFraction = Double(done) / Double(max(candidates.count, 1))
                 if isStopping {
@@ -469,6 +537,8 @@ actor TorrentSession: QueueActor {
             for address in known.keys where known[address]?.connection == nil { known[address]?.nextAttempt = .zero }
         } catch let error as StorageError {
             await end(checkedEnd(for: error))
+        } catch let error as EngineError {
+            await end(.fail(error))
         } catch {
             await end(.fail(.diskError(errno: EIO)))
         }
@@ -485,6 +555,10 @@ actor TorrentSession: QueueActor {
         if content.metainfo.isPrivate { handlers.removeAll(where: \.isForbiddenForPrivateTorrents) }
         startPeerSources()
         for peer in peers.values where peer.isReady { adoptEarlyState(of: peer) }
+        if content.metainfo.isHybrid {
+            fetchLayers(of: content.metainfo)
+            compareHashSets()
+        }
         if !content.isFinished, content.picker.isComplete { return finishDownload() }
         tick()
     }
@@ -516,6 +590,7 @@ actor TorrentSession: QueueActor {
         }
         if now >= nextChoke { rechoke(now) }
         for peer in peers.values where peer.isReady { requestMore(peer) }
+        maintainHashes(now)
         announceDue(now)
         connectMore(now)
         if let host { for handler in handlers { handler.tick(now, host) } }
@@ -587,6 +662,9 @@ actor TorrentSession: QueueActor {
     func state() -> TorrentState {
         var state = content?.metainfo.state(magnet: job.torrent?.magnet)
             ?? job.torrent ?? TorrentState(infoHash: infoHash.hex, metadataComplete: false)
+        // The job keeps the name it began with.
+        state.infoHash = infoHash.hex
+        state.infoHashV2 = identity.v2Hex
         if let content { state.files = content.files }
         state.trackers = schedule.addresses
         state.uploadedBytes = uploaded
@@ -602,31 +680,86 @@ actor TorrentSession: QueueActor {
         for announce in schedule.due(now) {
             announceCounter += 1
             let id = announceCounter
-            let request = announceRequest(announce.event)
+            // A hybrid torrent is announced under both of its hashes at the same time.
+            let requests = identity.wireHashes.map { hash in
+                announceRequest(announcedHashes[announce.address]?.contains(hash) == true ? announce.event : announce.event == .completed ? .completed : .started, hash)
+            }
             announces[id] = Task { [weak self, tracker = services.tracker] in
-                let result: Result<AnnounceResponse, any Error>
-                do { result = .success(try await tracker.announce(request, to: announce.address)) } catch { result = .failure(error) }
-                self?.post { $0.announced(id, announce, result) }
+                let results = await Self.announce(requests, to: announce.address, tracker)
+                self?.post { $0.announced(id, announce, results) }
             }
         }
     }
 
-    private func announced(_ id: Int, _ announce: TrackerSchedule.Announce, _ result: Result<AnnounceResponse, any Error>) {
+    private nonisolated static func announce(_ requests: [AnnounceRequest], to address: String,
+                                             _ tracker: any TrackerAnnouncing) async -> [(AnnounceRequest, Result<AnnounceResponse, any Error>)] {
+        await withTaskGroup(of: (AnnounceRequest, Result<AnnounceResponse, any Error>).self) { group in
+            for request in requests {
+                group.addTask {
+                    do { return (request, .success(try await tracker.announce(request, to: address))) } catch { return (request, .failure(error)) }
+                }
+            }
+            return await group.reduce(into: []) { $0.append($1) }
+        }
+    }
+
+    /// Trackers that know this torrent by one hash hear of the other, without waiting for their next turn.
+    func announceToNewSwarms() {
+        for (address, hashes) in announcedHashes {
+            let requests = identity.wireHashes.filter { !hashes.contains($0) }.map { announceRequest(.started, $0) }
+            guard !requests.isEmpty else { continue }
+            announceCounter += 1
+            let id = announceCounter
+            announces[id] = Task { [weak self, tracker = services.tracker] in
+                let results = await Self.announce(requests, to: address, tracker)
+                self?.post { session in
+                    guard session.announces.removeValue(forKey: id) != nil, !session.isStopping else { return }
+                    _ = session.adopt(results, address)
+                }
+            }
+        }
+    }
+
+    /// Takes the peers from the answers. The tracker works if it accepts one of the hashes.
+    private func adopt(_ results: [(AnnounceRequest, Result<AnnounceResponse, any Error>)], _ address: String) -> Result<AnnounceResponse, any Error> {
+        var combined: AnnounceResponse?
+        var failure: (any Error)?
+        for (request, result) in results {
+            switch result {
+            case .failure(let error): failure = error
+            case .success(let response):
+                announcedHashes[address, default: []].insert(request.infoHash)
+                addPeers(response.peers, .tracker, swarm: request.infoHash)
+                guard let other = combined else {
+                    combined = response
+                    continue
+                }
+                combined = AnnounceResponse(
+                    interval: max(other.interval, response.interval), minimumInterval: [other.minimumInterval, response.minimumInterval].compactMap { $0 }.max(),
+                    peers: Array(Set(other.peers + response.peers)), seeds: [other.seeds, response.seeds].compactMap { $0 }.max(),
+                    leechers: [other.leechers, response.leechers].compactMap { $0 }.max())
+            }
+        }
+        connectMore(now)
+        return combined.map { .success($0) } ?? .failure(failure ?? TrackerError("The tracker could not be reached."))
+    }
+
+    private func announced(_ id: Int, _ announce: TrackerSchedule.Announce, _ results: [(AnnounceRequest, Result<AnnounceResponse, any Error>)]) {
         guard announces.removeValue(forKey: id) != nil, !isStopping else { return }
-        switch result {
+        switch adopt(results, announce.address) {
         case .success(let response):
             schedule.succeeded(announce, response, now: now)
-            addPeers(response.peers, .tracker)
-            connectMore(now)
+            // The metadata has shown another hash since this was sent.
+            if results.count < identity.wireHashes.count { announceToNewSwarms() }
         case .failure(let error):
             schedule.failed(announce, (error as? TrackerError)?.message ?? "The tracker could not be reached.", now: now)
         }
     }
 
-    private func announceRequest(_ event: AnnounceEvent) -> AnnounceRequest {
+    private func announceRequest(_ event: AnnounceEvent, _ hash: Digest20) -> AnnounceRequest {
         // Without metadata the size is unknown; anything but 0, which would mean a seed.
         let left = content.map { $0.isFinished ? 0 : max(0, $0.wantedTotal - $0.received) } ?? 1
-        return AnnounceRequest(infoHash: infoHash.wire, peerID: peerID, port: services.port().announced, uploaded: sessionUploaded,
+        return AnnounceRequest(infoHash: hash, peerID: peerID, port: services.port().announced, uploaded: sessionUploaded,
                                downloaded: sessionDownloaded, left: left, event: event, key: trackerKey,
                                wanted: event == .stopped ? 0 : 80)
     }
@@ -634,7 +767,7 @@ actor TorrentSession: QueueActor {
     func reannounce() {
         guard isNetworking else { return }
         schedule.announceSoon(now)
-        for source in activeSources { source.refresh(infoHash) }
+        for source in activeSources { source.refresh(identity) }
         for address in known.keys where known[address]?.connection == nil { known[address]?.nextAttempt = .zero }
     }
 
@@ -642,14 +775,18 @@ actor TorrentSession: QueueActor {
     func announcedPortChanged() {
         guard isNetworking else { return }
         schedule.portChanged(now)
-        for source in activeSources { source.stop(infoHash) }
-        activeSources = []
-        startPeerSources()
+        restartSources {}
     }
 
     /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds.
     private func sayGoodbye() async {
-        let farewells = schedule.stop().map { $0.map { ($0.address, announceRequest($0.event)) } }
+        let farewells = schedule.stop().flatMap { messages in
+            // One conversation for each hash the tracker knows.
+            identity.wireHashes.compactMap { hash in
+                let known = messages.filter { announcedHashes[$0.address]?.contains(hash) == true }
+                return known.isEmpty ? nil : known.map { ($0.address, announceRequest($0.event, hash)) }
+            }
+        }
         guard !farewells.isEmpty else { return }
         await services.time.limit(Self.farewellLimit) { [tracker = services.tracker] in
             await withTaskGroup(of: Void.self) { group in
@@ -666,13 +803,13 @@ actor TorrentSession: QueueActor {
 
     /// Every wanted piece is on disk and right.
     func finishDownload() {
-        guard phase == .downloading, let content else { return }
+        guard phase == .downloading, compareHashSets(), let content else { return }
         phase = .finishing
         let storage = content.storage
         let name = finalName(content.metainfo)
         Task {
             do {
-                let path = try await storage.finish(name: name, magnet: "magnet:?xt=urn:btih:\(infoHash.hex)")
+                let path = try await storage.finish(name: name, magnet: identity.magnet)
                 await finished(path)
             } catch let error as StorageError {
                 await end(end(for: error))
@@ -874,7 +1011,7 @@ actor TorrentSession: QueueActor {
         ticker?.cancel()
         for task in announces.values { task.cancel() }
         announces = [:]
-        for source in activeSources { source.stop(infoHash) }
+        for source in activeSources { source.stop(identity) }
         activeSources = []
         disconnectAll()
         handlers = []
@@ -892,6 +1029,7 @@ actor TorrentSession: QueueActor {
                 await save()
             }
             await content.storage.closeFiles()
+            await hashWork.saving?.value
         }
 
         let resume = resumeState()

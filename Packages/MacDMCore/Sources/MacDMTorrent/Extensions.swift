@@ -113,8 +113,8 @@ final class ExtensionHost {
     }
 
     /// The `info` bytes of the torrent, once known.
-    var rawInfo: Data? { session.assumeIsolated { $0.content?.metainfo.rawInfo } }
-    var isPrivate: Bool { session.assumeIsolated { $0.content?.metainfo.isPrivate ?? false } }
+    var rawInfo: Data? { session.assumeIsolated { ($0.content?.metainfo ?? $0.hashWork.pending)?.rawInfo } }
+    var isPrivate: Bool { session.assumeIsolated { ($0.content?.metainfo ?? $0.hashWork.pending)?.isPrivate ?? false } }
 
     /// False when the bytes do not match the info-hash; they are ignored then. Otherwise the session
     /// takes over, and fails the job if the torrent is not acceptable.

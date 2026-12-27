@@ -231,9 +231,9 @@ actor TorrentStorage: QueueActor {
 
     /// For uploads: reads whole chunks of a verified piece and keeps the recent ones.
     func readForUpload(_ block: BlockRequest) throws(StorageError) -> Data {
-        guard geometry.contains(block) else { throw StorageError(code: EINVAL, path: "") }
+        guard geometry.containsServable(block) else { throw StorageError(code: EINVAL, path: "") }
         let base = geometry.offset(of: block.piece)
-        let size = geometry.size(of: block.piece)
+        let size = geometry.servableSize(of: block.piece)
         var result = Data(capacity: block.length)
         var position = block.offset
         let end = block.offset + block.length
