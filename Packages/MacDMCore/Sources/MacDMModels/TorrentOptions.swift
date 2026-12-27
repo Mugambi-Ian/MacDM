@@ -59,3 +59,11 @@ public struct TorrentOptions: Codable, Sendable, Equatable {
         return options
     }
 }
+
+/// How the space for the files of a torrent is taken (spec/13 section 20.12).
+public enum TorrentPreallocation: String, Codable, Sendable, CaseIterable {
+    /// Files have their full length at once and take space as they fill.
+    case sparse
+    /// All of the space is taken before the download begins.
+    case full
+}

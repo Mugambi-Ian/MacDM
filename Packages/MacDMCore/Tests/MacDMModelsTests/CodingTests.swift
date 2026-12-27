@@ -114,6 +114,17 @@ private var fullSettings: Settings {
     s.torrentEncryption = .require
     s.torrentUTPEnabled.toggle()
     s.torrentPortForwarding.toggle()
+    s.torrentMaxActiveDownloads = 3
+    s.torrentMaxActiveSeeds = 3
+    s.torrentMaxActive = 3
+    s.torrentIgnoreSlow.toggle()
+    s.torrentPreallocation = .full
+    s.torrentPartSuffix.toggle()
+    s.torrentWatchFolder = "/x"
+    s.torrentWatchFolderDeletes.toggle()
+    s.torrentBlocklistEnabled.toggle()
+    s.torrentBlocklistURL = "/x"
+    s.torrentUseProxy.toggle()
     s.schemaVersion = 2
     s.searchSources = [SearchSource(id: UUID(), displayName: "Made up", baseURL: URL(string: "https://source.invalid/api")!, enabled: false)]
     return s
@@ -248,6 +259,10 @@ private var fullSettings: Settings {
     #expect(s.torrentPort == 51413 && s.torrentListenEnabled && s.torrentMaxPeersPerTorrent == 50 && s.torrentMaxPeersTotal == 200)
     #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
     #expect(s.torrentSeedPolicy == .untilRatio(1.0))
+    #expect(s.torrentMaxActiveDownloads == 5 && s.torrentMaxActiveSeeds == 10 && s.torrentMaxActive == 15 && s.torrentIgnoreSlow)
+    #expect(s.torrentPreallocation == .sparse && !s.torrentPartSuffix && s.torrentWatchFolder.isEmpty && !s.torrentWatchFolderDeletes)
+    // There is no list and no address of one.
+    #expect(!s.torrentBlocklistEnabled && s.torrentBlocklistURL.isEmpty && !s.torrentUseProxy)
     #expect(s.torrentEncryption == .prefer && s.torrentPortForwarding && s.torrentUTPEnabled)
     #expect(s.verifyChecksums && !s.autoExtract && !s.postCommand.enabled && !s.webhook.enabled)
 }

@@ -58,6 +58,8 @@ public actor QueueController: DraftAccepting, JobInserting {
 
     /// Completed torrents that are seeding now.
     var seeds: [Job.ID: Seed] = [:]
+    var slowTorrents = SlowTorrents()
+    var slowTimer: (date: Date, task: Task<Void, Never>)?
     /// Seeding that ended by itself: not tried again until something changes.
     var seedHolds: Set<Job.ID> = []
     /// Magnet links that the Add sheet is asking about, by info-hash.
@@ -255,6 +257,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         var stopping: [Task<Void, Never>] = []
         for id in ids {
             guard let job = jobs[id] else { continue }
+            if job.status != .completed, job.torrent?.options.isForced == true { change(id) { $0.torrent?.options.isForced = false } }
             switch job.status {
             case .queued, .waiting:
                 forget(id)
@@ -449,7 +452,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     // MARK: - Shared helpers
 
     /// Makes a job eligible again at the owner's request.
-    private func requeue(_ id: Job.ID) {
+    func requeue(_ id: Job.ID) {
         guard let job = jobs[id] else { return }
         switch job.status {
         case .paused, .failed:

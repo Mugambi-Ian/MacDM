@@ -27,6 +27,7 @@ final class FakeTorrents: TorrentDownloading {
         var settingsChanges = 0
         var rechecked: [Job.ID] = []
         var isShutDown = false
+        var options: [(Job.ID, TorrentOptions)] = []
     }
     let state = Mutex(State())
 
@@ -69,6 +70,7 @@ final class FakeTorrents: TorrentDownloading {
     func setSeeding(_ id: Job.ID, active: Bool) async { state.withLock { $0.seeding.append(active) } }
     func recheck(_ id: Job.ID) async { state.withLock { $0.rechecked.append(id) } }
     func reannounce(_ id: Job.ID) async {}
+    func setOptions(_ id: Job.ID, _ options: TorrentOptions) async { state.withLock { $0.options.append((id, options)) } }
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { state.withLock { $0.snapshots[id] } }
     func settingsDidChange() async { state.withLock { $0.settingsChanges += 1 } }
     func shutDown() async { state.withLock { $0.isShutDown = true } }
@@ -106,34 +108,34 @@ final class FakeTorrentFiles: TorrentFileStoring {
     func fetchDirectory() throws -> URL { URL(filePath: "/nowhere/incoming", directoryHint: .isDirectory) }
 }
 
-private func hash(_ number: Int) -> String { String(repeating: "0", count: 38) + String(format: "%02x", number) }
+func hash(_ number: Int) -> String { String(repeating: "0", count: 38) + String(format: "%02x", number) }
 
-private func torrent(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> TorrentState {
+func torrent(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> TorrentState {
     TorrentState(infoHash: hash(number), pieceLength: 10, pieceCount: 10, isPrivate: isPrivate,
                  files: [TorrentFile(path: ["a.bin"], length: 60), TorrentFile(path: ["b.mp4"], length: 40)], trackers: trackers)
 }
 
-private func torrentDraft(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> JobDraft {
+func torrentDraft(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> JobDraft {
     JobDraft(url: URL(filePath: "/nowhere/torrents/\(hash(number)).torrent"), origin: .manual, kind: .torrent, name: "torrent\(number)",
              torrent: torrent(number, trackers: trackers, isPrivate: isPrivate))
 }
 
-private func progress(_ id: Job.ID, _ received: Int64 = 50, rate: Double = 1_000) -> JobEvent {
+func progress(_ id: Job.ID, _ received: Int64 = 50, rate: Double = 1_000) -> JobEvent {
     .progress(JobProgress(jobID: id, received: received, total: 100, bytesPerSecond: rate, eta: nil, connectionsActive: 1,
                           connectionsTarget: 50, segments: [], sources: [], limiterActive: false))
 }
 
 extension Rig {
-    fileprivate func job(_ id: Job.ID) async -> Job? { await queue.allJobs().first { $0.id == id } }
-    fileprivate func addTorrent(_ number: Int = 1) async -> Job.ID { await queue.add([torrentDraft(number)])[0] }
-    fileprivate func activity(_ id: Job.ID) async -> TorrentActivity? { await queue.activities[id]?.torrent }
+    func job(_ id: Job.ID) async -> Job? { await queue.allJobs().first { $0.id == id } }
+    func addTorrent(_ number: Int = 1) async -> Job.ID { await queue.add([torrentDraft(number)])[0] }
+    func activity(_ id: Job.ID) async -> TorrentActivity? { await queue.activities[id]?.torrent }
 
-    fileprivate func expectTorrents(_ ids: [Job.ID], sourceLocation: SourceLocation = #_sourceLocation) async {
+    func expectTorrents(_ ids: [Job.ID], sourceLocation: SourceLocation = #_sourceLocation) async {
         await eventually(sourceLocation: sourceLocation) { torrents.active == Set(ids) }
     }
 
     /// Completed, and seeding again with the client.
-    fileprivate func complete(_ id: Job.ID, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    func complete(_ id: Job.ID, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         torrents.finish(try #require(await job(id), sourceLocation: sourceLocation))
         await expectStatus(id, .completed, sourceLocation: sourceLocation)
         await eventually(sourceLocation: sourceLocation) { torrents.starts(id) == 2 }

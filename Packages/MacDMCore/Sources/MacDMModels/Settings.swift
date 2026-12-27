@@ -124,6 +124,26 @@ public struct Settings: Codable, Sendable, Equatable {
     public var torrentUTPEnabled: Bool = true
     /// Ask the router to forward `torrentPort`. Only while `torrentListenEnabled` is on.
     public var torrentPortForwarding: Bool = true
+    /// Torrents that download at the same time. 0: no limit. For all three.
+    public var torrentMaxActiveDownloads: Int = 5
+    public var torrentMaxActiveSeeds: Int = 10
+    /// Downloading and seeding together.
+    public var torrentMaxActive: Int = 15
+    /// Torrents under 2 KiB/s for a minute do not count against these limits.
+    public var torrentIgnoreSlow: Bool = true
+    public var torrentPreallocation: TorrentPreallocation = .sparse
+    /// Unfinished files of a torrent with several files end in `.part`.
+    public var torrentPartSuffix: Bool = false
+    /// `.torrent` files that appear here are added. Empty: off.
+    public var torrentWatchFolder: String = ""
+    /// Added files are deleted instead of being moved into the subfolder `Added`.
+    public var torrentWatchFolderDeletes: Bool = false
+    /// Uses the blocklist that was imported or fetched (`TorrentClient.importBlocklist`).
+    public var torrentBlocklistEnabled: Bool = false
+    /// Where a new blocklist is fetched from once a week. Empty: nowhere.
+    public var torrentBlocklistURL: String = ""
+    /// Torrents go through `proxy`, and nothing that would bypass it is used.
+    public var torrentUseProxy: Bool = false
 
     public var schemaVersion: Int = Settings.currentSchemaVersion
 
@@ -155,6 +175,8 @@ public struct Settings: Codable, Sendable, Equatable {
             torrentListenEnabled, torrentMaxPeersPerTorrent, torrentMaxPeersTotal, torrentDHTEnabled,
             torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, torrentEncryption, torrentUTPEnabled,
             torrentPortForwarding, schemaVersion
+        case torrentMaxActiveDownloads, torrentMaxActiveSeeds, torrentMaxActive, torrentIgnoreSlow, torrentPreallocation,
+            torrentPartSuffix, torrentWatchFolder, torrentWatchFolderDeletes, torrentBlocklistEnabled, torrentBlocklistURL, torrentUseProxy
         case searchSources
     }
 
@@ -232,6 +254,17 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&torrentUTPEnabled, .torrentUTPEnabled)
         try c.read(&torrentPortForwarding, .torrentPortForwarding)
         try c.read(&schemaVersion, .schemaVersion)
+        try c.read(&torrentMaxActiveDownloads, .torrentMaxActiveDownloads)
+        try c.read(&torrentMaxActiveSeeds, .torrentMaxActiveSeeds)
+        try c.read(&torrentMaxActive, .torrentMaxActive)
+        try c.read(&torrentIgnoreSlow, .torrentIgnoreSlow)
+        try c.read(&torrentPreallocation, .torrentPreallocation)
+        try c.read(&torrentPartSuffix, .torrentPartSuffix)
+        try c.read(&torrentWatchFolder, .torrentWatchFolder)
+        try c.read(&torrentWatchFolderDeletes, .torrentWatchFolderDeletes)
+        try c.read(&torrentBlocklistEnabled, .torrentBlocklistEnabled)
+        try c.read(&torrentBlocklistURL, .torrentBlocklistURL)
+        try c.read(&torrentUseProxy, .torrentUseProxy)
         try c.read(&searchSources, .searchSources)
 
         let all = try decoder.container(keyedBy: AnyKey.self)
@@ -307,6 +340,17 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(torrentUTPEnabled, forKey: .torrentUTPEnabled)
         try c.encode(torrentPortForwarding, forKey: .torrentPortForwarding)
         try c.encode(schemaVersion, forKey: .schemaVersion)
+        try c.encode(torrentMaxActiveDownloads, forKey: .torrentMaxActiveDownloads)
+        try c.encode(torrentMaxActiveSeeds, forKey: .torrentMaxActiveSeeds)
+        try c.encode(torrentMaxActive, forKey: .torrentMaxActive)
+        try c.encode(torrentIgnoreSlow, forKey: .torrentIgnoreSlow)
+        try c.encode(torrentPreallocation, forKey: .torrentPreallocation)
+        try c.encode(torrentPartSuffix, forKey: .torrentPartSuffix)
+        try c.encode(torrentWatchFolder, forKey: .torrentWatchFolder)
+        try c.encode(torrentWatchFolderDeletes, forKey: .torrentWatchFolderDeletes)
+        try c.encode(torrentBlocklistEnabled, forKey: .torrentBlocklistEnabled)
+        try c.encode(torrentBlocklistURL, forKey: .torrentBlocklistURL)
+        try c.encode(torrentUseProxy, forKey: .torrentUseProxy)
         try c.encode(searchSources, forKey: .searchSources)
 
         var all = encoder.container(keyedBy: AnyKey.self)

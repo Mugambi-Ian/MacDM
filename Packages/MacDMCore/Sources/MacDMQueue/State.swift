@@ -30,6 +30,7 @@ extension QueueController {
         guard activities[id] != new else { return }
         activities[id] = new
         emit(.activity(id, activity))
+        if activity.torrent != nil { measuredTorrent(id) }
     }
 
     func persist(_ job: Job) {

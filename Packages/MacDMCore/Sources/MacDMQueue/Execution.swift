@@ -316,6 +316,7 @@ extension QueueController {
             jobs[id] = job
             latestProgress[id] = progress
             emit(.progress(progress))
+            if job.kind == .torrent { measuredTorrent(id) }
             summaryChanged()
         case .sourceChanged(let status):
             change(id) {

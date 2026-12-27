@@ -1,13 +1,6 @@
 import Foundation
 import MacDMModels
 
-/// How many torrents may be active. The defaults of spec/13 section 20.11, which makes them settings.
-enum TorrentLimits {
-    static let downloads = 5
-    static let seeds = 10
-    static let total = 15
-}
-
 /// A completed torrent that is uploading. It holds no slot and does not change the job's status.
 final class Seed {
     let id: Job.ID
@@ -494,7 +487,10 @@ extension QueueController {
                     if torrent.seeding == .stopped(.policyMet) || isGoalReached(torrent) { $0.torrent?.seedPolicy = .forever }
                 }
             } else {
-                change(id) { $0.torrent?.seeding = .stopped(.byOwner) }
+                change(id) {
+                    $0.torrent?.seeding = .stopped(.byOwner)
+                    $0.torrent?.options.isForced = false
+                }
                 stopSeed(id)
             }
         }
@@ -525,26 +521,7 @@ extension QueueController {
         }
     }
 
-    /// Part of every scheduling pass.
-    func startSeeds() {
-        guard torrents != nil else { return }
-        let downloading = jobs.values.count { $0.status == .running && $0.kind == .torrent }
-        var free = max(0, min(TorrentLimits.seeds, TorrentLimits.total - downloading) - seeds.count)
-        for job in orderedJobs() where seeds[job.id] == nil {
-            guard wantsSeeding(job), !seedHolds.contains(job.id), blockReason(for: job, startedByOwner: false) == nil else {
-                if job.status == .completed, activities[job.id]?.torrent != nil { setActivity(job.id, JobActivity()) }
-                continue
-            }
-            guard free > 0 else {
-                setActivity(job.id, JobActivity(torrent: TorrentActivity(phase: .seeding, isQueuedForSeeding: true)))
-                continue
-            }
-            free -= 1
-            startSeed(job.id, checkOnly: false)
-        }
-    }
-
-    private func startSeed(_ id: Job.ID, checkOnly: Bool) {
+    func startSeed(_ id: Job.ID, checkOnly: Bool) {
         let seed = Seed(id: id, isCheckOnly: checkOnly, previous: teardowns.removeValue(forKey: id))
         seeds[id] = seed
         let uploaded = jobs[id]?.torrent?.uploadedBytes ?? 0

@@ -43,11 +43,13 @@ extension QueueController {
         boundaryTimer = nil
         expiryTimer?.task.cancel()
         expiryTimer = nil
+        slowTimer?.task.cancel()
+        slowTimer = nil
     }
 
     /// Calls `fire` after `duration`. The deadline is fixed now, not when the task first runs.
     /// `fire` must ignore a cancelled task.
-    private func timer(after duration: Duration,
+    func timer(after duration: Duration,
                        _ fire: @escaping @Sendable (isolated QueueController) -> Void) -> Task<Void, Never> {
         let sleep = clock.sleeper(for: duration)
         return Task { [weak self] in
