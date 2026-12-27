@@ -31,6 +31,13 @@ struct MacDMApp: App {
             MacDMCommands(model: model)
         }
 
+        Window("Torrent Info", id: InspectorTab.windowID) {
+            InspectorWindow(model: model)
+        }
+        .defaultSize(width: 760, height: 520)
+        .defaultLaunchBehavior(.suppressed)
+        .commandsRemoved()
+
         Window("MacDM Help", id: "help") {
             HelpView()
         }

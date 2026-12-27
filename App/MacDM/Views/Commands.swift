@@ -10,6 +10,7 @@ struct MacDMCommands: Commands {
         // bar item hidden and the window closed.
         let open = openWindow
         model.desktop?.openWindow = { open(id: "main") }
+        model.openInspector = { open(id: InspectorTab.windowID) }
         return commands
     }
 

@@ -9,6 +9,7 @@ struct HelpView: View {
         ("Show in Finder", "⇧⌘R"), ("Copy Link", "⇧⌘C"), ("Move to Top or Bottom", "⌥⌘↑ ⌥⌘↓"),
         ("Limit Speed", "⌘L"), ("Open", "↩"), ("Quick Look", "Space"), ("Remove", "⌫"),
         ("Remove and Delete File", "⌘⌫"),
+        ("Previous or Next Section in Torrent Info", "⇧⌘[ ⇧⌘]"), ("Choose or Skip Files in Torrent Info", "Space"),
     ]
 
     var body: some View {
