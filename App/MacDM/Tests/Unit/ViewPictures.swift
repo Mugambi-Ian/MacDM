@@ -110,7 +110,6 @@ struct ViewPictures {
                              system: FakeSystem(), now: { clock.instant })
         PictureSamples.fill(timed)
         let job = try #require(timed.boxes.values.first { $0.row.job.name == PictureSamples.torrentName }).row.job
-        clock.advance(.seconds(-1_800))
         for step in 0..<360 {
             clock.advance(.seconds(5))
             let speed = 5_000_000 + 1_800_000 * sin(Double(step) / 18) + 500_000 * cos(Double(step) / 5)
@@ -244,7 +243,7 @@ struct ViewPictures {
             if request.path.hasSuffix("feed.xml") {
                 let items = ["Tides", "Lighthouses", "The Old Harbour", "Sailing by Night"].enumerated().map { index, title in
                     "<item><title>Episode \(12 - index): \(title)</title><guid>\(index)</guid>"
-                        + "<pubDate>Mon, \(21 - index * 7) Dec 2026 08:00:00 GMT</pubDate>"
+                        + "<pubDate>Mon, \(["21 Dec", "14 Dec", "7 Dec", "30 Nov"][index]) 2026 08:00:00 GMT</pubDate>"
                         + "<enclosure url=\"\(request.path)/\(index).mp3\" length=\"\(48_000_000 + index * 3_000_000)\" type=\"audio/mpeg\"/></item>"
                 }
                 return .text("<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Harbour Radio</title>\(items.joined())</channel></rss>")

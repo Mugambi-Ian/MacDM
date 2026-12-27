@@ -66,7 +66,7 @@ struct TorrentDetails: View {
     private func value(_ title: LocalizedStringKey, _ text: String) -> some View {
         GridRow {
             Text(title).foregroundStyle(.secondary)
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            Text(text)
         }
         .accessibilityElement(children: .combine)
     }

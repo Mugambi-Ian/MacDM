@@ -196,10 +196,11 @@ struct MenuBarContent: View {
     private func button(_ title: LocalizedStringKey, _ row: PanelRow) -> some View {
         Button { activate(row) } label: {
             Text(title)
-                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }
+        // As dark as the text of a menu; borderless buttons are gray.
+        .buttonStyle(.plain)
         .modifier(Highlight(on: highlighted == row))
     }
 

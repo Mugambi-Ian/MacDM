@@ -69,6 +69,7 @@ struct InspectorPeersTab: View {
         } rows: {
             ForEach(inspector.peers.rows) { TableRow($0) }
         }
+        .alternatingRowBackgrounds(inspector.peers.rows.isEmpty ? .disabled : .enabled)
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Copy Address") { inspector.copyPeerAddresses(ids) }
                 .disabled(ids.isEmpty)
@@ -103,11 +104,12 @@ struct PeerFlagLegend: View {
             ForEach(PeerFlags.order, id: \.self) { flag in
                 GridRow {
                     Text(PeerFlags.letter(flag)).monospaced().bold()
-                    Text(PeerFlags.meaning(flag)).fixedSize(horizontal: false, vertical: true)
+                    Text(PeerFlags.meaning(flag))
                 }
                 .accessibilityElement(children: .combine)
             }
         }
+        .fixedSize()
         .padding(14)
     }
 }

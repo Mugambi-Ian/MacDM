@@ -86,6 +86,7 @@ struct InspectorFilesTab: View {
         } rows: {
             OutlineGroup(inspector.shownFiles, children: \.children) { TableRow($0) }
         }
+        .alternatingRowBackgrounds(inspector.shownFiles.isEmpty ? .disabled : .enabled)
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Download") { inspector.setWanted(true, ids) }
                 .disabled(!editable || ids.isEmpty)

@@ -47,6 +47,7 @@ actor PictureQueue: QueueFacade {
         try await Task.sleep(for: .seconds(3_600))
         return preview
     }
+    func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { await PictureSamples.snapshot(id, torrent.files) }
     func portForwarding() async -> PortForwardingStatus? { nil }
     func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary {
         TorrentRecipeSummary(name: PictureSamples.torrentName, fileCount: 148, totalBytes: 5_368_709_120, pieceLength: 4_194_304, pieceCount: 1_280)
@@ -192,8 +193,10 @@ enum PictureSamples {
         model.flushPending()
     }
 
-    static func snapshot(_ job: Job) -> TorrentProgress {
-        let files = (job.torrent?.files ?? []).enumerated().map { index, file in
+    static func snapshot(_ job: Job) -> TorrentProgress { snapshot(job.id, job.torrent?.files ?? []) }
+
+    static func snapshot(_ id: Job.ID, _ all: [TorrentFile]) -> TorrentProgress {
+        let files = all.enumerated().map { index, file in
             TorrentProgress.FileProgress(received: file.wanted ? Int64(Double(file.length) * [0.72, 0.55, 1, 0, 0.3, 1][index]) : 0, length: file.length)
         }
         var bits = Data(count: 160)
@@ -213,7 +216,7 @@ enum PictureSamples {
                 flags: flags[kind], isEncrypted: index % 2 == 0, source: sources[kind])
         }
         return TorrentProgress(
-            jobID: job.id, phase: .downloading, downloadedBytes: 3_100_000_000, uploadedBytes: 911_000_000, ratio: 0.29,
+            jobID: id, phase: .downloading, downloadedBytes: 3_100_000_000, uploadedBytes: 911_000_000, ratio: 0.29,
             downloadBytesPerSecond: 6_300_000, uploadBytesPerSecond: 410_000, peersConnected: 24, seedsConnected: 6, peersKnown: 131,
             availability: 9.4, files: files,
             trackers: [

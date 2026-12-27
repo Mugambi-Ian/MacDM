@@ -81,7 +81,7 @@ struct SearchView: View {
             TableColumn("Name", value: \.name) { row in
                 Text(verbatim: row.name).lineLimit(1).help(Text(verbatim: row.name))
             }
-            .width(min: 180, ideal: 340)
+            .width(min: 180, ideal: 250)
             TableColumn("Size", value: \.size) { row in
                 Text(verbatim: row.result.size.map(Format.bytes) ?? Format.none).monospacedDigit()
             }
@@ -89,15 +89,15 @@ struct SearchView: View {
             TableColumn("Seeders", value: \.seeders) { row in
                 Text(verbatim: row.result.seeders?.formatted() ?? Format.none).monospacedDigit()
             }
-            .width(min: 60, ideal: 82)
+            .width(min: 84, ideal: 86)
             TableColumn("Leechers", value: \.leechers) { row in
                 Text(verbatim: row.result.leechers?.formatted() ?? Format.none).monospacedDigit()
             }
-            .width(min: 60, ideal: 82)
+            .width(min: 70, ideal: 76)
             TableColumn("Age", value: \.age) { row in
                 Text(verbatim: row.result.published.map { Format.added($0, now: RelativeClock.shared.now) } ?? Format.none)
             }
-            .width(ideal: 100)
+            .width(ideal: 76)
             TableColumn("Source", value: \.source) { row in
                 Text(verbatim: row.source).lineLimit(1)
             }
@@ -114,6 +114,7 @@ struct SearchView: View {
         } primaryAction: { ids in
             download(ids)
         }
+        .alternatingRowBackgrounds(model.rows.isEmpty ? .disabled : .enabled)
         .overlay {
             if model.rows.isEmpty, model.hasSearched, !model.isSearching {
                 ContentUnavailableView("No Results", systemImage: "magnifyingglass")
