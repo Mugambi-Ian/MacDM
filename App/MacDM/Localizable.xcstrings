@@ -178,16 +178,6 @@
     "%lld not wanted" : {
 
     },
-    "%lld pieces, %@ each" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld pieces, %2$@ each"
-          }
-        }
-      }
-    },
     "%lld of %lld" : {
       "localizations" : {
         "en" : {
@@ -220,6 +210,16 @@
     },
     "%lld peers" : {
 
+    },
+    "%lld pieces, %@ each" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld pieces, %2$@ each"
+          }
+        }
+      }
     },
     "%lld seconds" : {
 
@@ -566,6 +566,9 @@
 
     },
     "Choose an existing folder." : {
+
+    },
+    "Choose or Skip Files in Torrent Info" : {
 
     },
     "Choose…" : {
@@ -1632,6 +1635,9 @@
 
     },
     "Previous Section" : {
+
+    },
+    "Previous or Next Section in Torrent Info" : {
 
     },
     "Priority" : {

@@ -18,7 +18,7 @@ struct InspectorFilesTab: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Reveal in Finder") { inspector.revealFiles(inspector.fileSelection) }
-                    .disabled(inspector.finishedFiles(inspector.fileSelection).isEmpty)
+                    .disabled(!inspector.canReveal(inspector.fileSelection))
             }
             .padding(8)
         }
@@ -76,7 +76,7 @@ struct InspectorFilesTab: View {
                 .disabled(!editable || ids.isEmpty)
             Divider()
             Button("Reveal in Finder") { inspector.revealFiles(ids) }
-                .disabled(inspector.finishedFiles(ids).isEmpty)
+                .disabled(!inspector.canReveal(ids))
         } primaryAction: { ids in
             inspector.revealFiles(ids)
         }

@@ -273,6 +273,7 @@ struct InspectorTests {
         inspector.setWanted(false, [inspector.files.roots[0].id])
         #expect(inspector.files.selectedCount == 1)
         let ids = Set(inspector.files.roots.map(\.id))
+        #expect(inspector.canReveal(ids) && !inspector.canReveal([]))
         inspector.revealFiles(ids)
         // The unwanted file is not there.
         #expect(fixture.system.revealed.map(\.lastPathComponent) == ["d"])
@@ -413,6 +414,21 @@ struct InspectorTests {
         #expect(redraws.count == 3)
         let same = fixture.model.visible.elementsEqual(shown, by: ===)
         #expect(same)
+    }
+
+    /// A progress report changes the row, and none of what the trackers and files tables read.
+    @Test func T70_aProgressReportDoesNotRebuildTheTables() {
+        let job = torrent()
+        let (fixture, inspector) = setUp(job)
+        inspector.apply(TorrentProgress(jobID: job.id, phase: .downloading, peers: [peer(1)]))
+        let redraws = Redraws()
+        withObservationTracking {
+            _ = (inspector.canChooseFiles, inspector.canReannounce, inspector.canReveal([]))
+            _ = (inspector.files.roots, inspector.trackers.rows, inspector.peers.rows)
+        } onChange: { redraws.add() }
+        fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 100, total: 1_000)))
+        inspector.apply(TorrentProgress(jobID: job.id, phase: .downloading, peers: [peer(1, down: 9)]))
+        #expect(redraws.count == 0)
     }
 
     // MARK: Layout

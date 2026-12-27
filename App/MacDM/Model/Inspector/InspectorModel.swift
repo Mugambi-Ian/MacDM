@@ -41,6 +41,10 @@ final class InspectorModel {
     let trackers = LiveRows<TrackerValue>()
     let files = FileOutline()
     private(set) var numbers: Numbers?
+    /// What the job allows, kept here so that a table is not rebuilt with every progress report.
+    private(set) var canChooseFiles = false
+    private(set) var canReannounce = false
+    private(set) var isComplete = false
     private(set) var portForwarding: PortForwardingStatus?
     var peerSelection: Set<String> = []
     var trackerSelection: Set<String> = []
@@ -108,6 +112,7 @@ final class InspectorModel {
         peers.clear()
         trackers.clear()
         files.show([], received: [], complete: false)
+        allow(nil)
         peerSelection = []
         trackerSelection = []
         fileSelection = []
@@ -135,6 +140,7 @@ final class InspectorModel {
                     encryptedPeers: $0.peers.count(where: \.isEncrypted))
         }
         if next != numbers { numbers = next }
+        allow(job)
         return update
     }
 
@@ -142,6 +148,7 @@ final class InspectorModel {
     func jobDidChange() {
         guard let job = job, job.id == shown else { return }
         showFiles(job)
+        allow(job)
         if snapshot == nil { apply(nil) }
     }
 
@@ -158,8 +165,14 @@ final class InspectorModel {
 
     // MARK: Files
 
-    var canChooseFiles: Bool {
-        job.map { JobAction.chooseFiles.isEnabled(for: [ActionItem($0)]) } ?? false
+    private func allow(_ job: Job?) {
+        let items = job.map { [ActionItem($0)] } ?? []
+        let choose = JobAction.chooseFiles.isEnabled(for: items)
+        let announce = JobAction.reannounce.isEnabled(for: items)
+        let complete = job?.status == .completed && job?.finalPath != nil
+        if choose != canChooseFiles { canChooseFiles = choose }
+        if announce != canReannounce { canReannounce = announce }
+        if complete != isComplete { isComplete = complete }
     }
 
     func setWanted(_ wanted: Bool, _ ids: Set<String>) {
@@ -204,16 +217,17 @@ final class InspectorModel {
         }
     }
 
+    /// Without looking at the disk, for the state of a button.
+    func canReveal(_ ids: Set<String>) -> Bool {
+        isComplete && ids.contains { files.node($0)?.isFinished == true }
+    }
+
     func revealFiles(_ ids: Set<String>) {
         let urls = finishedFiles(ids)
         if !urls.isEmpty { app.system.reveal(urls) }
     }
 
     // MARK: Commands
-
-    var canReannounce: Bool {
-        job.map { JobAction.reannounce.isEnabled(for: [ActionItem($0)]) } ?? false
-    }
 
     func reannounce() {
         guard canReannounce, let job else { return }
