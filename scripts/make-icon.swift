@@ -10,6 +10,12 @@ let catalog = URL(filePath: CommandLine.arguments[1])
 let iconSet = catalog.appending(path: "AppIcon.appiconset")
 try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
 
+func colour(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+    NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+}
+
+/// A progress ring, three quarters full, around a download arrow, on a deep green plate.
 /// All coordinates are in a 1024-point square with the origin at the bottom left.
 func draw(pixels: Int) -> Data {
     let bitmap = NSBitmapImageRep(
@@ -17,32 +23,82 @@ func draw(pixels: Int) -> Data {
         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     let context = NSGraphicsContext(bitmapImageRep: bitmap)!
     NSGraphicsContext.current = context
-    context.cgContext.scaleBy(x: CGFloat(pixels) / 1024, y: CGFloat(pixels) / 1024)
+    let cg = context.cgContext
+    cg.scaleBy(x: CGFloat(pixels) / 1024, y: CGFloat(pixels) / 1024)
+    // The smallest sizes get heavier strokes and no soft effects, so the shape still reads.
+    let small = pixels <= 64
 
     // Apple's icon grid: an 824-point rounded square centred in the canvas.
-    let plate = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
-    NSGradient(starting: NSColor(srgbRed: 0.10, green: 0.33, blue: 0.86, alpha: 1),
-               ending: NSColor(srgbRed: 0.25, green: 0.69, blue: 0.98, alpha: 1))!.draw(in: plate, angle: 90)
+    let plateRect = NSRect(x: 100, y: 100, width: 824, height: 824)
+    let plate = NSBezierPath(roundedRect: plateRect, xRadius: 185, yRadius: 185)
+    if !small {
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: -10 * CGFloat(pixels) / 1024),
+                     blur: 24 * CGFloat(pixels) / 1024, color: colour(0x000000, 0.35).cgColor)
+        colour(0x0A2F2A).setFill()
+        plate.fill()
+        cg.restoreGState()
+    }
+    NSGradient(starting: colour(0x061D1A), ending: colour(0x12463E))!.draw(in: plate, angle: 90)
+    if !small {
+        // A faint light from above, kept inside the plate.
+        cg.saveGState()
+        plate.addClip()
+        NSGradient(colors: [colour(0x35F2A7, 0.16), colour(0x35F2A7, 0)])!
+            .draw(fromCenter: NSPoint(x: 512, y: 980), radius: 0, toCenter: NSPoint(x: 512, y: 980), radius: 620)
+        cg.restoreGState()
+        colour(0xFFFFFF, 0.10).setStroke()
+        let edge = NSBezierPath(roundedRect: plateRect.insetBy(dx: 3, dy: 3), xRadius: 182, yRadius: 182)
+        edge.lineWidth = 6
+        edge.stroke()
+    }
 
+    let centre = NSPoint(x: 512, y: 512)
+    let radius: CGFloat = small ? 236 : 250
+    let ringWidth: CGFloat = small ? 112 : 78
+
+    // The track.
+    let track = NSBezierPath()
+    track.appendArc(withCenter: centre, radius: radius, startAngle: 0, endAngle: 360)
+    track.lineWidth = ringWidth
+    colour(0xFFFFFF, small ? 0.14 : 0.09).setStroke()
+    track.stroke()
+
+    // Three quarters done: from the top, clockwise, to the left.
+    let arc = CGMutablePath()
+    arc.addArc(center: centre, radius: radius, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
+    let filled = arc.copy(strokingWithWidth: ringWidth, lineCap: .round, lineJoin: .round, miterLimit: 10)
+    if !small {
+        cg.saveGState()
+        cg.setShadow(offset: .zero, blur: 46 * CGFloat(pixels) / 1024, color: colour(0x35F2A7, 0.55).cgColor)
+        cg.addPath(filled)
+        cg.setFillColor(colour(0x35F2A7).cgColor)
+        cg.fillPath()
+        cg.restoreGState()
+    }
+    cg.saveGState()
+    cg.addPath(filled)
+    cg.clip()
+    let sweep = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                           colors: [colour(0x7CFFCB).cgColor, colour(0x35F2A7).cgColor, colour(0x10C2B0).cgColor] as CFArray,
+                           locations: [0, 0.45, 1])!
+    cg.drawLinearGradient(sweep, start: CGPoint(x: 760, y: 800), end: CGPoint(x: 240, y: 260),
+                          options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    cg.restoreGState()
+
+    // The arrow.
+    let arrow = NSBezierPath()
+    arrow.lineWidth = small ? 104 : 74
+    arrow.lineCapStyle = .round
+    arrow.lineJoinStyle = .round
+    let reach: CGFloat = small ? 96 : 104
+    arrow.move(to: NSPoint(x: 512, y: 646))
+    arrow.line(to: NSPoint(x: 512, y: 392))
+    arrow.move(to: NSPoint(x: 512 - reach, y: 384 + reach))
+    arrow.line(to: NSPoint(x: 512, y: 384))
+    arrow.line(to: NSPoint(x: 512 + reach, y: 384 + reach))
     NSColor.white.setStroke()
-    let glyph = NSBezierPath()
-    glyph.lineWidth = 64
-    glyph.lineCapStyle = .round
-    glyph.lineJoinStyle = .round
-    // Arrow.
-    glyph.move(to: NSPoint(x: 512, y: 748))
-    glyph.line(to: NSPoint(x: 512, y: 420))
-    glyph.move(to: NSPoint(x: 382, y: 546))
-    glyph.line(to: NSPoint(x: 512, y: 416))
-    glyph.line(to: NSPoint(x: 642, y: 546))
-    // Tray.
-    glyph.move(to: NSPoint(x: 294, y: 430))
-    glyph.line(to: NSPoint(x: 294, y: 350))
-    glyph.appendArc(withCenter: NSPoint(x: 354, y: 350), radius: 60, startAngle: 180, endAngle: 270)
-    glyph.line(to: NSPoint(x: 670, y: 290))
-    glyph.appendArc(withCenter: NSPoint(x: 670, y: 350), radius: 60, startAngle: 270, endAngle: 0)
-    glyph.line(to: NSPoint(x: 730, y: 430))
-    glyph.stroke()
+    arrow.stroke()
 
     context.flushGraphics()
     return bitmap.representation(using: .png, properties: [:])!

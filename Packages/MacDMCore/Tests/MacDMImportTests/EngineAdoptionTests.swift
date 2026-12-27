@@ -30,12 +30,22 @@ private func resume(_ item: HyperDMFixture.Download, in harness: ImportHarness) 
     return last
 }
 
-/// Body bytes of every range answered, without the one-byte probes.
+/// Distinct body bytes asked for, without the one-byte probes. A range asked for twice (a retry on
+/// a busy machine, or a re-split near the end) counts once, so the figure does not depend on timing.
 private func fetchedBytes(_ server: RangeServer) throws -> Int64 {
-    try server.requests().filter { $0.range != "bytes=0-0" && $0.status == 206 }.reduce(0) { total, request in
-        guard let first = request.first, let last = request.last else { return total }
-        return total + last - first + 1
+    let ranges = try server.requests().filter { $0.range != "bytes=0-0" && $0.status == 206 }
+        .compactMap { request -> (first: Int64, last: Int64)? in
+            guard let first = request.first, let last = request.last, last >= first else { return nil }
+            return (first, last)
+        }
+        .sorted { $0.first < $1.first }
+    var total: Int64 = 0
+    var covered: Int64 = -1
+    for range in ranges where range.last > covered {
+        total += range.last - max(range.first, covered + 1) + 1
+        covered = range.last
     }
+    return total
 }
 
 private func adoptable(_ server: RangeServer, etag: String = "v1", metaETag: String = "v1", dataMissing: Int64 = 0) -> HyperDMFixture.Download {
@@ -70,8 +80,8 @@ private func completeAdopted(dataMissing: Int64) async throws {
     guard case .finished(let finished) = try await resume(item, in: harness) else { Issue.record("did not finish"); return }
     #expect(finished.bytes == item.size)
     #expect(try HyperDMFixture.sha256(finished.partPath) == RangeContent(seed: 3, size: item.size).sha256)
-    // `adopted` is already net of the rewind. Re-splitting near the end may ask for a tail twice, so
-    // the requested ranges can exceed the remainder, but never by as much as the adopted part.
+    // `adopted` is already net of the rewind, so at least the rest is asked for, and the adopted
+    // part is not asked for again.
     let fetched = try fetchedBytes(server)
     #expect(fetched >= item.size - adopted)
     #expect(fetched < item.size)
