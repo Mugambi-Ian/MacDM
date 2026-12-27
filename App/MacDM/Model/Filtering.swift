@@ -4,7 +4,8 @@ import MacDMModels
 enum SidebarItem: Hashable, Sendable {
     case all, active, queued, completed, failed
     case category(Category)
-    // Feeds (spec/10) add `case feed(Feed.ID)` here.
+    /// Shows the feed's items instead of downloads.
+    case feed(Feed.ID)
 
     static let library: [SidebarItem] = [.all, .active, .queued, .completed, .failed]
 
@@ -16,8 +17,11 @@ enum SidebarItem: Hashable, Sendable {
         case .completed: job.status == .completed
         case .failed: job.status == .failed
         case .category(let category): job.category == category
+        case .feed: false
         }
     }
+
+    var feedID: Feed.ID? { if case .feed(let id) = self { id } else { nil } }
 
     var rawValue: String {
         switch self {
@@ -27,6 +31,7 @@ enum SidebarItem: Hashable, Sendable {
         case .completed: "completed"
         case .failed: "failed"
         case .category(let category): "category.\(category.rawValue)"
+        case .feed(let id): "feed.\(id.uuidString)"
         }
     }
 
@@ -35,6 +40,8 @@ enum SidebarItem: Hashable, Sendable {
             self = match
         } else if rawValue.hasPrefix("category."), let category = Category(rawValue: String(rawValue.dropFirst(9))) {
             self = .category(category)
+        } else if rawValue.hasPrefix("feed."), let id = UUID(uuidString: String(rawValue.dropFirst(5))) {
+            self = .feed(id)
         } else {
             return nil
         }
@@ -48,6 +55,7 @@ enum SidebarItem: Hashable, Sendable {
         case .completed: String(localized: "Completed")
         case .failed: String(localized: "Failed")
         case .category(let category): category.title
+        case .feed: String(localized: "Feed")
         }
     }
 
@@ -59,6 +67,7 @@ enum SidebarItem: Hashable, Sendable {
         case .completed: "checkmark.circle"
         case .failed: "exclamationmark.triangle"
         case .category(let category): category.symbol
+        case .feed: "dot.radiowaves.up.forward"
         }
     }
 }

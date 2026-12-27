@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MacDMModels
 import Testing
@@ -89,6 +90,29 @@ struct ClipboardWatcherTests {
 
         await fixture.copyAndPoll(magnet, types: ["public.utf8-plain-text", "public.url"])
         #expect(fixture.desktop.offer?.offer.fileName == "Some Thing")
+    }
+
+    @Test func magnetLinksWithTrackersAreOffered() async {
+        let fixture = DesktopFixture()
+        await fixture.watch()
+        await fixture.copyAndPoll(magnet + "&tr=udp%3A%2F%2Ftracker.example.com%3A1337%2Fannounce")
+        #expect(fixture.pasteboard.reads == 1)
+        #expect(fixture.desktop.offer?.offer.url.scheme == "magnet")
+    }
+
+    /// The spy's idea of the system's detection, held against the system itself on a pasteboard of
+    /// the test's own.
+    @Test func theSystemFindsAMagnetLinksTrackersOnly() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let pasteboard = SystemPasteboard(board)
+        let bare = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Some%20Thing"
+        for (text, found) in [(bare, false), (bare + "&tr=udp%3A%2F%2Ftracker.example.com%3A1337%2Fannounce", true),
+                              ("Xk9#mQ2$vL", false), ("https://files.example.com/x.zip", true)] {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            #expect(await pasteboard.detectsWebLink() == found, "\(text)")
+        }
     }
 
     @Test func magnetLinksAreOfferedWhenAccessIsAlwaysAllowed() async {

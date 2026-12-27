@@ -9,6 +9,7 @@ struct NameCell: View {
     var body: some View {
         let row = box.row
         let compact = model.settings.compactRows
+        let note = row.statusNote(resumesAt: row.job.status == .waiting ? model.downloadsResumeAt : nil)
         HStack(spacing: 6) {
             Image(nsImage: FileIcon.icon(forName: row.job.name))
                 .resizable()
@@ -19,18 +20,27 @@ struct NameCell: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(row.job.name)
-                if let note = row.statusNote, !compact || row.isError {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(row.isError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                        .lineLimit(1)
-                        .help(note)
+                // Why a download waits is shown in compact rows too: it looks stuck otherwise.
+                if let note, !compact || row.isError || row.job.status == .waiting {
+                    HStack(spacing: 6) {
+                        Text(note)
+                            .foregroundStyle(row.isError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                            .lineLimit(1)
+                            .help(note)
+                        if row.canStartAnyway {
+                            Button("Start Anyway") { model.perform(.startNow, on: [box.id]) }
+                                .buttonStyle(.link)
+                                .fixedSize()
+                                .accessibilityIdentifier("row.startAnyway")
+                        }
+                    }
+                    .font(.caption)
                 }
             }
         }
         .controlSize(compact ? .small : .regular)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(row.statusNote.map { "\(row.job.name), \($0)" } ?? row.job.name)
+        .accessibilityLabel(note.map { "\(row.job.name), \($0)" } ?? row.job.name)
         .accessibilityIdentifier("row.name")
         .onAppear { model.visibleRowIDs.insert(box.id) }
         .onDisappear { model.visibleRowIDs.remove(box.id) }

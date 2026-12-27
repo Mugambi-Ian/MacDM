@@ -29,8 +29,11 @@ protocol QueueFacade: Sendable {
     func settingsDidChange() async
 
     func probe(_ request: JobRequest) async throws -> ProbeResult
+    /// A browser takes a download back: false when it stays because it has begun.
+    func withdraw(_ id: Job.ID) async -> Bool
 }
 
 extension QueueFacade {
     func takeLaunchNotices() async -> [LaunchNotice] { [] }
+    func withdraw(_ id: Job.ID) async -> Bool { false }
 }

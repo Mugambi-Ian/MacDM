@@ -37,35 +37,67 @@ struct UnavailableCapture: CaptureControlling {
     func regenerateToken() async throws -> String { throw Unavailable() }
 }
 
-/// The real server. `CaptureServer` does not say whether it is listening, so the app must start and
-/// stop it through here, at launch too.
+/// The real server. The app starts and stops it through here only, at launch and at quit too.
 actor CaptureServerControl: CaptureControlling {
     private let server: CaptureServer
-    private var port: Int?
+    /// The port last asked for; nil when it is meant to be off.
+    private var wanted: Int?
     private var problem: CaptureProblem?
+    private var watcher: Task<Void, Never>?
+    private var lastReopened: ContinuousClock.Instant?
+    /// A listener that fails again within this time stays closed.
+    private static let reopenInterval = Duration.seconds(60)
 
     init(server: CaptureServer) { self.server = server }
 
+    deinit { watcher?.cancel() }
+
     func status() async -> CaptureListenerStatus {
-        CaptureListenerStatus(port: port, problem: problem, lastSeen: await server.lastSeen())
+        CaptureListenerStatus(port: await server.listeningPort(), problem: problem, lastSeen: await server.lastSeen())
     }
 
-    func apply(enabled: Bool, port wanted: Int) async -> CaptureProblem? {
+    func apply(enabled: Bool, port: Int) async -> CaptureProblem? {
         guard enabled else {
-            await server.stop()
-            port = nil
+            wanted = nil
             problem = nil
+            await server.stop()
             return nil
         }
+        await watchForFailure()
+        let previous = wanted
+        wanted = port
         do {
-            port = try await server.start(port: wanted)
+            _ = try await server.start(port: port)
             problem = nil
         } catch CaptureServerError.portInUse {
-            problem = .portInUse(wanted)
+            problem = .portInUse(port)
+            // The old listener, if there is one, still runs.
+            if let previous, await server.listeningPort() != nil { wanted = previous }
         } catch {
             problem = .failed
         }
         return problem
+    }
+
+    /// A listener can stop working long after it started. It is opened again; if that fails too, or
+    /// does not last, `status()` has no port and says why.
+    private func watchForFailure() async {
+        guard watcher == nil else { return }
+        let failures = await server.listenerFailures()
+        watcher = Task { [weak self] in
+            for await _ in failures { await self?.reopen() }
+        }
+    }
+
+    private func reopen() async {
+        guard let wanted else { return }
+        let now = ContinuousClock.now
+        if let lastReopened, now - lastReopened < Self.reopenInterval {
+            problem = .failed
+            return
+        }
+        lastReopened = now
+        _ = await apply(enabled: true, port: wanted)
     }
 
     func token() async throws -> String { try await server.token() }

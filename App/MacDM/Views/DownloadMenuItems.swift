@@ -17,7 +17,8 @@ struct DownloadMenuItems: View {
         button("Resume", .resume, KeyboardShortcut(.return, modifiers: .command))
         button("Pause", .pause, KeyboardShortcut(".", modifiers: .command))
         button("Start Now", .startNow, KeyboardShortcut(.return, modifiers: [.command, .option]))
-        button("Retry", .retry, KeyboardShortcut("r", modifiers: .command))
+        // Command-R refreshes while a feed is shown.
+        button("Retry", .retry, model.sidebar.feedID == nil ? KeyboardShortcut("r", modifiers: .command) : nil)
         if inMenuBar {
             Button("Resume All") { model.resumeAll() }
                 .keyboardShortcut(.return, modifiers: [.command, .shift])

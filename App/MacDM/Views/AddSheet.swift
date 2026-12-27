@@ -61,7 +61,17 @@ struct AddSheet: View {
                     .foregroundStyle(.red)
                     .lineLimit(2)
             }
+            if form.wasDownloadedBefore, !form.duplicates.isEmpty {
+                Text("You downloaded this before, so MacDM left it to your browser. “Download Again” gets another copy with MacDM; cancel it in the browser if you don’t need both.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             probeStatus
+            if form.sendsBrowserSecrets {
+                Text("The cookies your browser handed over are sent with this download.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if form.urls.count > 1 {
                 Picker("Treat extra lines as", selection: $form.asMirrors) {
                     Text("Separate downloads").tag(false)
@@ -110,7 +120,7 @@ struct AddSheet: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .accessibilityIdentifier("add.probe")
-            case .failed(let message):
+            case .failed(let message), .refused(let message):
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -133,7 +143,6 @@ struct AddSheet: View {
                     Button("Choose…") { choosingFolder = true }
                 }
             }
-            // The media sheet (spec/08 section 6) replaces Connections with its own rows.
             if form.isSingle {
                 TextField("Name", text: $form.name, prompt: namePrompt)
             }
@@ -179,7 +188,7 @@ struct AddSheet: View {
                 TextField("User name", text: $form.user)
                 SecureField("Password", text: $form.password)
                 SecureField("Authorization header", text: $form.authorizationHeader, prompt: Text("Raw header instead"))
-                if form.isSingle {
+                if form.isSingle, Features.verifiesChecksums {
                     TextField("SHA-256", text: $form.sha256)
                     if !form.isHashValid {
                         Text("A SHA-256 has 64 hexadecimal characters.").font(.caption).foregroundStyle(.red)

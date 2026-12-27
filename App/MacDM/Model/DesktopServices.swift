@@ -97,6 +97,11 @@ final class DesktopServices {
         watcher.start()
     }
 
+    /// The app is quitting: nothing new is looked for.
+    func stop() {
+        watcher.stop()
+    }
+
     // MARK: From the model
 
     static func isBusy(_ status: JobStatus) -> Bool {

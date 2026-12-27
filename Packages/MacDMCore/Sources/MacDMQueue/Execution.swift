@@ -163,6 +163,11 @@ extension QueueController {
             fail(run.id, JobError(code: "torrentNotWired", message: "Torrent downloads are not connected yet (WP28)."))
             return nil
         }
+        if run.isMedia, !environment.streamingVideo {
+            finish(run)
+            fail(run.id, .streamingUnavailable)
+            return nil
+        }
         if run.isMedia {
             var copy = job
             copy.connectionPolicy = connectionPolicy(for: job)
@@ -203,6 +208,9 @@ extension QueueController {
     private func createDestination(of job: Job) {
         var isWanted = job.destinationDirectory == settings.downloadDirectory
         if case .hyperDM = job.origin { isWanted = true }
+        // A feed's own folder inside the default one.
+        if case .feed = job.origin,
+           (job.destinationDirectory as NSString).deletingLastPathComponent == settings.downloadDirectory { isWanted = true }
         guard isWanted, system.volumeAvailable(job.destinationDirectory) else { return }
         try? FileManager.default.createDirectory(atPath: job.destinationDirectory, withIntermediateDirectories: true)
     }

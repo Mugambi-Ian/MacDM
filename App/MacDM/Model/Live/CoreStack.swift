@@ -1,5 +1,6 @@
 import Foundation
 import MacDMEngine
+import MacDMFeeds
 import MacDMModels
 import MacDMPost
 import MacDMQueue
@@ -19,6 +20,13 @@ final class SettingsSnapshot: Sendable {
     }
 }
 
+/// The clocks of everything in the stack. Tests move them by hand.
+struct StackTime: Sendable {
+    var clock: any Clock<Duration> = ContinuousClock()
+    var now: @Sendable () -> Date = { Date.now }
+    var calendar: @Sendable () -> Calendar = { Calendar.current }
+}
+
 /// The real queue with everything under it, built once per launch. Every part shares the one set of
 /// stores made here; nothing else in the app may make its own.
 struct CoreStack: Sendable {
@@ -31,9 +39,13 @@ struct CoreStack: Sendable {
     let snapshot: SettingsSnapshot
     let engine: DownloadEngine
     let controller: QueueController
+    let feeds: FeedController
 
+    /// `feedConditions`: the live system events have one subscriber, so the feeds need their own.
+    /// `time` moves the queue and the feeds, not the engine's timeouts.
     init(paths: AppPaths, secrets: any SecretStoring, actions: any SystemActions, prompts: any OwnerPrompting,
-         conditions: any SystemConditions, sessionFactory: SessionFactory = .live) {
+         conditions: any SystemConditions, feedConditions: (any SystemConditions)? = nil,
+         sessionFactory: SessionFactory = .live, time: StackTime = StackTime()) {
         self.paths = paths
         self.secrets = secrets
         jobs = FileJobStore(paths: paths)
@@ -51,8 +63,11 @@ struct CoreStack: Sendable {
             allJobs: { await list.all() }, system: actions, prompt: prompts, tools: ToolLocator()))
         controller = QueueController(
             engine: engine, media: UnavailableMedia(), post: post, jobs: jobs, resume: resume, secrets: secrets,
-            settings: settings, system: conditions, clock: ContinuousClock())
+            settings: settings, system: conditions, clock: time.clock, now: time.now, calendar: time.calendar)
         list.set(controller)
+        feeds = FeedController(environment: FeedEnvironment(
+            paths: paths, settings: settings, queue: controller, system: feedConditions ?? conditions,
+            clock: time.clock, now: time.now))
     }
 
     /// A development data directory keeps its secrets to itself, away from the login keychain.

@@ -184,7 +184,25 @@ public enum JobStatus: String, Codable, Sendable, CaseIterable {
 
 /// Why a job is `waiting`. Never persisted.
 public enum WaitReason: String, Sendable, CaseIterable {
-    case schedule, network, disk, constrainedNetwork, archiveSet
+    case schedule, network
+    /// Too little room, or an error, on the destination's disk.
+    case disk
+    /// Low Data Mode.
+    case constrainedNetwork
+    case archiveSet
+    /// The destination's disk is not connected.
+    case volumeUnavailable
+    /// A personal hotspot or cellular connection.
+    case expensiveNetwork
+
+    /// Whether "Start Anyway" (`startNow`) can overrule it: these are the owner's own rules. Nothing
+    /// starts without a network or a disk.
+    public var canBeOverruled: Bool {
+        switch self {
+        case .schedule, .constrainedNetwork, .expensiveNetwork: true
+        case .network, .disk, .volumeUnavailable, .archiveSet: false
+        }
+    }
 }
 
 // MARK: - Sources and requests

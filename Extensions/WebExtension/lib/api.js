@@ -1,9 +1,10 @@
 // The loopback API (spec/07 section 2). 127.0.0.1 is the only host that is ever contacted, and
 // nothing here logs: errors carry no request data.
 
-export const TIMEOUTS = { ping: 300, post: 1500, read: 1500 };
+export const TIMEOUTS = { ping: 300, post: 1500, read: 1500, withdraw: 1000 };
 
-export function createClient({ fetch, setTimeout, clearTimeout }) {
+// `browserName` labels this browser in the app's settings. It goes only with the token.
+export function createClient({ fetch, setTimeout, clearTimeout, browserName }) {
   // A token the app refused is not sent again: repeated failures lock every browser out for a
   // minute (spec/07 section 3). Pairing again stores a different token, which is tried afresh.
   let refused = null;
@@ -11,7 +12,10 @@ export function createClient({ fetch, setTimeout, clearTimeout }) {
   async function call({ port, token }, method, path, { body, timeout = TIMEOUTS.read } = {}) {
     if (token && token === refused) return { status: 401, json: null };
     const headers = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+      headers["X-MacDM-Browser"] = browserName();
+    }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const abort = globalThis.AbortController ? new AbortController() : null;
     let timer;
@@ -57,6 +61,9 @@ export function createClient({ fetch, setTimeout, clearTimeout }) {
     captureSettings: (options, timeout) => call(options, "GET", "/settings/capture", { timeout }),
     activeJobs: (options) => call(options, "GET", "/jobs?state=active"),
     addJobs: (options, body) => call(options, "POST", "/jobs", { body, timeout: TIMEOUTS.post }),
+    // Takes back an addJobs request that was not answered in time.
+    withdraw: (options, request) =>
+      call(options, "POST", `/requests/${request}/withdraw`, { body: {}, timeout: TIMEOUTS.withdraw }),
   };
 }
 

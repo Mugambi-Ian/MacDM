@@ -112,6 +112,8 @@ targets:
           - MacDMEngine
           - MacDMImport
           - MacDMQueue
+          - MacDMCapture
+          - MacDMFeeds
           - MacDMSearch
           - MacDMTestSupport
     settings:

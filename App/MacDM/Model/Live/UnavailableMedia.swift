@@ -1,10 +1,10 @@
 import Foundation
 import MacDMModels
 
-/// Stands in for `MediaDownloader` until that is wired in, so that an HLS or DASH link fails with a
-/// clear message.
+/// Stands in for `MediaDownloader` while `Features.streamingVideo` is off. The queue refuses streams
+/// before they get here.
 struct UnavailableMedia: MediaDownloading {
-    private static let explanation = "Video streams (HLS and DASH) can't be downloaded yet."
+    private static let explanation = JobError.streamingUnavailable.message
 
     func inspect(_ url: URL, context: RequestContext, secrets: JobSecrets) async throws -> MediaManifest {
         throw EngineError.manifestInvalid(Self.explanation)

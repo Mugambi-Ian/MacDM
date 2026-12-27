@@ -62,11 +62,15 @@ public actor QueueController: DraftAccepting, JobInserting {
     var storeChain: Task<Void, Never>?
     var engineChain: Task<Void, Never>?
 
+    /// `now` and `calendar` are what the schedule is read against; they must move with `clock`.
     public init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
                 jobs: any JobStoring, resume: any ResumeStoring, secrets: any SecretStoring,
-                settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>) {
+                settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>,
+                now: @escaping @Sendable () -> Date = { Date.now },
+                calendar: @escaping @Sendable () -> Calendar = { Calendar.current }) {
         self.init(engine: engine, media: media, post: post, jobs: jobs, resume: resume, secrets: secrets,
-                  settings: settings, system: system, clock: clock, environment: QueueEnvironment())
+                  settings: settings, system: system, clock: clock,
+                  environment: QueueEnvironment(now: now, calendar: calendar))
     }
 
     init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
@@ -121,6 +125,10 @@ public actor QueueController: DraftAccepting, JobInserting {
         for var job in loadedJobs where jobs[job.id] == nil {
             let saved = job.status
             job.recoverAfterLaunch()
+            if job.kind.isStream, !environment.streamingVideo, job.status != .completed {
+                job.status = .failed
+                job.lastError = .streamingUnavailable
+            }
             jobs[job.id] = job
             if job.status != saved { persist(job) }
         }
@@ -265,6 +273,17 @@ public actor QueueController: DraftAccepting, JobInserting {
         reschedule()
         for task in discarding { await task.value }
         await settle()
+    }
+
+    /// Takes back a job that a browser handed over and then kept for itself. Removes it and returns
+    /// true if nothing of the file has been received; otherwise it stays, and false is returned.
+    /// True also when there is no such job.
+    public func withdraw(_ id: Job.ID) async -> Bool {
+        guard let job = jobs[id] else { return true }
+        let received = max(job.receivedBytes, latestProgress[id]?.received ?? 0)
+        guard !isShutDown, received == 0, job.status != .processing, job.status != .completed else { return false }
+        await remove([id], partFile: .delete)
+        return true
     }
 
     /// Takes a job off the list. Its sidecar and secrets go with it.

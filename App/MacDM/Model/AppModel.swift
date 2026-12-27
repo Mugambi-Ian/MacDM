@@ -12,6 +12,9 @@ final class AppModel {
     /// Every job in queue order.
     private(set) var order: [Job.ID] = []
     private(set) var summary = QueueSummary()
+    /// When the schedule next lets downloads run; nil while it does. Apart from `summary`, so that a
+    /// waiting row is not redrawn with every speed.
+    private(set) var downloadsResumeAt: Date?
     /// Ids per sidebar item, in queue order. Recomputed when membership changes, never on a progress tick.
     private(set) var membership: [SidebarItem: [Job.ID]] = [:]
     private(set) var badges: [SidebarItem: Int] = [:]
@@ -26,6 +29,11 @@ final class AppModel {
         didSet {
             guard sidebar != oldValue else { return }
             defaults?.set(sidebar.rawValue, forKey: "sidebarSelection")
+            // The menus must not act on downloads that a feed's items have taken the place of.
+            if sidebar.feedID != nil {
+                selection = []
+                detailsID = nil
+            }
             refreshVisible()
         }
     }
@@ -51,7 +59,9 @@ final class AppModel {
     private(set) var selectionItems: [ActionItem] = []
     var isSearchPresented = false
     var isTableFocused = false
-    var settings: Settings
+    var settings: Settings {
+        didSet { if settings != oldValue { live?.settingsChanged(settings) } }
+    }
 
     // MARK: Presentation
 
@@ -71,6 +81,29 @@ final class AppModel {
 
     func installDesktop(_ dependencies: DesktopDependencies) {
         desktop = DesktopServices(model: self, dependencies: dependencies)
+    }
+
+    /// nil without the real queue.
+    private(set) var feeds: FeedsModel?
+    /// The browser connection and the feeds.
+    @ObservationIgnored private(set) var live: LiveServices?
+
+    /// Call once `start()` has returned.
+    func startServices(hub: CaptureHub) async {
+        guard isReady, live == nil, let stack = services.stack else {
+            if feeds == nil, sidebar.feedID != nil { sidebar = .all }
+            return
+        }
+        let live = LiveServices(model: self, stack: stack, hub: hub)
+        self.live = live
+        feeds = live.feeds
+        await live.start(settings)
+    }
+
+    /// Keeps the copy shown here in step, and leaves a feed that is no longer there.
+    func feedsDidChange(_ feeds: [Feed]) {
+        if settings.feeds != feeds { settings.feeds = feeds }
+        if let shown = sidebar.feedID, !feeds.contains(where: { $0.id == shown }) { sidebar = .all }
     }
 
     /// The list and settings are loaded.
@@ -156,6 +189,9 @@ final class AppModel {
     /// Checkpoints and stops the downloads, writes everything to disk, and posts the notifications
     /// that were being held back to be combined.
     func shutDown() async {
+        desktop?.stop()
+        // First, so that a browser is not told of a download that the queue no longer takes.
+        await live?.stop()
         await settingsSave?.value
         await queue.shutDown()
         // The queue ends the stream, after its last changes.
@@ -175,6 +211,8 @@ final class AppModel {
         case .summary(let new):
             if new != summary {
                 summary = new
+                let resumes = new.nextScheduleChange.flatMap { $0.resumes ? $0.date : nil }
+                if resumes != downloadsResumeAt { downloadsResumeAt = resumes }
                 desktop?.summaryChanged()
             }
         }

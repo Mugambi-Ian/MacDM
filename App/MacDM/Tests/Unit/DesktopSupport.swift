@@ -51,10 +51,10 @@ final class SpyPasteboard: PasteboardReading {
         changeCount += 1
     }
 
-    /// As the system would: web links only, never magnet links.
+    /// As the system does: it finds the trackers inside a magnet link, but nothing in one without.
     func detectsWebLink() async -> Bool {
         detections += 1
-        return contents.map { !$0.hasPrefix("magnet:") && $0.contains("http") } ?? false
+        return contents.map { $0.contains("http") || $0.contains("&tr=") } ?? false
     }
 
     func string() -> String? {

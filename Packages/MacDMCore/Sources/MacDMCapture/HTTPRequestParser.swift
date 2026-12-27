@@ -122,7 +122,7 @@ struct HTTPRequestParser: Sendable {
     /// Every header the server bases a decision on.
     private static let single: Set<String> = [
         "host", "origin", "authorization", "content-length", "content-type", "sec-fetch-mode", "sec-fetch-site",
-        "access-control-request-method",
+        "access-control-request-method", "x-macdm-browser",
     ]
 }
 

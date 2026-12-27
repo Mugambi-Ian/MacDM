@@ -26,6 +26,15 @@ struct AddRequest: Identifiable, Equatable {
     /// Suggested by a `macdm://` link.
     var name: String?
     var referrer: URL?
+    /// What a browser handed over for these links: names, cookies, and the like.
+    var captured: [JobDraft] = []
+    /// Those of them that were downloaded before.
+    var finished: [Finished] = []
+
+    struct Finished: Equatable {
+        var draft: JobDraft
+        var job: Job.ID
+    }
 }
 
 extension AppModel {
@@ -106,7 +115,7 @@ extension AppModel {
     }
 
     /// The clipboard watcher must not offer what MacDM put there itself.
-    private func copy(_ text: String) {
+    func copy(_ text: String) {
         system.copy(text)
         desktop?.didWritePasteboard()
     }
@@ -371,6 +380,7 @@ extension AppModel {
                 alertMessage = String(localized: "The settings could not be saved. \(error.localizedDescription)")
             }
             await queue.settingsDidChange()
+            await live?.settingsWereSaved()
         }
     }
 

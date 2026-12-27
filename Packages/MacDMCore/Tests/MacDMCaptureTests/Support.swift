@@ -16,12 +16,35 @@ actor FakeHandler: CaptureHandling {
     var settings = Settings()
     let known = UUID()
 
+    /// What `withdraw` says stays with MacDM.
+    var keeps = false
+    private(set) var withdrawn: [Job.ID] = []
+    private var gate: CheckedContinuation<Void, Never>?
+    private var holdsSubmissions = false
+    var isHolding: Bool { gate != nil }
+
+    func set(keeps: Bool) { self.keeps = keeps }
+    /// The next `submit` waits until `release()`, like an app that is busy.
+    func holdSubmission() { holdsSubmissions = true }
+    func release() {
+        gate?.resume()
+        gate = nil
+    }
+    func withdraw(_ id: Job.ID) async -> Bool {
+        withdrawn.append(id)
+        return !keeps
+    }
+
     func set(outcomes: [AddOutcome]) { self.outcomes = outcomes }
     func set(jobs: [CaptureJob]) { self.jobs = jobs }
     func set(settings: Settings) { self.settings = settings }
 
     func submit(_ drafts: [JobDraft]) async -> [AddOutcome] {
         submitted += drafts
+        if holdsSubmissions {
+            holdsSubmissions = false
+            await withCheckedContinuation { gate = $0 }
+        }
         return outcomes ?? drafts.map { _ in .added(UUID()) }
     }
     func confirm(_ drafts: [JobDraft]) async { confirmed += drafts }

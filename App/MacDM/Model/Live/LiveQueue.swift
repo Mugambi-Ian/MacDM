@@ -113,5 +113,6 @@ actor LiveQueue: QueueFacade {
     }
     nonisolated func pauseAll() async { await controller.pauseAll() }
     nonisolated func resumeAll() async { await controller.resumeAll() }
+    nonisolated func withdraw(_ id: Job.ID) async -> Bool { await controller.withdraw(id) }
     nonisolated func probe(_ request: JobRequest) async throws -> ProbeResult { try await stack.engine.probe(request) }
 }

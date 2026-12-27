@@ -47,3 +47,17 @@ All additive. Data written before still loads.
 - `TorrentProgress.PeerRow.isEncrypted`, last in its initialiser, default `false` (section 20.18 shows it).
 
 `MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new settings.
+## WP17 — milestone 2 wiring
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `CaptureHandling.withdraw(_:) async -> Bool`, with a default that returns false | A browser takes back a download it stopped waiting for. True: dropped. |
+| MacDMModels | `WaitReason.volumeUnavailable`, `.expensiveNetwork`, `canBeOverruled` | The app says exactly why a download waits. Exhaustive switches need the two cases. |
+| MacDMModels | `Settings.pauseOnConstrainedNetwork` is now false by default | See `docs/WP17-report.md`. |
+| MacDMModels | `Features` (`streamingVideo`, `verifiesChecksums`), `JobKind.isStream`, `JobKind.stream(url:mimeType:)`, `JobError.streamingUnavailable` | Build-time switches for what is not ready. |
+| MacDMModels | `JobDraft.explicitName` is also true for a name the browser chose | The name in the link must not replace it. |
+| MacDMQueue | `QueueController.withdraw(_:)`; `now:` and `calendar:` on the public initialiser, with defaults | The above; app tests with a manual clock. |
+| MacDMQueue | Streams are refused, and loaded ones failed, while `streamingVideo` is off | Owner's decision. |
+| MacDMFeeds | `FeedController.settingsDidChange()` | The network settings count at once. |
+| MacDMStore | `SingleInstanceLock.holder(paths:)`; the lock file holds the process id | The second copy brings the right one forward. |
+| MacDMCapture | `CaptureServer.listeningPort()`, `listenerFailures()`; header `X-MacDM-Browser`; body field `request`; `POST /v1/requests/<id>/withdraw`; reply field `completed`; answers 400 `streamingUnavailable`, 409 `withdrawn` | Capture decisions. The extension has to be 1.1.0. |

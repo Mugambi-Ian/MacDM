@@ -208,15 +208,6 @@ struct LiveAppTests {
         await app.quit()
     }
 
-    @Test func aStreamLinkFailsClearlyInsteadOfCrashing() async throws {
-        let app = try LiveApp()
-        await app.launch()
-        let id = try await app.add(JobDraft(url: URL(string: "http://127.0.0.1:9/film.m3u8")!, origin: .manual))
-        await app.waitFor(.failed, id)
-        #expect(app.job(id)?.warnings.first?.contains("can't be downloaded yet") == true)
-        await app.quit()
-    }
-
     /// The question reaches the owner, and the answer the file.
     @Test func anExistingFileIsAskedAbout() async throws {
         let server = try await RangeServer.start()

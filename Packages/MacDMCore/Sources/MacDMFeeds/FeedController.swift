@@ -26,6 +26,8 @@ public actor FeedController {
     private var started = false
     /// nil until the first report arrives.
     private var network: NetworkState?
+    /// As the system reported it, before the settings are applied.
+    private var reportedNetwork: NetworkState?
     private var monitors: [Task<Void, Never>] = []
     /// When each enabled feed is next due, on the injected clock.
     private var due: [Feed.ID: Duration] = [:]
@@ -74,6 +76,7 @@ public actor FeedController {
         timer = nil
         due = [:]
         network = nil
+        reportedNetwork = nil
         let running = Array(checks.values)
         for check in running { check.cancel() }
         for check in running { await check.value }
@@ -253,7 +256,13 @@ public actor FeedController {
         return network.satisfied
     }
 
+    /// Call when the owner's settings changed: they decide on which networks feeds are checked.
+    public func settingsDidChange() async {
+        if let reportedNetwork { await networkChanged(reportedNetwork) }
+    }
+
     private func networkChanged(_ state: NetworkState) async {
+        reportedNetwork = state
         let wasAllowed = networkAllowsChecks
         let first = network == nil
         let settings = await currentSettings()

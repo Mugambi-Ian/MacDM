@@ -10,7 +10,7 @@ public struct JobDraft: Sendable, Equatable {
     public var kind: JobKind?
     /// Suggested or typed name; it is sanitised when the job is made.
     public var name: String?
-    /// True when the owner typed the name.
+    /// True when the owner typed the name, or the browser chose it: the server's does not replace it.
     public var explicitName: Bool
     public var expectedSize: Int64?
     public var mimeType: String?

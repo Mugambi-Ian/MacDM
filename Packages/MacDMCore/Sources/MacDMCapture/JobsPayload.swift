@@ -4,7 +4,7 @@ import MacDMModels
 /// The body of `POST /jobs` (spec/07 section 2.1), checked and turned into drafts. All or nothing:
 /// one unacceptable job refuses the request.
 struct JobsPayload: Sendable {
-    enum Failure: Error, Equatable { case malformed, tooLarge }
+    enum Failure: Error, Equatable { case malformed, tooLarge, streamingUnavailable }
 
     static let maximumJobs = 200
     static let maximumString = 8 * 1024
@@ -15,6 +15,8 @@ struct JobsPayload: Sendable {
     var confirm: Bool
     /// nil when the request did not name one.
     var browser: String?
+    /// Lets the browser take the request back, or send it twice without adding twice.
+    var requestID: UUID?
 
     init(_ body: Data) throws(Failure) {
         // The decoder would also take UTF-16 and UTF-32, which always contain zero bytes here.
@@ -25,6 +27,10 @@ struct JobsPayload: Sendable {
 
         confirm = wire.confirm ?? false
         browser = wire.browser.flatMap(Self.browserName)
+        if let request = wire.request {
+            guard request.utf8.count == 36, let id = UUID(uuidString: request) else { throw .malformed }
+            requestID = id
+        }
         let origin = JobOrigin.browser(name: browser ?? "Browser")
         var drafts: [JobDraft] = []
         for job in wire.jobs { drafts.append(try Self.draft(job, origin: origin)) }
@@ -41,6 +47,7 @@ struct JobsPayload: Sendable {
         var jobs: [Job]
         var confirm: Bool?
         var browser: String?
+        var request: String?
     }
 
     private static func draft(_ job: Wire.Job, origin: JobOrigin) throws(Failure) -> JobDraft {
@@ -51,6 +58,7 @@ struct JobsPayload: Sendable {
 
         let kind = job.kind ?? "http"
         guard ["http", "hls", "dash", "torrent"].contains(kind) else { throw .malformed }
+        if kind == "hls" || kind == "dash", !Features.streamingVideo { throw .streamingUnavailable }
         let isTorrent = kind == "torrent"
         let (url, urlAuthorization) = try link(job.url, allowsMagnet: isTorrent).separatingUserInfo()
 
@@ -64,6 +72,9 @@ struct JobsPayload: Sendable {
         }
         // Browsers may suggest a relative path. Only its last part is a name.
         draft.name = job.filename?.split(separator: "/").last.map { FileName.sanitise(String($0)) }
+        // The browser has already weighed the page's and the server's names. The link's own, which the
+        // engine would find, is often worse.
+        draft.explicitName = draft.name != nil
         // Browsers report an unknown size as -1.
         draft.expectedSize = job.size.flatMap { $0 >= 0 ? $0 : nil }
         draft.request.userAgent = try headerValue(job.userAgent)
@@ -113,7 +124,8 @@ struct JobsPayload: Sendable {
         return text
     }
 
-    private static func browserName(_ text: String) -> String? {
+    /// What the browser calls itself, fit to show; nil when nothing is left.
+    static func browserName(_ text: String) -> String? {
         let clean = String(text.unicodeScalars.filter { $0.properties.generalCategory != .control })
             .trimmingCharacters(in: .whitespaces)
         return nonEmpty(String(clean.prefix(maximumBrowserName)))

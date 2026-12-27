@@ -21,7 +21,10 @@ test("hand-off: POST first, then cancel, erase and a badge", async () => {
     }],
     confirm: false,
     browser: "Chrome",
+    request: "00000000-0000-4000-8000-000000000001",
   });
+  ok(world.requests.every((r) => r.path === "/ping" || r.headers["X-MacDM-Browser"] === "Chrome"));
+  equal(world.requests.find((r) => r.path === "/ping").headers, {}, "the ping says nothing");
   equal(world.cookieReads, [], "cookies are not read unless enabled");
   ok(world.badges.some((b) => b.text === "✓"));
   await world.clock.advance(2000);
@@ -69,12 +72,79 @@ test("401: a refused token is not sent again", async () => {
   equal(sent(), 1, "no further request carries the refused token");
 });
 
-test("other error statuses and a duplicate-only reply leave the download", async () => {
-  for (const server of [{ post: 200 }, { post: 403 }, { post: 429 }, { post: 500 }, { ids: [] }, { post: "down" }]) {
+test("other error statuses and an empty reply leave the download", async () => {
+  for (const server of [{ post: 200 }, ...[400, 403, 404, 405, 409, 413, 429, 500, 503].map((post) => ({ post })), { ids: [] }, { post: "down" }]) {
     const world = makeWorld({ server });
     equal((await download(world)).suggested, 1);
     ok(untouched(world), JSON.stringify(server));
   }
+});
+
+test("already downloading in MacDM: the browser's copy is cancelled", async () => {
+  const world = makeWorld({ server: { ids: [], duplicates: ["1"] } });
+  await download(world);
+  ok(!untouched(world));
+});
+
+test("already downloaded with MacDM: the browser keeps its copy while the app asks", async () => {
+  const server = { ids: [], completed: ["1"] };
+  const world = makeWorld({ server });
+  equal((await download(world)).suggested, 1);
+  ok(untouched(world));
+  // An explicit request has no copy in the browser: the app's question is the answer.
+  equal((await world.message({ type: "downloadLink", tabId: 7, url: "https://h.test/a.zip" })).ok, true);
+  const safari = makeWorld({ downloads: false, server });
+  equal((await safari.message({ type: "handoff", url: "https://h.test/a.zip" }, fromPage)).ok, false);
+});
+
+test("jobs the app refused are reported", async () => {
+  const world = makeWorld({ server: { rejected: [1] } });
+  const result = await world.background.onMenu({ menuItemId: "link", linkUrl: "https://h.test/b.zip" }, { id: 7 });
+  equal([result.ok, result.omitted], [true, 1]);
+  ok(world.badges.some((b) => b.text === "!"));
+});
+
+test("no answer in time: the request is taken back, and one side goes on", async () => {
+  for (const kept of [true, false]) {
+    const world = makeWorld({ server: { post: "hang", kept } });
+    equal((await download(world, item(), 1500)).suggested, 1);
+    const [post, withdraw] = world.requests.filter((r) => r.method === "POST");
+    equal(withdraw.path, `/requests/${post.body.request}/withdraw`);
+    equal(!untouched(world), kept);
+  }
+});
+
+test("no answer to the withdrawal either: the browser downloads", async () => {
+  const world = makeWorld({ server: { post: "hang", withdraw: "hang" } });
+  let suggested = 0;
+  world.api.downloads.onDeterminingFilename.listeners[0](item(), () => suggested++);
+  await world.clock.advance(1500);
+  equal(suggested, 0);
+  await world.clock.advance(1000);
+  equal(suggested, 1);
+  ok(untouched(world));
+});
+
+test("a download started by a form stays in the browser", async () => {
+  const world = makeWorld();
+  const request = (method, url) => world.api.webRequest.onBeforeRequest.listeners[0]({ method, url, tabId: 7 });
+  request("POST", item().url);
+  await flush();
+  equal((await download(world)).suggested, 1);
+  equal(world.requests, []);
+  // Another address, and the same one long after, are ordinary downloads.
+  await download(world, item({ url: "https://example.com/b.zip", finalUrl: "https://example.com/b.zip" }));
+  equal(world.posts().length, 1);
+  await world.clock.advance(600000);
+  request("GET", item().url);
+  await download(world);
+  equal(world.posts().length, 2);
+});
+
+test("a form is remembered after the browser stopped the worker", async () => {
+  const world = makeWorld({ session: { forms: [{ url: item().url, at: 100000 }] } });
+  await download(world);
+  equal(world.requests, []);
 });
 
 test("timeouts: ping after 300 ms, POST after 1.5 s", async () => {
@@ -221,11 +291,11 @@ test("media: recorded only when enabled, badge counts direct video, cleared on n
   const headers = (type) => [{ name: "content-type", value: type }, { name: "content-length", value: "9000000" }];
   const seen = (world, url, type) =>
     world.background.onHeaders({ tabId: 7, url, responseHeaders: headers(type) });
-  const off = makeWorld();
+  const off = makeWorld({ mediaDetection: true });
   await seen(off, "https://h.test/v.mp4", "video/mp4");
   equal((await off.message({ type: "popupState", tabId: 7 })).media, []);
 
-  const world = makeWorld({ stored: { detectMedia: true } });
+  const world = makeWorld({ stored: { detectMedia: true }, mediaDetection: true });
   await seen(world, "https://h.test/v.mp4", "video/mp4");
   await seen(world, "https://h.test/list.m3u8", "application/x-mpegURL");
   equal(world.badges.pop(), { tabId: 7, text: "1" });
@@ -239,6 +309,22 @@ test("media: recorded only when enabled, badge counts direct video, cleared on n
   world.api.tabs.onUpdated.listeners[0](7, { status: "loading" });
   await flush();
   equal((await world.message({ type: "popupState", tabId: 7 })).media, []);
+});
+
+test("media detection is switched off and hidden, whatever was stored", async () => {
+  for (const downloads of [true, false]) {
+    const world = makeWorld({ stored: { detectMedia: true, interceptClicks: false }, downloads });
+    equal(world.api.webRequest.onHeadersReceived.listeners.length, 0);
+    await world.background.onHeaders({
+      tabId: 7, url: "https://h.test/v.mp4",
+      responseHeaders: [{ name: "content-type", value: "video/mp4" }, { name: "content-length", value: "9000000" }],
+    });
+    equal((await world.message({ type: "popupState", tabId: 7 })).media, []);
+    equal((await world.message({ type: "snapshot" }, { tab: { id: 7 }, url: "https://h.test/" })).scanMedia, false);
+    await world.background.syncContentScript();
+    equal(world.scripts.length, 0);
+  }
+  ok(/<label id="detectMedia-row" hidden>/.test(readFile("../options.html")));
 });
 
 test("popup: connection states and the site switch", async () => {

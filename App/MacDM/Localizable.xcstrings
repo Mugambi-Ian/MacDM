@@ -1,7 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "The settings could not be saved. %@" : {
+    "%@" : {
 
     },
     "%@ complete in %lld segments" : {
@@ -43,6 +43,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@ – %2$@ from %3$@"
+          }
+        }
+      }
+    },
+    "%@ — %lld items" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ — %2$lld items"
           }
         }
       }
@@ -148,13 +158,53 @@
     "1 setting was imported." : {
 
     },
+    "1. In %@, type %@ in the address bar." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "1. In %1$@, type %2$@ in the address bar."
+          }
+        }
+      }
+    },
+    "2. Turn on Developer Mode." : {
+
+    },
+    "24 hours" : {
+
+    },
+    "3. Click “Load unpacked” and choose the extension folder." : {
+
+    },
+    "4. Open the extension’s options and paste the pairing token." : {
+
+    },
     "A SHA-256 has 64 hexadecimal characters." : {
+
+    },
+    "A browser appears once its extension has the pairing token. Cookies are sent only if you turn on “Send cookies with captured downloads” in the extension’s options. MacDM keeps them with its passwords, not in the download list." : {
 
     },
     "A download that receives no data for this long is reported as stalled." : {
 
     },
+    "A link is offered when its file type is listed below or its site is allowed. Nothing is requested from the site until you accept. macOS may ask you to allow pasting. A magnet link without trackers looks like any other text to macOS, and MacDM doesn’t read text it can’t tell is a link. Those are offered only if you allow MacDM to read the pasteboard in System Settings." : {
+
+    },
+    "A new token could not be made. The old one still works." : {
+
+    },
+    "Accept downloads from browsers" : {
+
+    },
     "Active" : {
+
+    },
+    "Active Download" : {
+
+    },
+    "Active Downloads" : {
 
     },
     "Adaptive" : {
@@ -166,6 +216,18 @@
     "Add" : {
 
     },
+    "Add Download" : {
+
+    },
+    "Add Download Window" : {
+
+    },
+    "Add Feed" : {
+
+    },
+    "Add Feed…" : {
+
+    },
     "Add Header" : {
 
     },
@@ -175,16 +237,34 @@
     "Add Mirror…" : {
 
     },
+    "Add Timed Limit" : {
+
+    },
     "Add a number to the name" : {
 
     },
+    "Add a site" : {
+
+    },
+    "Add copied links without asking" : {
+
+    },
     "Add from Clipboard" : {
+
+    },
+    "Add paused" : {
+
+    },
+    "Add to %@" : {
 
     },
     "Added" : {
 
     },
     "Added from clipboard: %@" : {
+
+    },
+    "Adds a link to the MacDM download list." : {
 
     },
     "Advanced" : {
@@ -211,10 +291,19 @@
     "Allow MacDM in System Settings > General > Login Items." : {
 
     },
+    "Allowed Sites" : {
+
+    },
     "Already downloaded." : {
 
     },
     "Already in your list." : {
+
+    },
+    "Also allowed, but blocking wins: %@" : {
+
+    },
+    "Any size" : {
 
     },
     "Apps" : {
@@ -226,6 +315,12 @@
     "Ask each time" : {
 
     },
+    "At least (MB)" : {
+
+    },
+    "At most (MB)" : {
+
+    },
     "Authorization header" : {
 
     },
@@ -235,13 +330,25 @@
     "Automatic (%@)" : {
 
     },
+    "Blocked Sites" : {
+
+    },
+    "Browser Integration" : {
+
+    },
     "Browser Set-up" : {
 
     },
     "Browser capture is not available in this version. Copy a link in your browser, then choose Add from Clipboard, or drag the link to the MacDM window or Dock icon." : {
 
     },
+    "Browsers" : {
+
+    },
     "Bypass proxy for" : {
+
+    },
+    "Bytes per Second" : {
 
     },
     "Cancel" : {
@@ -262,10 +369,37 @@
     "Check Again" : {
 
     },
+    "Check Link" : {
+
+    },
+    "Check every" : {
+
+    },
+    "Check this feed now" : {
+
+    },
+    "Checked %@" : {
+
+    },
+    "Checking the feed…" : {
+
+    },
     "Checking the link…" : {
 
     },
+    "Choose an existing folder." : {
+
+    },
     "Choose…" : {
+
+    },
+    "Chromium Browsers" : {
+
+    },
+    "Chromium browsers may remind you to disable developer mode extensions when they start." : {
+
+    },
+    "Clipboard" : {
 
     },
     "Close" : {
@@ -278,6 +412,9 @@
 
     },
     "Completed" : {
+
+    },
+    "Connected (last seen %@)" : {
 
     },
     "Connection timeout" : {
@@ -317,7 +454,13 @@
     "Cookie" : {
 
     },
+    "Copied. Paste it into the extension's options." : {
+
+    },
     "Copy (needs %@ free)" : {
+
+    },
+    "Copy Feed Link" : {
 
     },
     "Copy File Path" : {
@@ -326,7 +469,13 @@
     "Copy Link" : {
 
     },
+    "Copy Pairing Token" : {
+
+    },
     "Copying “%@”…" : {
+
+    },
+    "Create a folder for this feed" : {
 
     },
     "Created" : {
@@ -347,7 +496,19 @@
     "Default connections" : {
 
     },
+    "Default download folder" : {
+
+    },
+    "Default limit per download" : {
+
+    },
     "Diagnostics list versions, settings without passwords, and numbers of downloads. They contain no links, cookies, or tokens." : {
+
+    },
+    "Disable" : {
+
+    },
+    "Disabled" : {
 
     },
     "Dismiss" : {
@@ -380,22 +541,82 @@
     "Download Failed" : {
 
     },
+    "Download Schedule" : {
+
+    },
+    "Download existing items" : {
+
+    },
     "Download folder" : {
+
+    },
+    "Download new items automatically" : {
+
+    },
+    "Download the selected items" : {
+
+    },
+    "Downloaded" : {
 
     },
     "Downloading" : {
 
     },
+    "Downloading %@" : {
+
+    },
     "Downloads" : {
+
+    },
+    "Downloads already added from it stay in the list." : {
+
+    },
+    "Downloads can never run. Select a day, or turn the window off." : {
 
     },
     "Downloads pause at %@" : {
 
     },
+    "Downloads pause at %@." : {
+
+    },
     "Downloads resume at %@" : {
 
     },
+    "Downloads resume at %@." : {
+
+    },
+    "Downloads run during either." : {
+
+    },
+    "Edit…" : {
+
+    },
+    "Enable" : {
+
+    },
+    "Ends the next day" : {
+
+    },
+    "Enter a limit above 0." : {
+
+    },
+    "Enter a port from 1024 to 65535." : {
+
+    },
+    "Enter a size in MiB, or leave empty for any size." : {
+
+    },
+    "Enter a speed above 0, without thousands separators." : {
+
+    },
     "Enter an address such as http://proxy.example.com:8080 or socks5://127.0.0.1:1080." : {
+
+    },
+    "Every paired browser stops working until you paste the new token into its extension." : {
+
+    },
+    "Exclude" : {
 
     },
     "Export Diagnostics…" : {
@@ -413,16 +634,49 @@
     "Failing, will retry" : {
 
     },
+    "Feed" : {
+
+    },
+    "Feed error: %@" : {
+
+    },
+    "Feed link" : {
+
+    },
+    "Feeds" : {
+
+    },
+    "File types to capture" : {
+
+    },
+    "Filters" : {
+
+    },
     "Find" : {
 
     },
     "Fixed" : {
 
     },
+    "Folder" : {
+
+    },
+    "Fraction Done" : {
+
+    },
+    "From" : {
+
+    },
+    "From the feed" : {
+
+    },
     "From the server" : {
 
     },
     "General" : {
+
+    },
+    "Get Active Downloads" : {
 
     },
     "Get Info" : {
@@ -437,7 +691,13 @@
     "Headers" : {
 
     },
+    "Hidden" : {
+
+    },
     "Hide" : {
+
+    },
+    "Hide pairing token" : {
 
     },
     "High" : {
@@ -456,6 +716,12 @@
 
     },
     "ID" : {
+
+    },
+    "If Safari does not list MacDM, turn on Develop > Allow Unsigned Extensions. Safari turns it off when it quits." : {
+
+    },
+    "If this list is not empty, browsers capture only from these sites. Copied links from them are offered whatever their type." : {
 
     },
     "Ignore" : {
@@ -507,7 +773,16 @@
     "Importing…" : {
 
     },
+    "Include" : {
+
+    },
     "Integrity" : {
+
+    },
+    "Job ID" : {
+
+    },
+    "Keep Both" : {
 
     },
     "Keep partial files" : {
@@ -522,13 +797,25 @@
     "Launch at login" : {
 
     },
+    "Left out, not a file type: %@" : {
+
+    },
     "Library" : {
+
+    },
+    "Limit" : {
 
     },
     "Limit Speed" : {
 
     },
     "Limit Speed (%@)" : {
+
+    },
+    "Limit download speed" : {
+
+    },
+    "Limit each check" : {
 
     },
     "Limit the download speed. Hold for more choices." : {
@@ -544,6 +831,12 @@
 
     },
     "Links, one per line" : {
+
+    },
+    "Listening on port %@" : {
+
+    },
+    "Lists the downloads in progress with their progress and speed." : {
 
     },
     "Load Sample Data" : {
@@ -570,6 +863,9 @@
     "MacDM Help" : {
 
     },
+    "MacDM did not finish starting." : {
+
+    },
     "MacDM does not change Hyper Download Manager's files." : {
 
     },
@@ -589,6 +885,12 @@
 
     },
     "Magnet link" : {
+
+    },
+    "Make a new pairing token?" : {
+
+    },
+    "Mark All as Seen" : {
 
     },
     "Messages" : {
@@ -627,10 +929,28 @@
     "Never" : {
 
     },
+    "Never captured. An entry also covers its subdomains." : {
+
+    },
+    "New" : {
+
+    },
     "New Download" : {
 
     },
     "New Download…" : {
+
+    },
+    "New token made. Pair each browser again." : {
+
+    },
+    "Newest %lld" : {
+
+    },
+    "Next check %@" : {
+
+    },
+    "No Chrome, Brave, Edge, or Arc was found." : {
 
     },
     "No Downloads" : {
@@ -648,6 +968,15 @@
     "No data from Hyper Download Manager was found." : {
 
     },
+    "No day is selected, so this limit never applies." : {
+
+    },
+    "No day is selected, so this window allows no time." : {
+
+    },
+    "No file type is listed, so browsers take over no downloads." : {
+
+    },
     "No settings were imported." : {
 
     },
@@ -660,10 +989,28 @@
     "Not Now" : {
 
     },
+    "Not a host name, so it matches no site." : {
+
+    },
+    "Not a host name: %@" : {
+
+    },
+    "Not a valid regular expression: %@" : {
+
+    },
     "Not available" : {
 
     },
+    "Not available in this build" : {
+
+    },
     "Not checked" : {
+
+    },
+    "Not running" : {
+
+    },
+    "Not seen since MacDM opened" : {
 
     },
     "Not verified" : {
@@ -696,6 +1043,9 @@
     "On" : {
 
     },
+    "Only the newest %lld" : {
+
+    },
     "Open" : {
 
     },
@@ -705,10 +1055,26 @@
     "Open Notification Settings…" : {
 
     },
+    "Open Safari Extension Settings" : {
+
+    },
     "Other" : {
 
     },
     "Overall progress" : {
+
+    },
+    "Overlaps window %@. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Overlaps window %1$@. %2$@"
+          }
+        }
+      }
+    },
+    "Pairing token" : {
 
     },
     "Partial files will be deleted." : {
@@ -720,6 +1086,9 @@
     "Paste a link, drag one here, or click +" : {
 
     },
+    "Paste it into the options page of the MacDM extension." : {
+
+    },
     "Pause" : {
 
     },
@@ -729,16 +1098,43 @@
     "Pause All" : {
 
     },
+    "Pause All Downloads" : {
+
+    },
+    "Pause on Low Data Mode networks" : {
+
+    },
+    "Pause on hotspot and cellular networks" : {
+
+    },
     "Pause the selected downloads, or all of them" : {
 
     },
     "Paused" : {
 
     },
+    "Pauses every download in MacDM." : {
+
+    },
     "Play a sound" : {
 
     },
+    "Port" : {
+
+    },
+    "Port %@ is in use" : {
+
+    },
+    "Power and Network" : {
+
+    },
     "Preparing “%@”…" : {
+
+    },
+    "Press Return after each word. Write /…/ for a regular expression. Include empty means everything." : {
+
+    },
+    "Prevent sleep while downloading" : {
 
     },
     "Priority" : {
@@ -760,6 +1156,9 @@
 
     },
     "Proxy password" : {
+
+    },
+    "Published" : {
 
     },
     "Queue" : {
@@ -801,7 +1200,19 @@
     "Referer" : {
 
     },
+    "Refresh" : {
+
+    },
+    "Regenerate Token" : {
+
+    },
+    "Regenerate Token…" : {
+
+    },
     "Remove" : {
+
+    },
+    "Remove %@" : {
 
     },
     "Remove %lld downloads?" : {
@@ -822,7 +1233,25 @@
     "Remove completed downloads" : {
 
     },
+    "Remove the feed “%@”?" : {
+
+    },
+    "Remove this window" : {
+
+    },
+    "Remove window %lld" : {
+
+    },
+    "Removed from the list" : {
+
+    },
+    "Remove…" : {
+
+    },
     "Reorder" : {
+
+    },
+    "Replace" : {
 
     },
     "Replace my MacDM settings" : {
@@ -834,10 +1263,16 @@
     "Reset Host Profiles" : {
 
     },
+    "Restore Default File Types" : {
+
+    },
     "Resume" : {
 
     },
     "Resume All" : {
+
+    },
+    "Resume All Downloads" : {
 
     },
     "Resume not supported" : {
@@ -849,6 +1284,9 @@
     "Resume the selected downloads, or all of them" : {
 
     },
+    "Resumes every paused download in MacDM." : {
+
+    },
     "Retry" : {
 
     },
@@ -858,6 +1296,18 @@
     "SHA-256" : {
 
     },
+    "Safari" : {
+
+    },
+    "Safari could not open the settings. Open Safari > Settings > Extensions." : {
+
+    },
+    "Safari needs Develop > Allow Unsigned Extensions each time it is opened." : {
+
+    },
+    "Save" : {
+
+    },
     "Save to" : {
 
     },
@@ -865,6 +1315,9 @@
 
     },
     "Seconds ago" : {
+
+    },
+    "Seen" : {
 
     },
     "Segment map" : {
@@ -888,6 +1341,9 @@
     "Show %@ in Finder" : {
 
     },
+    "Show Extension Folder" : {
+
+    },
     "Show Last Report" : {
 
     },
@@ -906,7 +1362,13 @@
     "Show or Hide Sidebar" : {
 
     },
+    "Show pairing token" : {
+
+    },
     "Show speed in menu bar" : {
+
+    },
+    "Shown as Chrome" : {
 
     },
     "Simultaneous downloads" : {
@@ -922,6 +1384,12 @@
 
     },
     "Skipped" : {
+
+    },
+    "Skipped: %@" : {
+
+    },
+    "Smallest file to capture (MiB)" : {
 
     },
     "Sort By" : {
@@ -942,7 +1410,13 @@
     "Speed Limit" : {
 
     },
+    "Speed Limits" : {
+
+    },
     "Speed limit" : {
+
+    },
+    "Speed limit for all downloads" : {
 
     },
     "Speed over the last minute" : {
@@ -951,7 +1425,13 @@
     "Stall timeout" : {
 
     },
+    "Start Anyway" : {
+
+    },
     "Start Now" : {
+
+    },
+    "Start Paused" : {
 
     },
     "Start immediately" : {
@@ -960,7 +1440,22 @@
     "Started" : {
 
     },
+    "State" : {
+
+    },
+    "Status" : {
+
+    },
     "System proxy" : {
+
+    },
+    "That is not a download link MacDM accepts." : {
+
+    },
+    "The browser connection could not be started. Try another port." : {
+
+    },
+    "The cookies your browser handed over are sent with this download." : {
 
     },
     "The data from Hyper Download Manager could not be read. Try again." : {
@@ -969,10 +1464,37 @@
     "The diagnostics could not be written. Try again." : {
 
     },
+    "The display may still sleep. A download that runs out of disk space waits, and starts again once there is room for the rest of it plus 100 MB." : {
+
+    },
     "The download list could not be loaded. %@" : {
 
     },
+    "The download list was damaged and could not be restored, so it starts empty. The damaged file was kept as “%@” in the MacDM data folder." : {
+
+    },
+    "The download list was damaged. It was restored from the copy made at the last launch, so the newest changes may be missing." : {
+
+    },
+    "The extension folder could not be prepared. Reinstall MacDM." : {
+
+    },
+    "The feed could not be read: %@." : {
+
+    },
+    "The feed is larger than 10 MB." : {
+
+    },
     "The import did not finish. Try again." : {
+
+    },
+    "The lower limit applies while both do." : {
+
+    },
+    "The pairing token is not available." : {
+
+    },
+    "The pairing token was copied." : {
 
     },
     "The partial file will be deleted." : {
@@ -981,16 +1503,52 @@
     "The password could not be saved. Try again." : {
 
     },
+    "The replaced or skipped file goes to the Trash." : {
+
+    },
+    "The server answered with status %lld." : {
+
+    },
+    "The server could not be reached." : {
+
+    },
+    "The settings could not be saved. %@" : {
+
+    },
+    "The settings were damaged, so MacDM starts with the default settings. The damaged file was kept as “%@” in the MacDM data folder." : {
+
+    },
+    "The token could not be read." : {
+
+    },
+    "There are no web links in the selection." : {
+
+    },
     "These settings arrive in a later update." : {
 
     },
+    "This data was written by a newer MacDM. You can look at your downloads, but changes will not be saved." : {
+
+    },
     "This disk cannot clone files. Turn on Copy to continue." : {
+
+    },
+    "This link came from another app or a web page. It has not been contacted." : {
+
+    },
+    "This link is not an RSS or Atom feed." : {
 
     },
     "This server does not support resume. Pausing will restart the download." : {
 
     },
     "Time Left" : {
+
+    },
+    "Timed Speed Limits" : {
+
+    },
+    "Title" : {
 
     },
     "Total connection budget" : {
@@ -1002,7 +1560,16 @@
     "Try Again" : {
 
     },
+    "Turn on MacDM, then allow it on every website. Paste the pairing token in its options." : {
+
+    },
+    "URL" : {
+
+    },
     "Unit" : {
+
+    },
+    "Unit of %@" : {
 
     },
     "Unknown" : {
@@ -1018,6 +1585,9 @@
 
     },
     "Update Link…" : {
+
+    },
+    "Use Default" : {
 
     },
     "User name" : {
@@ -1044,19 +1614,37 @@
     "Waiting" : {
 
     },
-    "Waiting for an unrestricted network" : {
+    "Waiting because this network is a hotspot or mobile connection" : {
 
     },
-    "Waiting for disk space" : {
+    "Waiting because this network is in Low Data Mode" : {
 
     },
-    "Waiting for network" : {
+    "Waiting for a network connection" : {
 
     },
-    "Waiting for schedule" : {
+    "Waiting for the disk to be connected" : {
+
+    },
+    "Waiting for the disk “%@” to be connected" : {
+
+    },
+    "Waiting for the disk, which is full or can't be written to" : {
 
     },
     "Waiting for the other parts" : {
+
+    },
+    "Waiting for the schedule" : {
+
+    },
+    "Waiting for the schedule, which starts %@" : {
+
+    },
+    "Watch the clipboard for download links" : {
+
+    },
+    "What to Capture" : {
 
     },
     "When a download completes" : {
@@ -1071,13 +1659,34 @@
     "When all downloads finish" : {
 
     },
+    "While “Limit download speed” is on, its limit replaces the timed limits below. A download’s own limit replaces the default. 1 KB is 1,000 bytes." : {
+
+    },
+    "Window %lld" : {
+
+    },
+    "Window %lld on" : {
+
+    },
+    "With no window turned on, downloads may always run. Otherwise they run only inside a window, by this Mac’s clock. Equal start and end times mean 24 hours." : {
+
+    },
     "Working" : {
 
     },
     "You can get files back from the Trash." : {
 
     },
+    "You downloaded this before, so MacDM left it to your browser. “Download Again” gets another copy with MacDM; cancel it in the browser if you don’t need both." : {
+
+    },
     "and %lld more…" : {
+
+    },
+    "example.com" : {
+
+    },
+    "just now" : {
 
     },
     "limited to %@" : {
@@ -1089,37 +1698,7 @@
     "set" : {
 
     },
-    "“%@” can't be found. It may have been moved or deleted." : {
-
-    },
-    "“%@” could not be moved to the Trash. It is still in your list." : {
-
-    },
-    "This link came from another app or a web page. It has not been contacted." : {
-
-    },
-    "Check Link" : {
-
-    },
-    "Keep Both" : {
-
-    },
-    "Replace" : {
-
-    },
-    "The replaced or skipped file goes to the Trash." : {
-
-    },
-    "The download list was damaged. It was restored from the copy made at the last launch, so the newest changes may be missing." : {
-
-    },
-    "This data was written by a newer MacDM. You can look at your downloads, but changes will not be saved." : {
-
-    },
-    "The download list was damaged and could not be restored, so it starts empty. The damaged file was kept as “%@” in the MacDM data folder." : {
-
-    },
-    "The settings were damaged, so MacDM starts with the default settings. The damaged file was kept as “%@” in the MacDM data folder." : {
+    "to" : {
 
     },
     "“%@” already exists in “%@”." : {
@@ -1131,6 +1710,12 @@
           }
         }
       }
+    },
+    "“%@” can't be found. It may have been moved or deleted." : {
+
+    },
+    "“%@” could not be moved to the Trash. It is still in your list." : {
+
     }
   },
   "version" : "1.0"

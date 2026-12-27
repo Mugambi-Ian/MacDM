@@ -14,13 +14,18 @@ extension QueueController {
     /// Whether a job may not run now, and why, in the order of spec/04 section 2 step 2. A job that
     /// is already running rides out a lost network for 30 s.
     func blockReason(for job: Job, startedByOwner: Bool) -> WaitReason? {
-        if !system.volumeAvailable(job.destinationDirectory) { return .disk }
+        if !system.volumeAvailable(job.destinationDirectory) { return .volumeUnavailable }
         if !network.satisfied, job.status != .running || networkGraceExpired { return .network }
         if startedByOwner { return nil }
-        if network.constrained && settings.pauseOnConstrainedNetwork
-            || network.expensive && settings.pauseOnExpensiveNetwork { return .constrainedNetwork }
+        if network.constrained, settings.pauseOnConstrainedNetwork { return .constrainedNetwork }
+        if network.expensive, settings.pauseOnExpensiveNetwork { return .expensiveNetwork }
         if !currentTimetable().allowed { return .schedule }
         return nil
+    }
+
+    /// Why a job the engine paused by itself still waits.
+    private func holdReason(_ id: Job.ID) -> WaitReason? {
+        diskHolds[id] == .volumeUnavailable ? .volumeUnavailable : engineHolds[id]
     }
 
     /// The limits in force now (spec/04 section 4). Every limit is computed here.
@@ -51,7 +56,7 @@ extension QueueController {
 
         // Steps 2 and 3: block, and release what is no longer blocked.
         for job in orderedJobs() where job.status == .queued || job.status == .waiting {
-            let reason = engineHolds[job.id] ?? blockReason(for: job, startedByOwner: startedNow.contains(job.id))
+            let reason = holdReason(job.id) ?? blockReason(for: job, startedByOwner: startedNow.contains(job.id))
             if let reason {
                 if job.status == .queued { setStatus(job.id, .waiting) }
                 setActivity(job.id, JobActivity(waitReason: reason))

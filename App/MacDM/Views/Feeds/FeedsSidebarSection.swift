@@ -89,9 +89,14 @@ extension View {
 /// File > Add Feed… (Option-Command-N).
 struct AddFeedButton: View {
     let model: FeedsModel?
+    /// The sheet needs the main window.
+    var openWindow: () -> Void = {}
 
     var body: some View {
-        Button("Add Feed…") { model?.presentAdd() }
+        Button("Add Feed…") {
+            openWindow()
+            model?.presentAdd()
+        }
             .keyboardShortcut("n", modifiers: [.command, .option])
             .disabled(model == nil)
     }
