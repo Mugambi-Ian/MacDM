@@ -1,0 +1,116 @@
+import AppKit
+import MacDMModels
+import Observation
+
+/// Where `macdm://` links, the Services entry, and the App Intents meet the model. It holds what
+/// arrives before the queue has started, which is how a launch by one of them works, and never
+/// replaces a sheet that is open: a web page must not be able to change one under the owner's hand.
+@MainActor
+final class CaptureHub {
+    static let shared = CaptureHub()
+
+    /// Requests held while a sheet is open. A page that floods the scheme loses the rest.
+    static let maximumWaiting = 5
+
+    struct NotReady: Error {}
+
+    private(set) var model: AppModel?
+    private var waiting: [AddRequest] = []
+    private var observing = false
+    private let bringForward: @MainActor () -> Void
+    private let patience: Duration
+
+    init(patience: Duration = .seconds(30), bringForward: @escaping @MainActor () -> Void = CaptureHub.showMainWindow) {
+        self.patience = patience
+        self.bringForward = bringForward
+    }
+
+    /// Called once `AppModel.start()` has returned.
+    func modelDidStart(_ model: AppModel) {
+        self.model = model
+    }
+
+    func readyModel() async throws -> AppModel {
+        let clock = ContinuousClock()
+        let deadline = clock.now + patience
+        while true {
+            if let model { return model }
+            guard clock.now < deadline else { throw NotReady() }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    // MARK: macdm://
+
+    /// Takes the `macdm:` links out of what the system asked the app to open; the rest is ignored here.
+    func open(_ urls: [URL]) {
+        let links = urls.filter { $0.scheme?.lowercased() == MacDMLink.scheme }.compactMap(MacDMLink.parse)
+        guard !links.isEmpty else { return }
+        Task {
+            for link in links { await handle(link) }
+        }
+    }
+
+    func handle(_ link: MacDMLink) async {
+        guard let model = try? await readyModel() else { return }
+        switch link {
+        case .show(let id):
+            bringForward()
+            guard let id else { return }
+            // Right after a launch the queue's first events may still be on their way.
+            for _ in 0..<100 where model.boxes[id] == nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            if model.boxes[id] != nil { model.show([id]) }
+        case .add(let urls, let referrer, let name):
+            present(AddRequest(urls: urls, origin: .urlScheme, name: name, referrer: referrer), in: model)
+        }
+    }
+
+    // MARK: The Add sheet
+
+    func addFromService(_ urls: [URL]) {
+        Task {
+            guard !urls.isEmpty, let model = try? await readyModel() else { return }
+            present(AddRequest(urls: urls, origin: .service), in: model)
+        }
+    }
+
+    private func present(_ request: AddRequest, in model: AppModel) {
+        bringForward()
+        guard waiting.count < Self.maximumWaiting,
+              !waiting.contains(where: { $0.urls == request.urls && $0.origin == request.origin })
+        else { return }
+        waiting.append(request)
+        presentNext(in: model)
+    }
+
+    private func presentNext(in model: AppModel) {
+        guard !waiting.isEmpty, !observing else { return }
+        let busy = withObservationTracking {
+            model.addRequest != nil || model.prompt != nil || model.importSession != nil
+        } onChange: { [weak self, weak model] in
+            // Runs before the change lands; look again afterwards.
+            Task { @MainActor in
+                guard let self, let model else { return }
+                self.observing = false
+                self.presentNext(in: model)
+            }
+        }
+        if busy {
+            observing = true
+        } else {
+            model.detailsID = nil
+            model.addRequest = waiting.removeFirst()
+            presentNext(in: model)
+        }
+    }
+
+    // MARK: Window
+
+    static func showMainWindow() {
+        NSApp.activate()
+        let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+        main?.makeKeyAndOrderFront(nil)
+    }
+}
