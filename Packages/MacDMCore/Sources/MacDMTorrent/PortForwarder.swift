@@ -88,6 +88,14 @@ struct RouterClient: Sendable {
 
     let network: ForwardingNetwork
     let time: TimeSource
+    /// PCP: only who knows it may change what is there. Kept as long as this client, so that it still
+    /// fits when the network was away for a while.
+    private let nonce = Data((0..<12).map { _ in UInt8.random(in: .min ... .max) })
+
+    init(network: ForwardingNetwork, time: TimeSource) {
+        self.network = network
+        self.time = time
+    }
 
     /// `track` hears of each mapping before the router is asked for it, so that it can be removed even
     /// when the answer never arrives, and nil when the router refused it: the port may belong to
@@ -138,15 +146,8 @@ struct RouterClient: Sendable {
 
     private func pcp(_ router: Router, _ port: UInt16, _ previous: PortMapping?, limit: Duration, _ track: @Sendable (PortMapping?) async -> Void)
         async throws(ForwardingError) -> Attempt {
-        let nonce: Data
-        var mapping: PortMapping
-        // Only who knows the nonce may change what is there.
-        if let previous, case .pcp(let known) = previous.kind {
-            (nonce, mapping) = (known, previous)
-        } else {
-            nonce = Data((0..<12).map { _ in UInt8.random(in: .min ... .max) })
-            mapping = PortMapping(kind: .pcp(nonce: nonce), router: router, port: port, external: [:])
-        }
+        var mapping = PortMapping(kind: .pcp(nonce: nonce), router: router, port: port, external: [:])
+        if let previous, previous.kind == mapping.kind { mapping = previous }
         await track(mapping)
 
         func ask(_ kind: MappedProtocol, _ limit: Duration) async throws(ForwardingError) -> PCP.Answer? {

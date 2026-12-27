@@ -37,6 +37,17 @@ private final class Bench: Sendable {
     /// time limit decides.
     func search(_ router: ScriptedUPnPRouter) async { _ = await advance { !router.searches.isEmpty } }
 
+    /// Moves the clock only while nothing but one pause is waited for, so that a slow Mac cannot
+    /// turn an answer on its way into silence.
+    func idle(by step: Duration, until condition: () -> Bool) async {
+        await eventually(within: .seconds(60)) {
+            guard clock.sleeperCount == 1 else { return false }
+            if condition() { return true }
+            await clock.advance(by: step)
+            return false
+        }
+    }
+
     /// Moves the clock until `condition` holds, and returns how far.
     func advance(by step: Duration = .milliseconds(100), until condition: () -> Bool) async -> Duration {
         let start = clock.now.offset
@@ -173,20 +184,24 @@ private func hex(_ text: String) -> Data {
 
     @Test func T35_renewalFailsAndTheMappingRunsOut() async throws {
         let gateway = try ScriptedGateway()
-        let bench = Bench(gateway: gateway.port)
+        // Hears the searches and does not answer.
+        let mute = try await ScriptedUPnPRouter.start { $0.deviceVersion = nil }
+        let bench = Bench(gateway: gateway.port, search: mute.searchPort)
         await bench.forwarder.forward(6_000)
         await bench.settle(.forwarded)
         gateway.change { $0.refusal = 8 }
         await bench.clock.advance(by: .seconds(3_600))
+        await eventually { !mute.searches.isEmpty }
         // What was granted still stands.
-        _ = await bench.advance { bench.status.lastError == "The router refused: no resources left." }
+        await bench.idle(by: .milliseconds(500)) { bench.status.lastError == "The router refused: no resources left." }
         await bench.settle(.forwarded)
         #expect(bench.status.externalPort == 6_000 && bench.changes == [6_000])
-        _ = await bench.advance(by: .seconds(60)) { bench.status.state == .notForwarded }
+        await bench.idle(by: .seconds(60)) { bench.status.state == .notForwarded }
         #expect(bench.clock.now.offset >= .seconds(7_200) && bench.changes == [6_000, nil])
         // It is asked again after a minute, without anybody's help.
         gateway.change { $0.refusal = 0 }
-        _ = await bench.advance(by: .milliseconds(200)) { bench.status.state == .forwarded }
+        await bench.clock.advance(by: .seconds(60))
+        await bench.settle(.forwarded)
         #expect(bench.changes == [6_000, nil, 6_000])
         await bench.forwarder.stop()
         #expect(gateway.mappings.isEmpty)
@@ -200,6 +215,7 @@ private func hex(_ text: String) -> Data {
         await bench.settle(.forwarded)
         await bench.forwarder.forward(6_000)
         #expect(gateway.requests.count == 2)
+        let nonce = gateway.requests[0].nonce
 
         await bench.forwarder.forward(6_001)
         #expect(bench.status.state == .searching && bench.changes == [6_000, nil])
@@ -223,7 +239,8 @@ private func hex(_ text: String) -> Data {
         place.withLock { $0 = Router(address: Data([127, 0, 0, 1]), localAddress: Data([127, 0, 0, 1]), netmask: Data([255, 255, 0, 0])) }
         await bench.forwarder.networkChanged()
         await bench.settle(.forwarded)
-        #expect(gateway.requests.allSatisfy { $0.lifetime != 0 })
+        // The same nonce as before: a router that does remember would refuse another.
+        #expect(gateway.requests.allSatisfy { $0.lifetime != 0 && $0.nonce == nonce })
 
         await bench.forwarder.forward(nil)
         #expect(bench.status == PortForwardingStatus() && bench.changes.last == .some(nil))
@@ -265,8 +282,10 @@ private func hex(_ text: String) -> Data {
                 $0.speaksPCP = pcp
                 $0.refusal = 2
             }
-            let bench = Bench(gateway: gateway.port)
+            let mute = try await ScriptedUPnPRouter.start { $0.deviceVersion = nil }
+            let bench = Bench(gateway: gateway.port, search: mute.searchPort)
             await bench.forwarder.forward(6_000)
+            await eventually { !mute.searches.isEmpty }
             _ = await bench.advance { bench.status.state == .notForwarded }
             #expect(bench.status.lastError == message && bench.status.summary == "Not forwarded" && bench.changes.isEmpty)
             await bench.forwarder.stop()
