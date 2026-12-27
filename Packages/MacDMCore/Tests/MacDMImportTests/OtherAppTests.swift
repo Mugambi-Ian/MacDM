@@ -560,4 +560,27 @@ private let piece = 256 * 1024
         #expect(try await h.check(try await h.job()) == folder.totalLength)
         try fixture.expectUnchanged(before)
     }
+
+    @Test func whatIsCountedIsWhatIsImported() async throws {
+        try Data(count: 500).write(to: fixture.media.appending(path: "done.zip"))
+        let entry = "https://a.example/done.zip\n dir=\(path(fixture.media))\n"
+        try aria(entry + " pause=true\n" + entry)
+        let h = Harness(fixture)
+        let found = try await h.only()
+        #expect(found.counts == [.finished: 1] && found.leftOut == [.repeated: 1])
+        let summary = try await h.importAll()
+        #expect(summary.imported == found.counts && summary.leftOut == found.leftOut)
+    }
+
+    @Test func aCompleteTorrentIsKnownByAllItsHashesOnceItHasTakenAPlace() async throws {
+        let hybrid = TorrentFixture.version2("both.bin", [.init(["both.bin"], size: 100_000)], .hybrid)
+        func magnet(_ topic: String) -> Data { Data("magnet:?xt=urn:\(topic)&dn=m".utf8) }
+        let state = try TorrentDescription(hybrid.metainfo).state
+        let v1 = try #require(state.infoHashV1), v2 = try #require(state.infoHashV2)
+        try hybrid.write(to: fixture.media)
+        try fixture.write(magnet("btih:\(v1)"), Fixture.transmission + "Torrents/a.magnet")
+        try fixture.addQBittorrent(hybrid, Fixture.resume(hybrid, at: fixture.media))
+        try fixture.write(Data("\(String(decoding: magnet("btmh:1220\(v2)"), as: UTF8.self))\n dir=\(path(fixture.media))\n".utf8), Fixture.motrix + "download.session")
+        #expect(try await Harness(fixture).importAll() == OtherAppImportSummary(imported: [.finishedTorrent: 1], leftOut: [.repeated: 2]))
+    }
 }

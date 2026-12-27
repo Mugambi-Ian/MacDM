@@ -105,15 +105,24 @@ public actor OtherAppImporter {
             var found = OtherAppScan.Found(app: app)
             // Each by itself: the owner may choose only one of two that have the same torrent.
             var known = known
+            var kinds: [OtherAppDownloadKind?] = []
             let resolver = await resolver(app)
             do {
                 try read(resolver) { _, item in
                     switch item {
                     case .failure(let left): found.leftOut[left.reason, default: 0] += 1
                     case .success(let item):
-                        if let reason = known.add(item) { found.leftOut[reason, default: 0] += 1 } else { found.counts[item.kind, default: 0] += 1 }
+                        switch known.add(item) {
+                        case .leftOut(let reason): found.leftOut[reason, default: 0] += 1
+                        case .new: kinds.append(item.kind)
+                        case .instead(let first, let others):
+                            kinds[first] = item.kind
+                            for other in others { kinds[other] = nil }
+                            found.leftOut[.repeated, default: 0] += 1 + others.count
+                        }
                     }
                 }
+                for case let kind? in kinds { found.counts[kind, default: 0] += 1 }
             } catch let problem as OtherAppProblem {
                 found = OtherAppScan.Found(app: app, problem: problem)
             }
@@ -127,9 +136,6 @@ public actor OtherAppImporter {
     private struct Item {
         var app: OtherApp
         var entry: AppEntry
-        var isComplete: Bool
-        /// To find the same torrent or link again.
-        var marks: [String]
         var created: Date
     }
 
@@ -139,15 +145,14 @@ public actor OtherAppImporter {
         let existing = await environment.existingJobs()
         var known = Known(existing)
         var summary = OtherAppImportSummary()
+        /// nil: not imported after all.
         var items: [Item?] = []
         var count = 0
-        /// Positions of the unfinished ones. A complete one in another app takes their place.
-        var unfinished: [String: Int] = [:]
 
         for app in apps() where chosen.contains(app) {
             progress(.reading(app))
             // An app that turns out to be unreadable halfway has given nothing.
-            let before = (known, summary, items, unfinished, count)
+            let before = (known, summary, items, count)
             let resolver = await resolver(app)
             do {
                 try read(resolver) { entry, found in
@@ -155,23 +160,25 @@ public actor OtherAppImporter {
                         if case .failure(let left) = found { summary.leftOut[left.reason, default: 0] += 1 }
                         return
                     }
-                    let isComplete = found.kind == .finished || found.kind == .finishedTorrent
-                    let marks = Known.marks(found.job)
-                    let item = Item(app: app, entry: entry, isComplete: isComplete, marks: marks, created: found.job.createdAt)
-                    if isComplete, let old = marks.compactMap({ unfinished[$0] }).first {
-                        for mark in items[old]?.marks ?? [] { unfinished[mark] = nil }
-                        items[old] = item
-                        summary.leftOut[.repeated, default: 0] += 1
-                        return
+                    let item = Item(app: app, entry: entry, created: found.job.createdAt)
+                    switch known.add(found) {
+                    case .leftOut(let reason): summary.leftOut[reason, default: 0] += 1
+                    case .new:
+                        let hasRoom = count < importLimit
+                        if hasRoom { count += 1 } else { summary.leftOut[.tooMany, default: 0] += 1 }
+                        items.append(hasRoom ? item : nil)
+                    case .instead(let first, let others):
+                        // Not when that one was too many.
+                        if items[first] != nil { items[first] = item }
+                        for other in others where items[other] != nil {
+                            items[other] = nil
+                            count -= 1
+                        }
+                        summary.leftOut[.repeated, default: 0] += 1 + others.count
                     }
-                    if let reason = known.add(found) { return summary.leftOut[reason, default: 0] += 1 }
-                    guard count < importLimit else { return summary.leftOut[.tooMany, default: 0] += 1 }
-                    count += 1
-                    if !isComplete { for mark in marks { unfinished[mark] = items.count } }
-                    items.append(item)
                 }
             } catch let problem as OtherAppProblem {
-                (known, summary, items, unfinished, count) = before
+                (known, summary, items, count) = before
                 summary.failures[app] = problem
             }
         }
@@ -257,6 +264,9 @@ public actor OtherAppImporter {
 private struct Known {
     private let old: Set<String>
     private var seen: Set<String> = []
+    /// Numbers of the unfinished ones, in the order in which they were new. A complete one takes their place.
+    private var unfinished: [String: Int] = [:]
+    private var count = 0
     private let downloads: KnownDownloads
 
     init(_ jobs: [Job]) {
@@ -270,18 +280,34 @@ private struct Known {
         return [(job.primaryURL?.absoluteString ?? "") + "\n" + (job.finalPath ?? job.destinationDirectory + "/" + job.name)]
     }
 
-    /// Why it is not to be added, or nil.
-    mutating func add(_ found: OtherAppResolver.Found) -> OtherAppLeftOutReason? {
+    enum Answer {
+        case new
+        case leftOut(OtherAppLeftOutReason)
+        /// A complete one for the unfinished one with that number, and for others that are the same.
+        case instead(Int, others: [Int])
+    }
+
+    mutating func add(_ found: OtherAppResolver.Found) -> Answer {
         let job = found.job
         if let torrent = job.torrent {
-            if !old.isDisjoint(with: torrent.knownHashes) { return .alreadyInMacDM }
+            if !old.isDisjoint(with: torrent.knownHashes) { return .leftOut(.alreadyInMacDM) }
         } else if let url = job.primaryURL,
                   downloads.contains(path: job.finalPath, link: Fingerprint(url.absoluteString), sizes: [job.totalBytes]) {
-            return .alreadyInMacDM
+            return .leftOut(.alreadyInMacDM)
         }
         let marks = Self.marks(job)
-        guard seen.isDisjoint(with: marks) else { return .repeated }
+        if found.kind == .finished || found.kind == .finishedTorrent {
+            let same = Set(marks.compactMap { unfinished[$0] })
+            if let first = same.min() {
+                unfinished = unfinished.filter { !same.contains($0.value) }
+                seen.formUnion(marks)
+                return .instead(first, others: same.filter { $0 != first })
+            }
+        }
+        guard seen.isDisjoint(with: marks) else { return .leftOut(.repeated) }
         seen.formUnion(marks)
-        return nil
+        if found.kind == .unfinished || found.kind == .unfinishedTorrent { for mark in marks { unfinished[mark] = count } }
+        count += 1
+        return .new
     }
 }
