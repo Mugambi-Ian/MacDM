@@ -22,7 +22,9 @@ public struct TorrentPostProcessor: PostProcessing {
 
     public func cancel(_ id: Job.ID) async { await base.cancel(id) }
 
-    public func run(_ job: Job, partPath: String) -> AsyncStream<PostEvent> {
+    public func run(_ job: Job, partPath: String) -> AsyncStream<PostEvent> { run(job, partPath: partPath, wasInPlace: false) }
+
+    public func run(_ job: Job, partPath: String, wasInPlace: Bool) -> AsyncStream<PostEvent> {
         guard job.kind == .torrent else { return base.run(job, partPath: partPath) }
         let file = URL(filePath: partPath, directoryHint: .notDirectory)
         var info = stat()
@@ -31,7 +33,7 @@ public struct TorrentPostProcessor: PostProcessing {
         }
         var job = job
         job.name = file.lastPathComponent
-        if case .otherApp = job.origin { return finishInPlace(job, at: file) }
+        if wasInPlace, case .otherApp = job.origin { return finishInPlace(job, at: file) }
         guard info.st_mode & S_IFMT == S_IFREG else { return finishFolder(job, at: file) }
 
         var attempt = 0

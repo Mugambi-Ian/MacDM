@@ -214,7 +214,7 @@ extension QueueController {
             return
         }
         if let finished = run.finished {
-            await runPostProcessing(run, partPath: finished.partPath)
+            await runPostProcessing(run, partPath: finished.partPath, wasInPlace: finished.wasInPlace)
         } else {
             finish(run)
             fail(run.id, JobError(code: "interrupted", message: "The download stopped unexpectedly."))
@@ -460,12 +460,12 @@ extension QueueController {
 
     // MARK: Post-processing
 
-    private func runPostProcessing(_ run: Run, partPath: String, adjust: (inout Job) -> Void = { _ in }) async {
+    private func runPostProcessing(_ run: Run, partPath: String, wasInPlace: Bool = false, adjust: (inout Job) -> Void = { _ in }) async {
         let id = run.id
         guard var job = jobs[id] else { return }
         adjust(&job)
         run.phase = .processing
-        for await event in post.run(job, partPath: partPath) { handle(event, from: run) }
+        for await event in post.run(job, partPath: partPath, wasInPlace: wasInPlace) { handle(event, from: run) }
         guard runs[id] === run else { return }
         finish(run)
         fail(id, JobError(code: "postProcessingInterrupted", message: "The downloaded file could not be finished."))

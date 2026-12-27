@@ -324,9 +324,11 @@ public struct FinishedDownload: Sendable, Equatable {
     public var lastModified: String?
     public var contentType: String?
     public var averageBytesPerSecond: Double
+    /// A torrent whose files were there, complete and under their own names, before MacDM did anything.
+    public var wasInPlace: Bool
 
     public init(jobID: Job.ID, partPath: String, bytes: Int64, finalURL: URL? = nil, lastModified: String? = nil,
-                contentType: String? = nil, averageBytesPerSecond: Double = 0) {
+                contentType: String? = nil, averageBytesPerSecond: Double = 0, wasInPlace: Bool = false) {
         self.jobID = jobID
         self.partPath = partPath
         self.bytes = bytes
@@ -334,6 +336,7 @@ public struct FinishedDownload: Sendable, Equatable {
         self.lastModified = lastModified
         self.contentType = contentType
         self.averageBytesPerSecond = averageBytesPerSecond
+        self.wasInPlace = wasInPlace
     }
 }
 

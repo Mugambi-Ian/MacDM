@@ -217,5 +217,6 @@ All additive.
 | MacDMModels | `AppPaths.importHomeVariable`; `TorrentState.category(named:)` | Redirected runs; the queue and the importer sort alike |
 | MacDMTorrent | `Bencode`, `BencodeDecoder.decode`, `TorrentDescription`, `MagnetDescription`, `TorrentImportStore` for the package only | One decoder, and records that the client reads |
 | MacDMImport | Depends on MacDMTorrent; no cycle | The same |
-| MacDMQueue | Behaviour: a torrent with this origin that is found damaged is not repaired by itself, and is not moved, renamed or extracted when it is complete | Another app may still use the files |
+| MacDMQueue | Behaviour: a torrent with this origin that is found damaged is not repaired by itself, and is not moved, renamed or extracted when it was complete in place | Another app may still use the files |
+| MacDMModels | `FinishedDownload.wasInPlace`, default false; `PostProcessing.run(_:partPath:wasInPlace:)`, with a default | What MacDM itself has downloaded is sorted and extracted as always |
 | App | `AppModel.importSession` is a `ManagerImportSession`; `SupportServices.otherApps` | One sheet for all apps |

@@ -374,6 +374,41 @@ struct LiveAppTests {
         #expect(app.blocked.isEmpty)
     }
 
+    @Test func aTorrentOfAnotherAppThatMacDMCompletesIsSorted() async throws {
+        let app = try LiveApp()
+        let home = app.temporary.url.appending(path: "home", directoryHint: .isDirectory)
+        let torrents = home.appending(path: "Library/Application Support/Transmission/Torrents", directoryHint: .isDirectory)
+        for folder in [torrents, app.paths.defaultDownloadDirectory] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        // Everything is there under the name of an unfinished file, so MacDM completes a copy of its own.
+        let torrent = TorrentFixture.single("new.mkv", size: 600_000, seed: 3)
+        let data = torrent.files[0].content.data(0..<600_000)
+        try data.write(to: app.paths.defaultDownloadDirectory.appending(path: "new.mkv.part"))
+        try torrent.metainfo.write(to: torrents.appending(path: "\(torrent.infoHashHex).torrent"))
+        let resume = torrents.deletingLastPathComponent().appending(path: "Resume", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: resume, withIntermediateDirectories: true)
+        var place = app.path(app.paths.defaultDownloadDirectory)
+        if place.hasSuffix("/") { place.removeLast() }
+        try (Data("d".utf8) + TorrentFixture.text("destination") + TorrentFixture.text(place) + Data("e".utf8))
+            .write(to: resume.appending(path: "\(torrent.infoHashHex).resume"))
+
+        await app.launch()
+        app.model.updateSettings { $0.sortIntoCategoryFolders = true }
+        await app.model.settingsSave?.value
+        app.model.support.otherApps = LiveOtherAppImporter(paths: app.paths, homeDirectory: home, queue: app.model.queue, settings: app.stack.settings)
+        app.model.showImportSheet()
+        let sheet = try #require(app.model.importSession)
+        await sheet.load()
+        await sheet.startImport()
+        await app.wait { app.model.boxes.count == 1 }
+        let id = try #require(app.model.boxes.keys.first)
+        await app.model.queue.resume([id])
+        await app.waitFor(.completed, id)
+        #expect(app.job(id)?.finalPath == place + "/" + MacDMModels.Category.video.folderName + "/new.mkv")
+        await app.quit()
+        #expect(try Data(contentsOf: URL(filePath: place + "/new.mkv.part")) == data)
+        #expect(app.blocked.isEmpty)
+    }
+
     @Test func browserDownloadsPersistAndAPartialOneCompletes() async throws {
         let server = try await RangeServer.start()
         let app = try LiveApp()
