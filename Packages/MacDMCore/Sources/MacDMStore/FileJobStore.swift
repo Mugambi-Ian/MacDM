@@ -11,7 +11,9 @@ public actor FileJobStore: JobStoring {
     private let clock: any Clock<Duration>
     private let migrations: [Int: JobsFile.Migration]
 
-    private var jobs: [Job] = []
+    /// nil where a job was removed, until the next `compact`: closing the gap each time would make
+    /// clearing a long list take minutes.
+    private var jobs: [Job?] = []
     private var indexByID: [Job.ID: Int] = [:]
     /// Each job's bytes; missing for jobs changed since they were last encoded.
     private var encoded: [Job.ID: Data] = [:]
@@ -34,7 +36,7 @@ public actor FileJobStore: JobStoring {
 
     public func loadAll() async throws -> [Job] {
         try loadIfNeeded()
-        return jobs
+        return compact()
     }
 
     public func upsert(_ job: Job) async {
@@ -51,10 +53,9 @@ public actor FileJobStore: JobStoring {
     }
 
     public func remove(_ id: Job.ID) async {
-        guard prepareForChange(), let index = indexByID[id] else { return }
-        jobs.remove(at: index)
+        guard prepareForChange(), let index = indexByID.removeValue(forKey: id) else { return }
+        jobs[index] = nil
         encoded[id] = nil
-        rebuildIndex()
         scheduleWrite()
     }
 
@@ -161,8 +162,14 @@ public actor FileJobStore: JobStoring {
         }
     }
 
-    private func rebuildIndex() {
-        indexByID = Dictionary(uniqueKeysWithValues: jobs.enumerated().map { ($0.element.id, $0.offset) })
+    @discardableResult
+    private func compact() -> [Job] {
+        let present = jobs.compactMap(\.self)
+        if present.count < jobs.count {
+            jobs = present
+            indexByID = Dictionary(uniqueKeysWithValues: present.enumerated().map { ($0.element.id, $0.offset) })
+        }
+        return present
     }
 
     // MARK: - Writing
@@ -190,6 +197,7 @@ public actor FileJobStore: JobStoring {
 
     private func writeIfDirty() throws {
         guard dirty, !readOnly else { return }
+        let jobs = compact()
         var elements: [Data] = []
         elements.reserveCapacity(jobs.count)
         for job in jobs {
