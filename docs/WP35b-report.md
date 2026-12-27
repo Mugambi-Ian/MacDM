@@ -91,6 +91,11 @@ Pictures, with `build/integration` merged:
 - `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,137 package tests in 89 suites and 316 app unit tests; the 11 tests of `ViewPictures` were skipped, as they should be.
 - `ViewPictures` with a folder: passed, 208 pictures.
 
+Third pass, with `build/integration` merged:
+
+- `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,178 package tests in 91 suites and 322 app unit tests; the 11 tests of `ViewPictures` were skipped, as they should be. Earlier runs failed in package tests this work does not touch: `updateLinkKeepsOldSecretsFromTheNewSite`, `T35_renewalFailsAndTheMappingRunsOut`, `withoutAListingTheFreeSpaceIsTheLimit`. Each passed by itself. The causes were not looked for.
+- `scripts/build.sh --release`: passed.
+
 ## Not verified
 
 - **Nobody has seen these views in the running app.** They were looked at as pictures drawn off screen.
