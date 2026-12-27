@@ -21,6 +21,7 @@ struct TorrentServices: Sendable {
     /// nil: web seeds are not used.
     let webSeeds: (any WebSeedFetching)?
     let allowsWebSeed: @Sendable (_ host: String) -> Bool
+    let refusesNearby: Bool
     /// The torrent turned out to have these hashes. False when another job has it.
     let claimHashes: @Sendable (_ hash: InfoHash, _ job: Job.ID) -> Bool
     let settings: @Sendable () -> Settings
@@ -182,7 +183,7 @@ actor TorrentSession: QueueActor {
         let hasEditedTrackers = job.torrent?.hasEditedTrackers ?? false
         self.hasEditedTrackers = hasEditedTrackers
         // The owner's order stays; any other is shuffled within a tier (BEP 12).
-        schedule = TrackerSchedule(job.torrent?.trackers ?? []) { if !hasEditedTrackers { $0.shuffle() } }
+        schedule = TrackerSchedule(job.torrent?.trackers ?? [], own: job.torrent?.ownTrackers ?? [], refusesNearby: services.refusesNearby) { if !hasEditedTrackers { $0.shuffle() } }
         self.seedPolicy = job.torrent?.seedPolicy
         seedingState = job.torrent?.seeding ?? .notStarted
         uploaded = max(0, job.torrent?.uploadedBytes ?? 0)
@@ -877,6 +878,7 @@ actor TorrentSession: QueueActor {
         if let content { state.files = content.files }
         state.trackers = schedule.addresses
         state.hasEditedTrackers = hasEditedTrackers
+        state.ownTrackers = schedule.addresses.joined().filter(schedule.own.contains)
         state.uploadedBytes = uploaded
         state.downloadedBytes = downloaded
         state.seedPolicy = seedPolicy
@@ -1006,7 +1008,7 @@ actor TorrentSession: QueueActor {
         var changed = state()
         try changed.setTrackers(tiers)
         hasEditedTrackers = true
-        sayGoodbye(to: schedule.replace(changed.trackers, now: now).map(\.address))
+        sayGoodbye(to: schedule.replace(changed.trackers, own: changed.ownTrackers, now: now).map(\.address))
         emit(.metadata(state()))
         return schedule.addresses
     }

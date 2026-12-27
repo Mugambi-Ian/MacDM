@@ -260,6 +260,7 @@ extension QueueController {
                 $0.torrent?.options = old.options
                 $0.torrent?.isPrivate = new.isPrivate
                 $0.torrent?.hasEditedTrackers = !new.isPrivate && old.hasEditedTrackers
+                $0.torrent?.ownTrackers = new.isPrivate ? [] : old.ownTrackers
                 $0.totalBytes = new.wantedBytes
             }
             $0.torrent?.trackers = learns && new.isPrivate ? new.trackers : trackers
@@ -360,6 +361,7 @@ extension QueueController {
                 // The owner's list is kept as the owner left it, whatever order the session works in.
                 state.trackers = old.trackers
                 state.hasEditedTrackers = true
+                state.ownTrackers = old.ownTrackers
             } else if !new.isPrivate, !new.hasEditedTrackers {
                 state.trackers = Self.union(old.trackers, new.trackers)
             }

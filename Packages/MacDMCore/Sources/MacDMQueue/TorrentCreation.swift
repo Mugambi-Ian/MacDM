@@ -28,6 +28,8 @@ extension QueueController {
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }
         var state = preview.state
         state.files = torrent.state.files
+        // Entered by hand a moment ago.
+        state.ownTrackers = state.trackers.flatMap { $0 }
         // They were hashed a moment ago.
         state.options.skipsCheck = true
         // Asked for, whatever happens to downloads.

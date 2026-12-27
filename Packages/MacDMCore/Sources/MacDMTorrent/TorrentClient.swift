@@ -454,6 +454,7 @@ public final class TorrentClient: TorrentDownloading {
             extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: own.compactMap { $0 } + environment.peerSources,
             external: external, ipv6: ipv6, webSeeds: environment.webSeeds,
             allowsWebSeed: { [policy = environment.network, proxy] in proxy.current != .unusable && policy.allowsWebSeed($0) },
+            refusesNearby: environment.network.refusesNearby,
             claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false }, settings: environment.settings,
             bans: bans, statistics: statistics, writeCache: writeCache, moveFault: environment.moveFault)
         let id = job.id

@@ -168,7 +168,7 @@ final class HTTPTracker: Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
             guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(),
-                  policy.allowsHost(host)
+                  policy.allowsHost(host), let origin = response.url, !url.isNearer(than: origin)
             else { return nil }
             if case .socks = proxy, TorrentProxy.isThisMac(host) { return nil }
             return proxy.signed(request)

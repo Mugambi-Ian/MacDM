@@ -36,6 +36,8 @@ struct TrackerSchedule: Sendable {
         var lastAnswer: Duration?
         var nextScrape = Duration.zero
         var isScraping = false
+        /// Never contacted; only shown.
+        var isRefused = false
 
         init(_ address: String) {
             self.address = address
@@ -55,14 +57,29 @@ struct TrackerSchedule: Sendable {
         var next = Duration.zero
         /// Not before this, even when the owner asks.
         var earliest = Duration.zero
+
+        var usable: Int { entries.count { !$0.isRefused } }
+
+        /// The first that may be used, from `position` on and then from the start.
+        func firstUsable(from position: Int) -> Int {
+            let order = Array(entries.indices[position...]) + Array(entries.indices[..<position])
+            return order.first { !entries[$0].isRefused } ?? 0
+        }
     }
+
+    static let refusal = "Not contacted: it is on this Mac or the local network, and the torrent came from elsewhere."
 
     private var tiers: [Tier]
     /// Set when the download completes while running. Not for torrents that were complete before.
     private var completedIsDue = false
+    private let refusesNearby: Bool
+    /// Entered by the owner.
+    private(set) var own: Set<String>
 
-    init(_ trackers: [[String]], shuffle: (inout [String]) -> Void = { $0.shuffle() }) {
+    init(_ trackers: [[String]], own: [String] = [], refusesNearby: Bool = false, shuffle: (inout [String]) -> Void = { $0.shuffle() }) {
         tiers = []
+        self.own = Set(own)
+        self.refusesNearby = refusesNearby
         merge(trackers, now: .zero, shuffle: shuffle)
     }
 
@@ -76,6 +93,33 @@ struct TrackerSchedule: Sendable {
             shuffle(&addresses)
             tiers.append(Tier(entries: addresses.map(Entry.init), next: now))
         }
+        judge()
+    }
+
+    // MARK: Addresses nearby
+
+    private static func isNearby(_ address: String) -> Bool { URL(string: address)?.isNearby ?? true }
+
+    /// Whether the torrent belongs to the local network: all trackers it came with are there.
+    private var isLocal: Bool {
+        let foreign = tiers.flatMap { $0.entries.map(\.address) }.filter { !own.contains($0) }
+        return !foreign.isEmpty && foreign.allSatisfy(Self.isNearby)
+    }
+
+    /// Whoever made a torrent must not make MacDM ask services that only the owner's network can reach.
+    func isRefused(webSeed address: String) -> Bool { refusesNearby && Self.isNearby(address) && !isLocal }
+
+    /// After each change of the list.
+    private mutating func judge() {
+        guard refusesNearby else { return }
+        let isLocal = isLocal
+        for index in tiers.indices {
+            for position in tiers[index].entries.indices {
+                let address = tiers[index].entries[position].address
+                tiers[index].entries[position].isRefused = !isLocal && !own.contains(address) && Self.isNearby(address)
+            }
+            tiers[index].current = tiers[index].firstUsable(from: tiers[index].current)
+        }
     }
 
     private func place(of address: String) -> (tier: Int, entry: Int)? {
@@ -87,7 +131,8 @@ struct TrackerSchedule: Sendable {
 
     /// The owner's list takes the place of ours, in the order given. What is known about trackers that
     /// stay is kept. Returns what those that go must still hear.
-    mutating func replace(_ addresses: [[String]], now: Duration) -> [Announce] {
+    mutating func replace(_ addresses: [[String]], own: [String] = [], now: Duration) -> [Announce] {
+        self.own = Set(own)
         let old = tiers
         let entries = Dictionary(old.flatMap(\.entries).map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
         let active = Dictionary(old.map { ($0.entries[$0.current].address, $0) }, uniquingKeysWith: { first, _ in first })
@@ -105,9 +150,10 @@ struct TrackerSchedule: Sendable {
             if !before.isAnnouncing, entries[addresses[0]] == nil { tier.next = now }
             return tier
         }
+        judge()
         let kept = Set(addresses.joined())
         return old.enumerated().flatMap { index, tier in
-            tier.entries.filter { $0.isStarted && !kept.contains($0.address) }.map { Announce(tier: index, address: $0.address, event: .stopped) }
+            tier.entries.filter { $0.isStarted && !$0.isRefused && !kept.contains($0.address) }.map { Announce(tier: index, address: $0.address, event: .stopped) }
         }
     }
 
@@ -119,7 +165,7 @@ struct TrackerSchedule: Sendable {
         for index in tiers.indices {
             for position in tiers[index].entries.indices where result.count < 4 {
                 let entry = tiers[index].entries[position]
-                guard !entry.isScraping, entry.nextScrape <= now, Scrape.isPossible(entry.address) else { continue }
+                guard !entry.isScraping, !entry.isRefused, entry.nextScrape <= now, Scrape.isPossible(entry.address) else { continue }
                 tiers[index].entries[position].isScraping = true
                 result.append(entry.address)
             }
@@ -146,7 +192,7 @@ struct TrackerSchedule: Sendable {
     /// Announces to make now. Each must be followed by `succeeded` or `failed`.
     mutating func due(_ now: Duration) -> [Announce] {
         var result: [Announce] = []
-        for index in tiers.indices where !tiers[index].isAnnouncing && tiers[index].next <= now {
+        for index in tiers.indices where !tiers[index].isAnnouncing && tiers[index].next <= now && tiers[index].usable > 0 {
             tiers[index].isAnnouncing = true
             let entry = tiers[index].entries[tiers[index].current]
             let event: AnnounceEvent = !entry.isStarted ? .started : entry.mustSayCompleted(completedIsDue) ? .completed : .none
@@ -178,7 +224,7 @@ struct TrackerSchedule: Sendable {
         }
         // The one that works is asked first from now on.
         tier.entries.insert(entry, at: 0)
-        tier.current = 0
+        tier.current = tier.firstUsable(from: 0)
         let minimum = clamp(response.minimumInterval ?? 0)
         tier.next = now + max(clamp(response.interval), minimum)
         tier.earliest = now + minimum
@@ -199,8 +245,8 @@ struct TrackerSchedule: Sendable {
         tier.entries[position].lastError = message
         if announce.event == .completed { tier.entries[position].completedOnItsWay = false }
         tier.triedThisRound += 1
-        tier.current = (position + 1) % tier.entries.count
-        if tier.triedThisRound < tier.entries.count {
+        tier.current = tier.firstUsable(from: (position + 1) % tier.entries.count)
+        if tier.triedThisRound < tier.usable {
             tier.next = now
         } else {
             tier.triedThisRound = 0
@@ -234,7 +280,7 @@ struct TrackerSchedule: Sendable {
     mutating func stop() -> [[Announce]] {
         var result: [[Announce]] = []
         for (index, tier) in tiers.enumerated() {
-            for entry in tier.entries where entry.isStarted {
+            for entry in tier.entries where entry.isStarted && !entry.isRefused {
                 let events: [AnnounceEvent] = entry.mustSayCompleted(completedIsDue) ? [.completed, .stopped] : [.stopped]
                 result.append(events.map { Announce(tier: index, address: entry.address, event: $0) })
             }
@@ -246,9 +292,10 @@ struct TrackerSchedule: Sendable {
     func rows(_ now: Duration) -> [TorrentProgress.TrackerRow] {
         tiers.enumerated().flatMap { index, tier in
             tier.entries.enumerated().map { position, entry in
-                let isCurrent = position == tier.current
+                let isCurrent = position == tier.current && !entry.isRefused
                 let status: TorrentProgress.TrackerRow.Status =
-                    if isCurrent && tier.isAnnouncing { .announcing }
+                    if entry.isRefused { .failed(Self.refusal) }
+                    else if isCurrent && tier.isAnnouncing { .announcing }
                     else if let error = entry.lastError { .failed(error) }
                     else if entry.hasAnswered { .working }
                     else { .notContacted }

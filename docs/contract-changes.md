@@ -166,3 +166,11 @@ Additive unless it says otherwise.
 | App | `QueueFacade.setTrackers`, `trackerAddresses`, `setExtraction`, with defaults | |
 | App | `PathControl` is replaced by `FolderLabel`; `InspectorModel.copyInfoHash()` by `copyHash(_:)`; `Format.added(_:)` takes `now:` | |
 | App | Progress is shown with the summary that counts it, instead of at once and then every 250 ms | Rows and status bar agree |
+## Review of the torrent client, follow-up
+
+All additive, with decoding defaults.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `URL.isNearby` | On this Mac or the local network, by the same reading as `isNearer(than:)` |
+| MacDMModels | `TorrentState.ownTrackers`, kept by `setTrackers` | Trackers and web seeds nearby that came with a torrent from elsewhere are not contacted; those the owner entered are. A refused tracker is a row of its own with the status `failed` and the reason |
