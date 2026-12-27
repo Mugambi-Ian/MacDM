@@ -68,6 +68,27 @@ enum ExtractedTree {
         acl_set_link_np(path, ACL_TYPE_EXTENDED, empty)
     }
 
+    /// Bytes in the files under `root`. Links are not followed, and a file with two names counts once.
+    static func size(_ root: String) -> Int64 {
+        var pending = [root]
+        var total = Int64(0)
+        var linked = Set<UInt64>()
+        while let folder = pending.popLast() {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] {
+                var info = stat()
+                guard lstat(folder + "/" + name, &info) == 0 else { continue }
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR: pending.append(folder + "/" + name)
+                case S_IFREG:
+                    if info.st_nlink > 1, !linked.insert(info.st_ino).inserted { continue }
+                    total = total.addingReportingOverflow(info.st_size).overflow ? .max : total + info.st_size
+                default: break
+                }
+            }
+        }
+        return total
+    }
+
     private static func points(_ link: String, inside root: String) -> Bool {
         if let target = realPath(link) { return target == root || target.hasPrefix(root + "/") }
         // Dangling: judged by what it says.
