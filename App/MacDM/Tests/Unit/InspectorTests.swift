@@ -175,7 +175,7 @@ struct InspectorTests {
         let job = torrent()
         let (fixture, inspector) = setUp(job)
         // Not active: the hosts of the job, and never more of an address than that.
-        #expect(inspector.trackers.rows.map(\.value.host) == ["t.example.com", "u.example.com", "DHT", "Peer exchange"])
+        #expect(inspector.trackers.rows.map(\.value.host) == ["t.example.com", "u.example.com", "DHT", "Peer exchange", "Local discovery"])
         #expect(inspector.trackers.rows.allSatisfy { !"\($0.value)".contains("secret") })
         #expect(inspector.trackers.rows.first?.value.state == .inactive)
 
@@ -280,6 +280,47 @@ struct InspectorTests {
         let inner = try #require(inspector.files.roots[0].children?.first)
         #expect(inspector.finishedFiles([inner.id]).map { $0.path(percentEncoded: false) }
             == [root.appending(path: "d/a").path(percentEncoded: false)])
+
+        // Open: what is there is opened, and what is gone is said.
+        inspector.openFiles([inner.id])
+        #expect(fixture.system.opened.isEmpty && fixture.model.alertMessage?.contains("a") == true)
+        try Data("x".utf8).write(to: root.appending(path: "d/a"))
+        inspector.openFiles([inner.id])
+        #expect(fixture.system.opened.map(\.lastPathComponent) == ["a"])
+    }
+
+    @Test func filesAreSearchedByNameAndFolder() {
+        let (_, inspector) = setUp(torrent())
+        #expect(inspector.shownFiles.count == inspector.files.roots.count)
+        inspector.fileSelection = [inspector.files.roots[0].id]
+        inspector.fileSearch = " D/A "
+        #expect(inspector.shownFiles.map(\.name) == ["a"] && inspector.fileSelection.isEmpty)
+        inspector.fileSearch = "nothing"
+        #expect(inspector.shownFiles.isEmpty)
+        inspector.show(nil)
+        #expect(inspector.fileSearch.isEmpty)
+    }
+
+    @Test func theSpeedLogAveragesAndForgets() {
+        var log = SpeedLog()
+        let start = ContinuousClock.now
+        for (second, speed) in [10.0, 20, .nan, 30].enumerated() { log.add(down: speed, up: 4, at: start + .seconds(second)) }
+        #expect(log.points.count == 1 && log.points[0].down == 15 && log.points[0].up == 4)
+        for second in stride(from: 5, through: 4_000, by: 1) { log.add(down: 1, up: 0, at: start + .seconds(second)) }
+        #expect(log.points.count == 361 && log.points.last!.time - log.points[0].time <= SpeedLog.span)
+    }
+
+    @Test func speedsAreKeptWithTheInspectorClosed() {
+        let job = torrent()
+        let (fixture, inspector) = setUp(job)
+        #expect(inspector.speeds == nil)
+        fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 1, total: 9, bytesPerSecond: 700)))
+        fixture.model.handle(.summary(QueueSummary(running: 1)))
+        fixture.model.handle(.activity(job.id, JobActivity(torrent: TorrentActivity(phase: .downloading, uploadBytesPerSecond: 50))))
+        #expect(inspector.speeds?.points.map(\.down) == [700] && inspector.speeds?.points.map(\.up) == [50])
+        draw(InspectorSpeedTab(inspector: inspector))
+        fixture.model.handle(.jobRemoved(job.id))
+        #expect(fixture.model.torrentSpeeds.isEmpty)
     }
 
     @Test func T70_aHundredThousandFiles() {
@@ -354,6 +395,7 @@ struct InspectorTests {
         #expect(inspector.pieceMap(cellLimit: 100) == nil)
         fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 100, total: 450,
                                                    segments: runs([(1, .complete), (4, .unassigned)]))))
+        fixture.model.handle(.summary(QueueSummary(running: 1)))
         #expect(inspector.pieceMap(cellLimit: 100)?.have == 1)
 
         var done = job
@@ -382,7 +424,7 @@ struct InspectorTests {
         #expect(value(.encryption) == "Preferred, 1 of 2 peers encrypted")
         #expect(value(.availability) == Format.ratio(1.5))
         #expect(inspector.saveLocation == "/nonexistent")
-        inspector.copyInfoHash()
+        inspector.copyHash(.infoHash)
         #expect(fixture.system.copied == hash)
         inspector.peerSelection = inspector.peers.ids
         inspector.copyPeerAddresses(inspector.peerSelection)
@@ -427,6 +469,7 @@ struct InspectorTests {
             _ = (inspector.files.roots, inspector.trackers.rows, inspector.peers.rows)
         } onChange: { redraws.add() }
         fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 100, total: 1_000)))
+        fixture.model.handle(.summary(QueueSummary(running: 1)))
         inspector.apply(TorrentProgress(jobID: job.id, phase: .downloading, peers: [peer(1, down: 9)]))
         #expect(redraws.count == 0)
     }
@@ -444,6 +487,7 @@ struct InspectorTests {
         inspector.apply(snapshot)
         fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 100, total: 1_000,
                                                    segments: runs([(1, .complete), (9, .unassigned)]))))
+        fixture.model.handle(.summary(QueueSummary(running: 1)))
         var tabs: [AnyView] = InspectorTab.allCases.map { tab in
             AnyView(InspectorContent(inspector: inspector, tab: .constant(tab)))
         }
@@ -456,7 +500,7 @@ struct InspectorTests {
             #expect(host.fittingSize.width > 100)
             _ = host.bitmapImageRepForCachingDisplay(in: host.bounds).map { host.cacheDisplay(in: host.bounds, to: $0) }
         }
-        #expect(InspectorTab.pieces.neighbour(1) == .general && InspectorTab.general.neighbour(-1) == .pieces)
+        #expect(InspectorTab.speed.neighbour(1) == .general && InspectorTab.general.neighbour(-1) == .speed)
     }
 }
 
@@ -489,6 +533,8 @@ struct InspectorLiveTests {
         #expect(inspector.trackers.rows.first?.value.host == "127.0.0.1")
         #expect(inspector.files.files.count == 2 && inspector.files.roots.map(\.name) == ["one.bin", "two.bin"])
         #expect(inspector.pieceMap(cellLimit: 100)?.pieceCount == fixture.pieceCount)
+        #expect(inspector.pieces?.pieceCount == fixture.pieceCount && inspector.pieceMap(cellLimit: 100)?.isApproximate == false)
+        #expect(inspector.peers.rows.first?.value.source == .tracker)
         #expect(inspector.generalSections.flatMap(\.lines).contains { $0.id == .portForwarding })
 
         inspector.peerSelection = inspector.peers.ids

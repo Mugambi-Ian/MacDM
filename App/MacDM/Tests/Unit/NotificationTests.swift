@@ -108,6 +108,20 @@ struct NotificationTests {
         #expect(message.category.actions == [.showInApp])
     }
 
+    @Test func anArchiveThatWasNotExtractedIsToldAsAFailure() async {
+        let fixture = DesktopFixture()
+        fixture.desktop.mainWindowIsKey = { true }
+        let id = UUID()
+        fixture.desktop.notifications.extractionFailed("“a.rar” is damaged and was not extracted.", setID: "set", jobID: id)
+        let posted = await fixture.posted()
+        #expect(posted.map(\.title) == ["Archive Not Extracted"] && posted.first?.body == "“a.rar” is damaged and was not extracted.")
+        #expect(posted.first?.jobID == id && posted.first?.category == .showInApp)
+
+        let quiet = DesktopFixture { $0.notifyOnFailure = false }
+        quiet.desktop.notifications.extractionFailed("x", setID: "set", jobID: id)
+        #expect(await quiet.posted().isEmpty)
+    }
+
     @Test func onlyHostsAppearInNotifications() async {
         #expect(NotificationService.hostsOnly("No reply from https://example.com/a?token=s3cret today")
             == "No reply from example.com today")

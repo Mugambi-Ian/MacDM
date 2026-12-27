@@ -40,15 +40,33 @@ final class InspectorModel {
     let peers = LiveRows<PeerValue>()
     let trackers = LiveRows<TrackerValue>()
     let files = FileOutline()
+    /// Pieces under way, those that have been so for longest first.
+    let startedPieces = LiveRows<TorrentProgress.PieceMap.Started>()
     private(set) var numbers: Numbers?
+    /// Exact. nil while the torrent is not active.
+    private(set) var pieces: TorrentProgress.PieceMap?
+    private(set) var webSeeds: [WebSeedValue] = []
     /// What the job allows, kept here so that a table is not rebuilt with every progress report.
     private(set) var canChooseFiles = false
     private(set) var canReannounce = false
+    private(set) var canEditTrackers = false
     private(set) var isComplete = false
     private(set) var portForwarding: PortForwardingStatus?
     var peerSelection: Set<String> = []
     var trackerSelection: Set<String> = []
+    /// Full addresses by row, only for those that the owner asked to see. They can hold passkeys: never
+    /// logged, and forgotten when the tab or the torrent is left.
+    var shownAddresses: [String: String] = [:]
+    /// Why the tracker list was not changed. Never contains an address.
+    var trackerProblem: String?
+    @ObservationIgnored var isChangingTrackers = false { didSet { allow(job) } }
+    @ObservationIgnored var trackerRowToSelect: String?
+    @ObservationIgnored weak var undoManager: UndoManager?
     var fileSelection: Set<String> = []
+    var fileSearch = "" {
+        // Nothing may be changed that is no longer on screen.
+        didSet { if fileSearch != oldValue { fileSelection = [] } }
+    }
     var peerSort = PeerSort(column: .address, ascending: true) {
         didSet {
             guard peerSort != oldValue else { return }
@@ -79,6 +97,14 @@ final class InspectorModel {
         return nil
     }
 
+    var speeds: SpeedLog? { job.flatMap { app.torrentSpeeds[$0.id] } }
+
+    /// Every file and folder, or the files whose name or folder holds what is searched for.
+    var shownFiles: [FileNode] {
+        let query = fileSearch.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty ? files.roots : files.matching(query)
+    }
+
     private func sortPeers() {
         let sort = peerSort
         peers.areInOrder = { a, b in
@@ -102,6 +128,7 @@ final class InspectorModel {
         guard !Task.isCancelled, shown == id, target == .torrent(id) else { return }
         if forwarding != portForwarding { portForwarding = forwarding }
         apply(snapshot)
+        await refreshShownAddresses(id)
     }
 
     /// Leaves everything of the previous torrent behind.
@@ -116,6 +143,10 @@ final class InspectorModel {
         peerSelection = []
         trackerSelection = []
         fileSelection = []
+        fileSearch = ""
+        hideAddresses()
+        trackerProblem = nil
+        trackerRowToSelect = nil
         if numbers != nil { numbers = nil }
         apply(nil)
     }
@@ -128,11 +159,15 @@ final class InspectorModel {
         var update = Update()
         update.peers = peers.apply((new?.peers ?? []).map { ($0.address, $0) })
         update.trackers = trackers.apply(TrackerValue.rows(
-            job: job, snapshot: new, dhtEnabled: app.settings.torrentDHTEnabled,
-            exchangeEnabled: app.settings.torrentPEXEnabled))
+            job: job, snapshot: new, settings: app.settings))
         update.files = showFiles(job)
         if update.peers.removed > 0 { peerSelection.formIntersection(peers.ids) }
-        if update.trackers.removed > 0 { trackerSelection.formIntersection(trackers.ids) }
+        if update.trackers.removed > 0 {
+            trackerSelection.formIntersection(trackers.ids)
+            let left = shownAddresses.filter { trackers.ids.contains($0.key) }
+            if left.count != shownAddresses.count { shownAddresses = left }
+        }
+        selectMovedTracker()
         let next = new.map {
             Numbers(downloaded: $0.downloadedBytes, uploaded: $0.uploadedBytes, ratio: $0.ratio,
                     availability: $0.availability, uploadSpeed: $0.uploadBytesPerSecond,
@@ -140,6 +175,13 @@ final class InspectorModel {
                     encryptedPeers: $0.peers.count(where: \.isEncrypted))
         }
         if next != numbers { numbers = next }
+        if new?.pieces != pieces {
+            pieces = new?.pieces
+            maps = [:]
+        }
+        startedPieces.apply((new?.pieces?.started ?? []).map { ("\($0.piece)", $0) })
+        let seeds = webSeedRows(job, new)
+        if seeds != webSeeds { webSeeds = seeds }
         allow(job)
         return update
     }
@@ -171,7 +213,9 @@ final class InspectorModel {
         let announce = JobAction.reannounce.isEnabled(for: items)
         let complete = job?.status == .completed && job?.finalPath != nil
         if choose != canChooseFiles { canChooseFiles = choose }
+        let edit = job?.torrent?.isPrivate == false && !isChangingTrackers
         if announce != canReannounce { canReannounce = announce }
+        if edit != canEditTrackers { canEditTrackers = edit }
         if complete != isComplete { isComplete = complete }
     }
 
@@ -222,6 +266,10 @@ final class InspectorModel {
         isComplete && ids.contains { files.node($0)?.isFinished == true }
     }
 
+    func openFiles(_ ids: Set<String>) {
+        app.open(finishedFiles(ids))
+    }
+
     func revealFiles(_ ids: Set<String>) {
         let urls = finishedFiles(ids)
         if !urls.isEmpty { app.system.reveal(urls) }
@@ -241,12 +289,29 @@ final class InspectorModel {
 
     // MARK: Pieces
 
+    // Kept so that a progress report, which changes none of this, does not count a large torrent again.
+    @ObservationIgnored private var maps: [Int: PieceMap] = [:]
+    @ObservationIgnored private var mapFiles: [TorrentFile] = []
+    @ObservationIgnored private var wantedPieces: [Range<Int>]?
+
     /// nil when nobody has said which pieces are there.
     func pieceMap(cellLimit: Int) -> PieceMap? {
         guard let row, let torrent = row.job.torrent, torrent.metadataComplete else { return nil }
+        if let pieces, shown == row.id {
+            if torrent.files != mapFiles {
+                mapFiles = torrent.files
+                maps = [:]
+                wantedPieces = PieceMap.wantedPieces(torrent, pieceCount: pieces.pieceCount)
+            }
+            if let map = maps[cellLimit] { return map }
+            let map = PieceMap(pieces, wanted: wantedPieces, cellLimit: cellLimit)
+            // One for the drawing and one for the text; more only while the window is resized.
+            if maps.count >= 4 { maps = [:] }
+            maps[cellLimit] = map
+            return map
+        }
         if row.job.status == .completed {
-            return PieceMap(completed: torrent.pieceCount, pieceLength: torrent.pieceLength, files: torrent.files,
-                            cellLimit: cellLimit)
+            return PieceMap(completed: torrent, cellLimit: cellLimit)
         }
         return PieceMap(segments: row.progress?.segments ?? [], pieceCount: torrent.pieceCount,
                         pieceLength: torrent.pieceLength, cellLimit: cellLimit)

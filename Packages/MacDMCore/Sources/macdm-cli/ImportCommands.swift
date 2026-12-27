@@ -74,7 +74,7 @@ enum ImportCommands {
         }
     }
 
-    private static func bytes(_ count: Int64) -> String { count.formatted(.byteCount(style: .file)) }
+    private static func bytes(_ count: Int64) -> String { ByteCount.text(count) }
 
     /// Text from HyperDM's files must not reach the terminal as control sequences.
     private static func printable(_ text: String) -> String {

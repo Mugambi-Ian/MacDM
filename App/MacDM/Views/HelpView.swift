@@ -4,7 +4,7 @@ import SwiftUI
 struct HelpView: View {
     private static let shortcuts: [(LocalizedStringKey, String)] = [
         ("New Download", "⌘N"), ("Add from Clipboard", "⇧⌘V"), ("Find", "⌘F"), ("Show or Hide Sidebar", "⌃⌘S"),
-        ("All, Active, Queued, Completed, Failed", "⌘1 – ⌘5"), ("Resume", "⌘↩"), ("Pause", "⌘."),
+        ("All, Active, Queued, Completed, Failed", "⌘1 – ⌘5"), ("All Torrents; Seeding, Downloading and Paused torrents", "⌘6 – ⌘9"), ("Resume", "⌘↩"), ("Pause", "⌘."),
         ("Start Now", "⌥⌘↩"), ("Retry", "⌘R"), ("Resume All", "⇧⌘↩"), ("Pause All", "⇧⌘."), ("Get Info", "⌘I"),
         ("Show in Finder", "⇧⌘R"), ("Copy Link", "⇧⌘C"), ("Move to Top or Bottom", "⌥⌘↑ ⌥⌘↓"),
         ("Limit Speed", "⌘L"), ("Open", "↩"), ("Quick Look", "Space"), ("Remove", "⌫"),

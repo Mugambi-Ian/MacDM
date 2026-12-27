@@ -2,14 +2,19 @@ import Foundation
 import MacDMModels
 
 enum SidebarItem: Hashable, Sendable {
-    case all, active, queued, completed, failed, torrents, seeding
+    case all, active, queued, completed, failed
+    case torrents, seeding, torrentsDownloading, torrentsPaused, torrentsFailed
     case category(Category)
     /// Shows the torrent search instead of downloads.
     case search
     /// Shows the feed's items instead of downloads.
     case feed(Feed.ID)
 
-    static let library: [SidebarItem] = [.all, .active, .queued, .completed, .failed, .torrents, .seeding]
+    static let library: [SidebarItem] = [.all, .active, .queued, .completed, .failed]
+    /// The group of its own. Seeding keeps the shortcut it had.
+    static let torrentGroup: [SidebarItem] = [.torrents, .seeding, .torrentsDownloading, .torrentsPaused, .torrentsFailed]
+    /// In the order of their shortcuts.
+    static let filters = library + torrentGroup
 
     func contains(_ job: Job) -> Bool {
         switch self {
@@ -20,6 +25,9 @@ enum SidebarItem: Hashable, Sendable {
         case .failed: job.status == .failed
         case .torrents: job.kind == .torrent
         case .seeding: job.isSeeding
+        case .torrentsDownloading: job.kind == .torrent && Self.active.contains(job)
+        case .torrentsPaused: job.kind == .torrent && job.status == .paused
+        case .torrentsFailed: job.kind == .torrent && job.status == .failed
         case .category(let category): job.category == category
         case .search, .feed: false
         }
@@ -39,6 +47,9 @@ enum SidebarItem: Hashable, Sendable {
         case .failed: "failed"
         case .torrents: "torrents"
         case .seeding: "seeding"
+        case .torrentsDownloading: "torrents.downloading"
+        case .torrentsPaused: "torrents.paused"
+        case .torrentsFailed: "torrents.failed"
         case .category(let category): "category.\(category.rawValue)"
         case .search: "search"
         case .feed(let id): "feed.\(id.uuidString)"
@@ -46,7 +57,7 @@ enum SidebarItem: Hashable, Sendable {
     }
 
     init?(rawValue: String) {
-        if let match = Self.library.first(where: { $0.rawValue == rawValue }) {
+        if let match = Self.filters.first(where: { $0.rawValue == rawValue }) {
             self = match
         } else if rawValue == "search" {
             self = .search
@@ -66,8 +77,11 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: String(localized: "Queued")
         case .completed: String(localized: "Completed")
         case .failed: String(localized: "Failed")
-        case .torrents: String(localized: "Torrents")
+        case .torrents: String(localized: "All Torrents")
         case .seeding: String(localized: "Seeding")
+        case .torrentsDownloading: String(localized: "Downloading")
+        case .torrentsPaused: String(localized: "Paused")
+        case .torrentsFailed: String(localized: "Errored")
         case .category(let category): category.title
         case .search: String(localized: "Search")
         case .feed: String(localized: "Feed")
@@ -83,6 +97,9 @@ enum SidebarItem: Hashable, Sendable {
         case .failed: "exclamationmark.triangle"
         case .torrents: "point.3.connected.trianglepath.dotted"
         case .seeding: "arrow.up.circle"
+        case .torrentsDownloading: "arrow.down.circle"
+        case .torrentsPaused: "pause.circle"
+        case .torrentsFailed: "exclamationmark.triangle"
         case .category(let category): category.symbol
         case .search: "magnifyingglass"
         case .feed: "dot.radiowaves.up.forward"
@@ -118,7 +135,7 @@ extension Category {
 
 enum SortColumn: String, CaseIterable, Sendable {
     case name, size, progress, speed, timeLeft, connections, added, category, host, priority
-    case seeds, peers, ratio, uploaded, uploadSpeed
+    case seeds, peers, ratio, uploaded, uploadSpeed, downloadLimit, tracker, completedOn
 
     /// Changes while a download runs, so the order is refreshed periodically.
     var isVolatile: Bool { Self.volatile.contains(self) }
@@ -185,6 +202,9 @@ struct TableSort: Equatable, Sendable {
         case .ratio: return order(a.ratio ?? -1, b.ratio ?? -1)
         case .uploaded: return order(a.uploaded ?? -1, b.uploaded ?? -1)
         case .uploadSpeed: return order(a.uploadSpeed ?? -1, b.uploadSpeed ?? -1)
+        case .downloadLimit: return order(a.job.speedLimit ?? .max, b.job.speedLimit ?? .max)
+        case .tracker: return (a.trackerHost ?? "").localizedStandardCompare(b.trackerHost ?? "")
+        case .completedOn: return order(a.job.completedAt ?? .distantFuture, b.job.completedAt ?? .distantFuture)
         }
     }
 }

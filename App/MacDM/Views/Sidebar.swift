@@ -13,6 +13,11 @@ struct Sidebar: View {
                     row(item)
                 }
             }
+            Section("Torrents") {
+                ForEach(SidebarItem.torrentGroup, id: \.self) { item in
+                    row(item)
+                }
+            }
             Section("Categories") {
                 ForEach(Category.allCases, id: \.self) { category in
                     row(.category(category))

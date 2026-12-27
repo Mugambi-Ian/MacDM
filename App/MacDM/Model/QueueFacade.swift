@@ -45,6 +45,11 @@ protocol QueueFacade: Sendable {
     func recheck(_ ids: [Job.ID]) async
     func reannounce(_ ids: [Job.ID]) async
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
+    /// Replaces the whole list, in tiers. Returns it as it is now.
+    @discardableResult
+    func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]]
+    /// The full addresses, which can hold passkeys: never log them, and show them only when asked.
+    func trackerAddresses(_ id: Job.ID) async -> [[String]]
     /// nil without a torrent client.
     func portForwarding() async -> PortForwardingStatus?
 
@@ -54,6 +59,8 @@ protocol QueueFacade: Sendable {
     func keepAnyway(_ id: Job.ID) async
     /// "Extract" on a completed archive.
     func extract(_ id: Job.ID) async -> AsyncStream<PostEvent>
+    /// What the row says about the extraction of its archive.
+    func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async
 }
 
 extension QueueFacade {
@@ -66,7 +73,10 @@ extension QueueFacade {
     func recheck(_ ids: [Job.ID]) async {}
     func reannounce(_ ids: [Job.ID]) async {}
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { nil }
+    func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]] { throw .notActive }
+    func trackerAddresses(_ id: Job.ID) async -> [[String]] { [] }
     func portForwarding() async -> PortForwardingStatus? { nil }
     func keepAnyway(_ id: Job.ID) async {}
     func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> { AsyncStream { $0.finish() } }
+    func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async {}
 }

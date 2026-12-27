@@ -2,6 +2,7 @@ import Foundation
 import MacDMCapture
 import MacDMFeeds
 import MacDMModels
+import MacDMPost
 import MacDMSearch
 
 /// What runs beside the queue once it has started: the server for the browser extension, the feeds,
@@ -50,7 +51,14 @@ final class LiveServices {
                                                system: stack.actions, queue: model.queue)
         if let notifications = model.desktop?.notifications {
             let stream = stack.post.extractions()
-            extractions = Task { await notifications.follow(stream) }
+            let failures = stack.post.extractionFailures()
+            let outcomes = stack.post.extractions()
+            extractions = Task { [queue = model.queue] in
+                async let done: Void = notifications.follow(stream)
+                async let sets: Void = Self.followSets(outcomes, in: queue)
+                await notifications.follow(failures)
+                _ = await (done, sets)
+            }
         }
         searchSettings.sourcesDidChange = { [weak model, search] sources in
             model?.settings.searchSources = sources
@@ -60,6 +68,16 @@ final class LiveServices {
         feeds.feedsDidChange = { [weak model] in model?.feedsDidChange($0) }
         feeds.copyText = { [weak model] in model?.copy($0) }
         feeds.openFile = { [weak model] in model?.system.open($0) }
+    }
+
+    /// A set is extracted once, by the download that completes it. The rows of the other parts say so too.
+    private nonisolated static func followSets(_ extractions: AsyncStream<PostProcessor.Extraction>, in queue: any QueueFacade) async {
+        for await extraction in extractions {
+            let result = ExtractionResult(folder: extraction.folder.path(percentEncoded: false))
+            for job in await queue.allJobs() where job.archiveSetID == extraction.setID && job.id != extraction.jobID {
+                await queue.setExtraction(job.id, result)
+            }
+        }
     }
 
     func start(_ settings: Settings) async {

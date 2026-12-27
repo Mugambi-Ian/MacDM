@@ -72,6 +72,28 @@ final class FileOutline {
         return writes
     }
 
+    /// Files only, in the order of the torrent's folders.
+    func matching(_ query: String) -> [FileNode] {
+        var found: [FileNode] = []
+        func look(_ nodes: [FileNode]) {
+            for node in nodes {
+                if let children = node.children {
+                    look(children)
+                } else if path(node).range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
+                    found.append(node)
+                }
+            }
+        }
+        look(roots)
+        return found
+    }
+
+    /// With the folders it is in; a folder's own name.
+    func path(_ node: FileNode) -> String {
+        guard node.children == nil, let index = node.indices.first, files.indices.contains(index) else { return node.name }
+        return files[index].path.joined(separator: "/")
+    }
+
     func node(_ id: String) -> FileNode? { byID[id] }
 
     /// The files with `change` made to everything in the given rows.

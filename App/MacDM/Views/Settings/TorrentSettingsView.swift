@@ -73,6 +73,10 @@ struct TorrentSettingsView: View {
             Toggle("Find peers without a tracker (DHT)", isOn: model.setting(\.torrentDHTEnabled))
             note(String(localized: "DHT finds peers without a tracker by contacting other BitTorrent users, including three public bootstrap servers the first time."))
             Toggle("Exchange peers with other peers", isOn: model.setting(\.torrentPEXEnabled))
+            Toggle("Find peers on the local network", isOn: model.setting(\.torrentLSDEnabled))
+            note(String(localized: "Tells other BitTorrent apps on your network which torrents you have. macOS may ask for access to the local network."))
+            Toggle("Use uTP where a peer supports it", isOn: model.setting(\.torrentUTPEnabled))
+            note(String(localized: "uTP slows down when other traffic needs the connection. Without it, only TCP is used."))
         }
     }
 

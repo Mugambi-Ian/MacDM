@@ -104,18 +104,15 @@ struct CaptureSettingsView: View {
 
     private var browsers: some View {
         Section {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                VStack(spacing: 8) {
-                    ForEach(CaptureSettingsModel.browsers + capture.otherBrowsers, id: \.self) { name in
-                        LabeledContent {
-                            Text(capture.lastSeenText(name, now: context.date))
-                        } label: {
-                            Text(verbatim: name)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
+            ForEach(CaptureSettingsModel.browsers + capture.otherBrowsers, id: \.self) { name in
+                LabeledContent {
+                    Text(capture.lastSeenText(name, now: RelativeClock.shared.now))
+                } label: {
+                    Text(verbatim: name)
                 }
+                .accessibilityElement(children: .combine)
             }
+            .task { await RelativeClock.shared.run() }
         } header: {
             Text("Browsers")
         } footer: {

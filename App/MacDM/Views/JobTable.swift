@@ -17,7 +17,8 @@ enum TableColumnID {
     static let storageKey = "tableColumns"
 
     static func isDefaultVisible(_ column: SortColumn) -> Bool {
-        ![.connections, .category, .host, .priority, .seeds, .peers, .ratio, .uploaded, .uploadSpeed].contains(column)
+        ![.connections, .category, .host, .priority, .seeds, .peers, .ratio, .uploaded, .uploadSpeed,
+          .downloadLimit, .tracker, .completedOn].contains(column)
     }
 
     static func title(_ column: SortColumn) -> String {
@@ -37,6 +38,9 @@ enum TableColumnID {
         case .ratio: String(localized: "Ratio")
         case .uploaded: String(localized: "Uploaded")
         case .uploadSpeed: String(localized: "Upload Speed")
+        case .downloadLimit: String(localized: "Download Limit")
+        case .tracker: String(localized: "Tracker")
+        case .completedOn: String(localized: "Completed On")
         }
     }
 }
@@ -55,6 +59,8 @@ struct JobTable: View {
 
     var body: some View {
         table
+            // Stripes behind "No Downloads" make it hard to read.
+            .alternatingRowBackgrounds(model.visible.isEmpty ? .disabled : .enabled)
             .controlSize(model.settings.compactRows ? .small : .regular)
             .focused($focused)
             .onChange(of: focused) { model.isTableFocused = focused }
@@ -98,32 +104,32 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.name), sortUsing: ColumnSort(column: .name)) { box in
                 NameCell(box: box, model: model)
             }
-            .width(min: 220, ideal: 300)
+            .width(min: 140, ideal: 200)
             .customizationID(SortColumn.name.rawValue)
             .disabledCustomizationBehavior(.visibility)
 
             TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { box in
                 TextCell(box: box) { Format.size($0) }
             }
-            .width(min: 70, ideal: 110)
+            .width(min: 142, ideal: 146)
             .customizationID(SortColumn.size.rawValue)
 
             TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { box in
                 ProgressCell(box: box)
             }
-            .width(min: 100, ideal: 170)
+            .width(min: 100, ideal: 104)
             .customizationID(SortColumn.progress.rawValue)
 
             TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { box in
                 SpeedCell(box: box)
             }
-            .width(min: 60, ideal: 90)
+            .width(min: 74, ideal: 76)
             .customizationID(SortColumn.speed.rawValue)
 
             TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { box in
                 TextCell(box: box) { Format.timeLeft($0.timeLeft) }
             }
-            .width(min: 60, ideal: 90)
+            .width(min: 86, ideal: 88)
             .customizationID(SortColumn.timeLeft.rawValue)
 
             TableColumn(TableColumnID.title(.connections), sortUsing: ColumnSort(column: .connections)) { box in
@@ -136,7 +142,7 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.added), sortUsing: ColumnSort(column: .added)) { box in
                 AddedCell(box: box)
             }
-            .width(min: 80, ideal: 120)
+            .width(min: 76, ideal: 78)
             .customizationID(SortColumn.added.rawValue)
 
             // A table takes ten columns; a group counts as one.
@@ -197,6 +203,29 @@ struct JobTable: View {
                 }
                 .width(min: 60, ideal: 90)
                 .customizationID(SortColumn.uploadSpeed.rawValue)
+                .defaultVisibility(.hidden)
+            }
+
+            Group {
+                TableColumn(TableColumnID.title(.downloadLimit), sortUsing: ColumnSort(column: .downloadLimit)) { box in
+                    TextCell(box: box) { $0.job.speedLimit.map { Format.speed(Double($0)) } ?? Format.none }
+                }
+                .width(min: 60, ideal: 100)
+                .customizationID(SortColumn.downloadLimit.rawValue)
+                .defaultVisibility(.hidden)
+
+                TableColumn(TableColumnID.title(.tracker), sortUsing: ColumnSort(column: .tracker)) { box in
+                    TextCell(box: box) { $0.trackerHost ?? Format.none }
+                }
+                .width(min: 80, ideal: 140)
+                .customizationID(SortColumn.tracker.rawValue)
+                .defaultVisibility(.hidden)
+
+                TableColumn(TableColumnID.title(.completedOn), sortUsing: ColumnSort(column: .completedOn)) { box in
+                    TextCell(box: box) { $0.job.completedAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? Format.none }
+                }
+                .width(min: 80, ideal: 150)
+                .customizationID(SortColumn.completedOn.rawValue)
                 .defaultVisibility(.hidden)
             }
         } rows: {
@@ -279,7 +308,9 @@ struct JobTable: View {
                 ContentUnavailableView("Nothing Failed", systemImage: "checkmark.circle")
             } else if model.sidebar == .seeding {
                 ContentUnavailableView("Nothing Is Seeding", systemImage: "arrow.up.circle")
-            } else if model.sidebar == .torrents {
+            } else if model.sidebar == .torrentsFailed {
+                ContentUnavailableView("Nothing Failed", systemImage: "checkmark.circle")
+            } else if SidebarItem.torrentGroup.contains(model.sidebar) {
                 ContentUnavailableView("No Torrents", systemImage: SidebarItem.torrents.symbol,
                                        description: Text("Paste a magnet link or drag a torrent file here"))
             } else {

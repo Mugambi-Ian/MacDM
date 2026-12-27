@@ -1,3 +1,4 @@
+import MacDMModels
 import SwiftUI
 
 struct InspectorPiecesTab: View {
@@ -28,10 +29,12 @@ struct InspectorPiecesTab: View {
                     Text("The positions of missing pieces are approximate.").font(.caption).foregroundStyle(.secondary)
                 }
                 PieceLegend()
+                if let availability = map.availability { AvailabilityBar(availability: availability) }
             }
             if let availability = inspector.numbers?.availability, inspector.job?.status != .completed {
                 LabeledContent("Complete copies", value: Format.ratio(availability)).monospacedDigit()
             }
+            if !inspector.startedPieces.rows.isEmpty { PiecesUnderWay(pieces: inspector.startedPieces) }
         }
         .padding(12)
         .accessibilityIdentifier("inspector.pieces")
@@ -55,6 +58,9 @@ struct PieceStyle {
             filled.size.height = rect.height * cell.fraction
             filled.origin.y = rect.maxY - filled.height
             context.fill(Path(filled), with: .color(.accentColor))
+        case .unavailable:
+            context.stroke(Path(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 1.5),
+                           with: .color(increaseContrast ? .primary : .orange), lineWidth: 1.5)
         case .downloading:
             context.fill(path, with: .color(.accentColor.opacity(0.35)))
             context.fill(Path(ellipseIn: rect.insetBy(dx: rect.width * 0.25, dy: rect.height * 0.25)),
@@ -105,6 +111,7 @@ struct PieceLegend: View {
             entry(PieceMap.Cell(state: .downloading, fraction: 0), "Downloading")
             entry(PieceMap.Cell(state: .partial, fraction: 0.5), "Partly downloaded")
             entry(PieceMap.Cell(state: .missing, fraction: 0), "Missing")
+            entry(PieceMap.Cell(state: .unavailable, fraction: 0), "At no connected peer")
             entry(PieceMap.Cell(state: .unwanted, fraction: 0), "Not wanted")
         }
         .font(.caption)
@@ -120,5 +127,50 @@ struct PieceLegend: View {
             .accessibilityHidden(true)
             Text(title)
         }
+    }
+}
+
+/// How many connected peers have each part of the torrent, from its beginning to its end.
+struct AvailabilityBar: View {
+    let availability: PieceMap.Availability
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Canvas { context, size in
+                let most = Double(max(1, availability.parts.max() ?? 1))
+                let width = size.width / Double(max(1, availability.parts.count))
+                for (index, count) in availability.parts.enumerated() {
+                    // The height tells it as well as the shade.
+                    let height = size.height * Double(count) / most
+                    context.fill(Path(CGRect(x: Double(index) * width, y: size.height - height, width: width, height: height)),
+                                 with: .color(.accentColor))
+                }
+            }
+            .frame(height: 18)
+            .background(.quaternary, in: .rect(cornerRadius: 2))
+            .accessibilityElement()
+            .accessibilityLabel("Availability")
+            .accessibilityValue(availability.summary)
+            .accessibilityAddTraits(.isImage)
+            Text(availability.summary).font(.caption).foregroundStyle(.secondary).monospacedDigit().accessibilityHidden(true)
+        }
+    }
+}
+
+struct PiecesUnderWay: View {
+    let pieces: LiveRows<TorrentProgress.PieceMap.Started>
+
+    var body: some View {
+        Table(of: LiveRow<TorrentProgress.PieceMap.Started>.self) {
+            TableColumn("Piece") { row in Text((row.value.piece + 1).formatted()).monospacedDigit() }
+                .width(min: 50, ideal: 80)
+            TableColumn("Received") { row in
+                Text("\(Format.bytes(Int64(row.value.received))) of \(Format.bytes(Int64(row.value.size)))").monospacedDigit()
+            }
+        } rows: {
+            ForEach(pieces.rows) { TableRow($0) }
+        }
+        .frame(height: 110)
+        .accessibilityLabel("Pieces being downloaded")
     }
 }
