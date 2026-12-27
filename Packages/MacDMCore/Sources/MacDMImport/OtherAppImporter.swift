@@ -193,9 +193,9 @@ public actor OtherAppImporter {
     private func make(_ items: [Item], after last: Int, _ summary: inout OtherAppImportSummary, _ progress: @Sendable (OtherAppProgress) -> Void) async throws -> [Job] {
         let store = TorrentImportStore(paths: environment.paths)
         let cloner = TorrentCloner(hooks: hooks)
-        var made: [TorrentCloner.Made] = []
+        var copies: [TorrentCloner.Made] = []
         var saved: [TorrentDescription] = []
-        var jobs: [Job] = []
+        var jobs: [(job: Job, kind: OtherAppDownloadKind, copy: TorrentCloner.Made?)] = []
         var index = last
         do {
             var resolvers: [OtherApp: OtherAppResolver] = [:]
@@ -211,6 +211,7 @@ public actor OtherAppImporter {
                     continue
                 }
                 var job = found.job
+                var made: TorrentCloner.Made?
                 let fraction = Double(number) / Double(items.count)
                 progress(.adding(name: job.name, fraction: fraction))
                 if let torrent = found.torrent {
@@ -220,7 +221,8 @@ public actor OtherAppImporter {
                         do {
                             let name = job.name
                             let copy = try await cloner.clone(partial, for: job) { progress(.adding(name: name, fraction: fraction + $0 / Double(items.count))) }
-                            made.append(copy)
+                            copies.append(copy)
+                            made = copy
                             try store.savePartial(torrent.description, job: job.id, path: copy.path, files: job.torrent?.files ?? [])
                             job.torrent?.path = copy.path
                             summary.continued += 1
@@ -231,16 +233,31 @@ public actor OtherAppImporter {
                 }
                 index = index == .max ? .max : index + 1
                 job.queueIndex = index
-                jobs.append(job)
-                summary.imported[found.kind, default: 0] += 1
+                jobs.append((job, found.kind, made))
             }
             try Task.checkCancellation()
         } catch {
-            for copy in made { copy.delete() }
-            for torrent in saved { store.delete(torrent) }
+            for copy in copies { copy.delete() }
+            // One that was added meanwhile by hand needs its torrent file.
+            let hashes = await hashesInMacDM()
+            for torrent in saved where hashes.isDisjoint(with: torrent.state.knownHashes) { store.delete(torrent) }
             throw error
         }
-        return jobs
+        let hashes = await hashesInMacDM()
+        return jobs.compactMap { job, kind, copy in
+            guard hashes.isDisjoint(with: job.torrent?.knownHashes ?? []) else {
+                copy?.delete()
+                if copy != nil { summary.continued -= 1 }
+                summary.leftOut[.alreadyInMacDM, default: 0] += 1
+                return nil
+            }
+            summary.imported[kind, default: 0] += 1
+            return job
+        }
+    }
+
+    private func hashesInMacDM() async -> Set<String> {
+        Set(await environment.existingJobs().flatMap { $0.torrent?.knownHashes ?? [] })
     }
 
     // MARK: Reading

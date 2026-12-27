@@ -583,4 +583,39 @@ private let piece = 256 * 1024
         try fixture.write(Data("\(String(decoding: magnet("btmh:1220\(v2)"), as: UTF8.self))\n dir=\(path(fixture.media))\n".utf8), Fixture.motrix + "download.session")
         #expect(try await Harness(fixture).importAll() == OtherAppImportSummary(imported: [.finishedTorrent: 1], leftOut: [.repeated: 2]))
     }
+
+    @Test func aTorrentAddedMeanwhileIsNotAddedTwice() async throws {
+        try fixture.writePart(single, bytes: 1_000, to: "disk image.iso.part")
+        try fixture.addTransmission(single, ["destination": .string(path(fixture.media))])
+        let description = try TorrentDescription(single.metainfo)
+        let own = Job(kind: .torrent, name: "own", sources: [Source(url: URL(filePath: "/nowhere"))], destinationDirectory: "/nowhere", torrent: description.state)
+        for stops in [false, true] {
+            let inserter = RecordingInserter()
+            var hooks = ImportHooks()
+            let clone = hooks.clone
+            hooks.clone = { source, target in
+                // The owner adds it by hand while the copy is being made, which saves its torrent file.
+                let done = DispatchSemaphore(value: 0)
+                Task.detached {
+                    await inserter.insert([own])
+                    done.signal()
+                }
+                done.wait()
+                if stops { withUnsafeCurrentTask { $0?.cancel() } }
+                return clone(source, target)
+            }
+            let importer = OtherAppImporter(environment: OtherAppEnvironment(
+                homeDirectory: fixture.home, paths: fixture.paths, existingJobs: { await inserter.jobs }, inserter: inserter,
+                downloadDirectory: { "/nowhere" }), hooks: hooks)
+            let result = await Task { try await importer.importDownloads(from: [.transmission]) }.result
+            if stops {
+                #expect(throws: CancellationError.self) { try result.get() }
+            } else {
+                #expect(try result.get() == OtherAppImportSummary(leftOut: [.alreadyInMacDM: 1]))
+            }
+            #expect(await inserter.jobs.map(\.id) == [own.id])
+            #expect(FileManager.default.fileExists(atPath: path(fixture.paths.torrentsDirectory) + "/\(single.infoHashHex).torrent"))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: path(fixture.media)) == ["disk image.iso.part"])
+        }
+    }
 }
