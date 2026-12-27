@@ -26,7 +26,7 @@ Browsers: Google Chrome, Chromium, Brave, Microsoft Edge, Arc, Vivaldi. The scan
 | Interrupted, or in progress while the browser is closed | Paused |
 | Cancelled | Paused, from the beginning |
 
-Always left out, with a count and a reason: files the browser warned about and the owner did not keep (an unknown danger number counts as dangerous); links that are not `http` or `https`; what MacDM has already (the same path, or the same link and size); repeats within the list; entries still downloading while the browser is open; incomplete entries; and what is beyond the limits (200,000 entries read for each profile, 20,000 added in one import, the newest first).
+Always left out, with a count and a reason: files the browser warned about and the owner did not keep (an unknown danger number counts as dangerous); links that are not `http` or `https`; unfinished and cancelled entries that a form fetched (`http_method` is not GET), since their link alone brings something else; what MacDM has already (the same path, or the same link and size); repeats within the list; entries still downloading while the browser is open; incomplete entries; and what is beyond the limits (200,000 entries read for each profile, 20,000 added in one import, the newest first).
 
 User names and passwords in links are dropped. The referrer is cut to the site for another site, and left out from `https` to `http`. A folder inside a browser's data or MacDM's own is replaced by the download folder.
 

@@ -163,6 +163,21 @@ extension RecordingInserter {
                                        for: URL(string: "https://a.example/x")!)?.absoluteString == "https://b.example/")
     }
 
+    /// Asking for its address again would get another answer, saved under the file's name.
+    @Test func whatAFormFetchedIsNotFetchedAgain() async throws {
+        try fixture.writeFile("done.pdf")
+        try fixture.addChrome([
+            .init(links: link("export"), target: "done.pdf", method: "POST"),
+            .init(state: .interrupted, links: link("export"), target: "half.pdf", total: 2_000, method: "POST"),
+            .init(state: .cancelled, links: link("export"), target: "stopped.pdf", total: 3_000, method: "post"),
+            .init(state: .cancelled, links: link("plain"), target: "plain.pdf", method: ""),
+        ])
+        let harness = Harness(fixture)
+        let summary = try await harness.importAll()
+        #expect(summary.imported == [.finished: 1, .cancelled: 1])
+        #expect(Set(await harness.inserter.jobs.map(\.name)) == ["done.pdf", "plain.pdf"])
+    }
+
     // MARK: Repeats
 
     @Test func aSecondImportAddsNothing() async throws {
