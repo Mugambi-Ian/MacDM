@@ -264,6 +264,8 @@ public enum JobEvent: Sendable, Equatable {
     /// Part file complete and fsynced; not yet renamed. The sidecar is still on disk.
     case finished(FinishedDownload)
     case failed(EngineError, ResumeState?)
+    /// Torrent jobs only: the file list of a magnet link has arrived, or counters and seeding changed.
+    case metadata(TorrentState)
 }
 
 public struct ProbeResult: Sendable, Equatable {
@@ -469,6 +471,14 @@ public enum EngineError: Error, Sendable, Equatable {
     case mergeFailed(detail: String)
     case manifestChanged
     case manifestInvalid(String)
+    // Torrents (spec/13 section 10.5)
+    case unsafePath
+    case invalidTorrent(String)
+    case v2Unsupported
+    case noPeers
+    case metadataTimeout
+    case filesMissing
+    case portInUse(Int)
 
     /// Stable code stored in `JobError.code`.
     public var code: String {
@@ -497,6 +507,13 @@ public enum EngineError: Error, Sendable, Equatable {
         case .mergeFailed: "mergeFailed"
         case .manifestChanged: "manifestChanged"
         case .manifestInvalid: "manifestInvalid"
+        case .unsafePath: "unsafePath"
+        case .invalidTorrent: "invalidTorrent"
+        case .v2Unsupported: "v2Unsupported"
+        case .noPeers: "noPeers"
+        case .metadataTimeout: "metadataTimeout"
+        case .filesMissing: "filesMissing"
+        case .portInUse: "portInUse"
         }
     }
 
@@ -532,6 +549,13 @@ public enum EngineError: Error, Sendable, Equatable {
         case .mergeFailed: "The video pieces were downloaded but could not be combined."
         case .manifestChanged: "The stream changed while downloading. Download it again from the beginning?"
         case .manifestInvalid: "This video stream could not be read."
+        case .unsafePath: "This torrent contains file names MacDM can't save safely."
+        case .invalidTorrent: "This torrent file is damaged or not a torrent."
+        case .v2Unsupported: "This is a version 2 torrent, which MacDM can't download yet."
+        case .noPeers: "No one sharing this torrent could be reached."
+        case .metadataTimeout: "Couldn't get this torrent's information from other peers."
+        case .filesMissing: "The downloaded files were moved or deleted."
+        case .portInUse(let port): "Port \(String(port)) is in use. Incoming connections are off."
         }
     }
 
@@ -540,7 +564,8 @@ public enum EngineError: Error, Sendable, Equatable {
         switch self {
         case .diskError(let code): "errno \(code)"
         case .permissionDenied(let path), .destinationMissing(let path): path
-        case .protocolViolation(let text), .resumeDataInvalid(let text), .manifestInvalid(let text): text
+        case .protocolViolation(let text), .resumeDataInvalid(let text), .manifestInvalid(let text),
+             .invalidTorrent(let text): text
         case .httpStatus(let status, let host): "HTTP \(status) from \(host)"
         case .linkExpired(let host), .authenticationRequired(let host): host
         case .network(let code, let host): "Network error \(code) from \(host)"

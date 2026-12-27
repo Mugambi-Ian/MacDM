@@ -280,6 +280,18 @@ import Testing
     #expect(await h.engine.paused.isEmpty)
 }
 
+@Test func torrentJobsFailCleanlyUntilTheyAreWired() async throws {
+    let h = try await Harness.started()
+    var torrent = draft("t.torrent")
+    torrent.kind = .torrent
+    let id = await h.queue.add([torrent])[0]
+    await eventually { await h.status(id) == .failed }
+    #expect(await h.job(id)?.lastError?.code == "torrentNotWired")
+    #expect(await h.job(id)?.media == nil)
+    #expect(h.media.state.withLock { $0.started.isEmpty })
+    #expect(await h.engine.startedIDs.isEmpty)
+}
+
 // MARK: Stopping, removing, restarting
 
 @Test func pauseWhileTheEngineIsStillStartingStopsItAfterwards() async throws {

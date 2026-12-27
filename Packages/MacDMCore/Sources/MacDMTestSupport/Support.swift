@@ -114,7 +114,17 @@ public final class LoopbackGuard: URLProtocol {
 
     override public class func canInit(with request: URLRequest) -> Bool {
         guard let host = request.url?.host() else { return false }
-        return !["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
+        return !isLoopback(host)
+    }
+
+    private static func isLoopback(_ host: String) -> Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) }
+
+    /// For connections that do not go through `URLSession`: raw TCP and UDP. A host other than this
+    /// Mac is recorded as a violation and must not be contacted.
+    public static func allows(host: String) -> Bool {
+        if isLoopback(host) { return true }
+        recorded.withLock { $0.append(host) }
+        return false
     }
 
     override public class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

@@ -103,7 +103,7 @@ extension QueueController {
             if !cancelledByRun {
                 if job.kind == .http {
                     await engine.cancel(id, deletePartFile: deletePartFile)
-                } else {
+                } else if job.kind != .torrent {  // torrent not wired yet (WP28)
                     await media.cancel(id, deleteWorkingFiles: deletePartFile)
                 }
             }
@@ -147,6 +147,11 @@ extension QueueController {
     }
 
     private func openStream(_ run: Run, _ job: Job) async -> AsyncStream<JobEvent>? {
+        if job.kind == .torrent {
+            finish(run)
+            fail(run.id, JobError(code: "torrentNotWired", message: "Torrent downloads are not connected yet (WP28)."))
+            return nil
+        }
         if run.isMedia {
             var copy = job
             copy.connectionPolicy = connectionPolicy(for: job)
@@ -236,6 +241,8 @@ extension QueueController {
             if let state { change(id) { $0.receivedBytes = state.receivedBytes } }
             fail(id, error.jobError())
             if error.isTransient { scheduleRetry(id) }
+        case .metadata:
+            break  // torrent not wired yet (WP28)
         }
     }
 
