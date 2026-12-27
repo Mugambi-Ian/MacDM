@@ -24,15 +24,17 @@ private final class RemoteSeed: URLProtocol {
 }
 
 @Suite struct WebSeedRedirectTests {
-    private func seeds() -> EngineWebSeeds {
+    private func seeds() -> EngineWebSeeds { EngineWebSeeds(engine: engine()) }
+
+    private func engine() -> DownloadEngine {
         let sessions = SessionFactory { configuration, delegate, queue in
             LoopbackGuard.install(in: configuration)
             configuration.protocolClasses = [RemoteSeed.self] + (configuration.protocolClasses ?? [])
             return URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
         }
-        return EngineWebSeeds(engine: DownloadEngine(environment: EngineEnvironment(
+        return DownloadEngine(environment: EngineEnvironment(
             resumeStore: MemoryResumeStore(), secrets: MemorySecretStore(), hostProfiles: MemoryHostProfileStore(),
-            settings: { EngineSettings(Settings()) }, sessionFactory: sessions)))
+            settings: { EngineSettings(Settings()) }, sessionFactory: sessions))
     }
 
     @Test func aServerOnTheInternetCannotMakeMacDMAskThisMac() async throws {
@@ -46,6 +48,14 @@ private final class RemoteSeed: URLProtocol {
         // The same address given directly works, so nothing else kept it from being asked.
         _ = try await connection.fetch(target, range: 0..<1000)
         #expect(try server.requests().count == 1)
+    }
+
+    @Test func aBlocklistServerCannotEither() async throws {
+        let server = try await RangeServer.start()
+        try Data("1.2.3.4\n".utf8).write(to: server.staticDirectory.appending(path: "list"))
+        let address = try #require(URL(string: "http://seed.invalid/list?http://127.0.0.1:\(server.port)/static/list"))
+        await #expect(throws: (any Error).self) { try await EngineBlocklists(engine: engine()).fetch(address, limit: 1_000) }
+        #expect(try server.requests().isEmpty)
     }
 
     @Test(arguments: [

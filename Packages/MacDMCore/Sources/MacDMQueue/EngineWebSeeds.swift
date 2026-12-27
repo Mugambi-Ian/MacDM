@@ -84,7 +84,7 @@ public struct EngineBlocklists: Sendable {
     /// All of it in memory. Throws when there is more than `limit`, or a `BlocklistError`.
     public func fetch(_ url: URL, limit: Int) async throws -> Data {
         let request = JobRequest(sources: [Source(url: url)], destinationDirectory: "", inlineSecrets: JobSecrets())
-        let connection = await engine.makeFetchSession(request).makeConnection()
+        let connection = await engine.makeFetchSession(request).makeConnection(mayRedirect: EngineWebSeeds.mayRedirect)
         defer { connection.close() }
         do { return try await connection.data(url, limit: limit).body } catch FetchFailure.tooLarge { throw BlocklistError.tooLarge }
     }
