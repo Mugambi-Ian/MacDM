@@ -94,7 +94,8 @@ public actor FileSettingsStore: SettingsStoring {
         guard dirty, let current else { return }
         try StoreFiles.prepareDataDirectory(paths)
         try preserveUnreadableFile()
-        try AtomicFile.write(MacDMJSON.encoder(pretty: true).encode(current), to: paths.settingsFile, permissions: 0o600)
+        try AtomicFile.write(MacDMJSON.encoder(pretty: true).encode(current), to: paths.settingsFile, permissions: 0o600,
+                             durability: .drive)
         dirty = false
         pendingWrite?.cancel()
         pendingWrite = nil

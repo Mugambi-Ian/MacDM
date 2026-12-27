@@ -231,6 +231,8 @@ Directory: `~/Library/Application Support/MacDM/` (created with mode 0700).
 3. `rename` over the target.
 4. `fsync` the directory.
 
+For `jobs.json` and `settings.json` both flushes are `F_FULLFSYNC`, which also empties the drive's own cache, so that a power cut cannot bring back an older list. Every other file uses `fsync`; so do the resume sidecars, which are written every 2 s: losing the last one costs 2 s of data, and the part file's barrier (spec/01 section 9.1) keeps an older one true. Where a file system has no `F_FULLFSYNC`, `fsync` is used.
+
 ### 4.2 Reading and recovery
 
 1. On launch, read `jobs.json`. If it fails to decode, try `jobs.json.bak` (a copy made after each successful launch read). If both fail, move the broken file to `jobs.corrupt-<timestamp>.json`, start with an empty list, and show one alert naming the file.

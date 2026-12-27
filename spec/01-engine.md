@@ -274,7 +274,7 @@ If the primary reports a different size or fails `If-Range`, the job fails with 
 Every 2 s while a job runs, and on pause, on quit, and before sleep:
 
 1. Under the job lock, copy all segments (`snapshot`).
-2. `fsync(fd)`.
+2. `F_BARRIERFSYNC` on the part file (`fsync` where the file system lacks it): its bytes reach the drive before anything written later. It is not `F_FULLFSYNC`; see spec/02 section 4.1.
 3. Write the resume sidecar atomically with `snapshot` (not the current cursors).
 
 Because every byte below each snapshot cursor was written before the `fsync`, the sidecar never claims bytes that are not durable. Cursors on disk can lag reality by up to 2 s of data, which is re-downloaded after a crash. They can never lead it.
