@@ -48,6 +48,19 @@ class RangeServerTests(unittest.TestCase):
         response = connection.getresponse()
         return response, response.read()
 
+    def test_failfirst_then_success(self):
+        path = self.path(size=10, failfirst=2)
+        self.assertEqual([self.get(path)[0].status for _ in range(4)], [500, 500, 200, 200])
+
+    def test_swap_serves_another_file_later(self):
+        for name in ("one.txt", "two.txt"):
+            with open(os.path.join(self.static, name), "w") as file:
+                file.write(name)
+        path = "/static/one.txt?swapafter=1&swapwith="
+        self.assertEqual(self.get(path + "two.txt")[1], b"one.txt")
+        self.assertEqual(self.get(path + "two.txt")[1], b"two.txt")
+        self.assertEqual(self.get(path + "../secret.txt")[0].status, 404)
+
     def test_content_is_deterministic_and_matches_hash(self):
         size = 3 * MIB + 12345
         path = self.path(size=size, seed=7)
