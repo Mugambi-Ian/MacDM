@@ -215,6 +215,8 @@ final class AppModel {
         desktop?.stop()
         // First, so that a browser is not told of a download that the queue no longer takes.
         await live?.stop()
+        await browserImport?.stop()
+        await welcome?.browsers.stop()
         await settingsSave?.value
         await queue.shutDown()
         // The queue ends the stream, after its last changes.

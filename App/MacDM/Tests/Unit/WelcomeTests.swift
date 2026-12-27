@@ -182,6 +182,19 @@ struct WelcomeTests {
         #expect(fixture.model.openWelcome(control: control)?.step == .welcome)
     }
 
+    /// Its copies of the history and of partial files would stay behind.
+    @Test func quittingStopsAnImportAndWaitsForIt() async throws {
+        let welcome = try open()
+        await goToImport(welcome)
+        browsers[\.hangs] = true
+        let work = Task { await welcome.startImport() }
+        await fixture.eventually { welcome.browsers.phase == .importing }
+        await fixture.model.shutDown()
+        #expect(welcome.browsers.phase == .ready && browsers[\.stopped] == 1)
+        welcome.browsers.cancel()
+        await work.value
+    }
+
     private func goToImport(_ welcome: WelcomeModel) async {
         welcome.next()
         await welcome.prepareImport()

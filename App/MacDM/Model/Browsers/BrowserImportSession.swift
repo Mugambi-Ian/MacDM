@@ -93,6 +93,12 @@ final class BrowserImportSession: Identifiable {
         phase = scan == nil ? .idle : .ready
     }
 
+    /// When quitting: also waits until the copies that were made are gone.
+    func stop() async {
+        cancel()
+        await work?.value
+    }
+
     private func perform(_ busy: Phase, _ body: @escaping @Sendable (@escaping @Sendable (BrowserImportProgress) -> Void) async throws
         -> @MainActor @Sendable (BrowserImportSession) -> Void) async {
         run += 1

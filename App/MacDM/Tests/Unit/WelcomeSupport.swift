@@ -14,6 +14,8 @@ final class FakeBrowserImporter: BrowserImporting {
         var hangs = false
         var progress: [BrowserImportProgress] = []
         var scans = 0
+        /// Cancelled while it waited.
+        var stopped = 0
         var imported: [BrowserImportSelection] = []
     }
     struct Failure: Error {}
@@ -26,7 +28,12 @@ final class FakeBrowserImporter: BrowserImporting {
 
     private func pass(_ progress: @Sendable (BrowserImportProgress) -> Void) async throws {
         for step in self[\.progress] { progress(step) }
-        if self[\.hangs] { try await Task.sleep(for: .seconds(3_600)) }
+        if self[\.hangs] {
+            do { try await Task.sleep(for: .seconds(3_600)) } catch {
+                self[\.stopped] += 1
+                throw error
+            }
+        }
         if self[\.fails] { throw Failure() }
     }
     func scan(progress: @escaping @Sendable (BrowserImportProgress) -> Void) async throws -> BrowserScan {

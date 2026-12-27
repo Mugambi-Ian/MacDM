@@ -34,7 +34,7 @@ User names and passwords in links are dropped. The referrer is cut to the site f
 
 **Problems** belong to one profile and do not stop the others: no history, busy (a change half written, which only the browser may undo), damaged, unknown format, too large, too slow, unreadable. A lock that the browser holds does not matter.
 
-Stopping an import adds nothing and removes the copies already made.
+Stopping an import, or quitting MacDM, adds nothing and removes the copies already made.
 
 ## 3. Welcome window
 
