@@ -271,3 +271,16 @@ private func completed(_ number: Int = 1) -> Job {
     await eventually { h.torrents.starts(job.id) == 2 }
     #expect(await h.job(job.id)?.finalPath == "/found/t")
 }
+
+/// Moved, and stopped before the job was saved: also a torrent that is not started shows where it is.
+@Test func aMoveThatACrashInterruptedIsKnownAtLaunch() async throws {
+    var seed = completed()
+    seed.torrent?.seeding = .stopped(.policyMet)
+    var partial = Job(kind: .torrent, name: "p", sources: [Source(url: URL(filePath: "/nowhere/p.torrent"))], destinationDirectory: Rig.folder, queueIndex: 2, torrent: torrent(2))
+    partial.status = .paused
+    let h = try await Rig(jobs: [seed, partial], places: [seed.id: "/other/t", partial.id: "/other/p.macdmpart"])
+    let known = try #require(await h.job(seed.id))
+    #expect(known.finalPath == "/other/t" && known.destinationDirectory == "/other")
+    #expect(await h.job(partial.id)?.destinationDirectory == "/other")
+    await eventually { await h.jobs.jobs.first { $0.id == seed.id }?.finalPath == "/other/t" }
+}

@@ -98,7 +98,7 @@ struct TrackerSchedule: Sendable {
 
     // MARK: Addresses nearby
 
-    private static func isNearby(_ address: String) -> Bool { URL(string: address)?.isNearby ?? true }
+    static func isNearby(_ address: String) -> Bool { URL(string: address)?.isNearby ?? true }
 
     /// Whether the torrent belongs to the local network: all trackers it came with are there.
     private var isLocal: Bool {

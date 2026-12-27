@@ -1,6 +1,7 @@
 import Foundation
 import MacDMModels
 import MacDMStore
+import Synchronization
 
 /// Contents of `<data>/torrents/<infohash>.resume`.
 struct TorrentResume: Codable, Sendable, Equatable {
@@ -23,6 +24,16 @@ struct TorrentResume: Codable, Sendable, Equatable {
         var size: Int64
         /// Nanoseconds since 1970.
         var modified: Int64
+
+        init(size: Int64, modified: Int64) {
+            self.size = size
+            self.modified = modified
+        }
+
+        init(_ information: stat) {
+            let time = information.st_mtimespec
+            self.init(size: Int64(information.st_size), modified: Int64(time.tv_sec) &* 1_000_000_000 &+ Int64(time.tv_nsec))
+        }
     }
 
     /// A move or rename of the whole torrent that has been announced and may or may not have happened.
@@ -30,6 +41,10 @@ struct TorrentResume: Codable, Sendable, Equatable {
         /// Absolute paths of the file or folder.
         var from: String
         var to: String
+        /// To another volume: everything has been copied and compared, and only the name of the copy and the
+        /// deletion of the old files may be missing. The old files as they were copied, one for each file of
+        /// the metainfo.
+        var copied: [Stamp?]?
     }
 
     var version = currentVersion
@@ -50,22 +65,64 @@ struct TorrentResume: Codable, Sendable, Equatable {
     /// `address:port`.
     var peers: [String] = []
     var move: Move?
+    /// Where the finished files were before the last move: the job may not have heard of it.
+    var formerPlace: String?
 
-    /// After a crash: was the move carried out? Where both places have the torrent, the old one counts;
-    /// it is complete until the record says otherwise. A copy that was not finished is deleted.
-    func settled(_ metainfo: Metainfo, _ fault: @escaping @Sendable (TorrentMover.Step) throws(StorageError) -> Void = { (_) throws(StorageError) in }) -> TorrentResume {
+    /// After a crash: was the move carried out? Until the copy has its name the old place counts, and what
+    /// there is of a copy is deleted. After that the new one counts, and the old files are deleted once
+    /// `save` has recorded that. `move` stays when that is not possible now, as when a disk is away.
+    func settled(_ metainfo: Metainfo, _ fault: @escaping @Sendable (TorrentMover.Step) throws(StorageError) -> Void = { (_) throws(StorageError) in },
+                 save: (TorrentResume) -> Bool = { _ in true }) -> TorrentResume {
         guard let move else { return self }
         var result = self
         result.move = nil
-        var information = stat()
-        let isAtSource = lstat(move.from, &information) == 0
-        if !isAtSource, lstat(move.to, &information) == 0 { result.path = move.to } else { result.path = move.from }
-        if isAtSource, metainfo.state().files.count == files.count {
-            let names = result.merged(metainfo.state().files)
-            let layout = FileLayout(path: move.to, metainfo: metainfo, files: names)
-            TorrentMover(source: layout, target: layout, lengths: metainfo.files.map(\.length)).deleteTemporary()
+        guard path == move.from || path == move.to else { return result }
+        let isAtSource = Self.exists(move.from), isAtTarget = Self.exists(move.to), isUnfinished = Self.exists(move.to + TorrentMover.temporarySuffix)
+        var mover: TorrentMover?
+        if metainfo.state().files.count == files.count {
+            let names = zip(result.merged(metainfo.state().files), files).map { file, saved in
+                var file = file
+                file.wanted = saved.wanted
+                return file
+            }
+            let source = FileLayout(path: move.from, metainfo: metainfo, files: names).asFound
+            var target = source
+            let place = FileLayout(path: move.to, metainfo: metainfo, files: names)
+            (target.directory, target.root) = (place.directory, place.root)
+            mover = TorrentMover(source: source, target: target, lengths: metainfo.files.map(\.length), fault: fault)
         }
+        if let copied = move.copied, !isUnfinished, isAtTarget {
+            result.path = move.to
+            result.formerPlace = move.from
+            result.move = move
+            if path != move.to, !save(result) {
+                result = self
+            } else if mover?.settle(copied) != false {
+                result.move = nil
+            }
+            return result
+        }
+        // It was recorded there, so it is there: its disk is away.
+        if move.copied != nil, path == move.to { return self }
+        if !isAtSource, isAtTarget {
+            result.path = move.to
+            result.formerPlace = move.from
+        } else {
+            result.path = move.from
+        }
+        if isAtSource { mover?.deleteTemporary() }
         return result
+    }
+
+    private static func exists(_ path: String) -> Bool {
+        var information = stat()
+        return lstat(path, &information) == 0
+    }
+
+    /// Where the finished files of a job are that says `final`. The record is written before the job is.
+    func place(insteadOf final: String) -> String {
+        guard isComplete, path != final, path.hasPrefix("/"), path != "/", Self.exists(path), final == formerPlace || !Self.exists(final) else { return final }
+        return path
     }
 
     /// The folder of the partial download when it is not `directory`: it was moved, and the app stopped
@@ -91,9 +148,35 @@ struct TorrentResume: Codable, Sendable, Equatable {
     }
 }
 
+/// Which torrents are being moved, so that their records are not taken for those of a crash.
+private final class MoveRegistry: Sendable {
+    private struct State {
+        var moving: Set<String> = []
+        var settling: Set<String> = []
+    }
+    private let state = Mutex(State())
+
+    func begin(_ hash: String) { state.withLock { _ = $0.moving.insert(hash) } }
+    func end(_ hash: String) { state.withLock { _ = $0.moving.remove(hash) } }
+
+    /// False when it is being moved. Waits for somebody who is settling the same.
+    func beginSettling(_ hash: String) -> Bool {
+        while true {
+            let answer: Bool? = state.withLock {
+                if $0.moving.contains(hash) { return false }
+                return $0.settling.insert(hash).inserted ? true : nil
+            }
+            if let answer { return answer }
+            usleep(5_000)
+        }
+    }
+    func endSettling(_ hash: String) { state.withLock { _ = $0.settling.remove(hash) } }
+}
+
 /// Metainfo and resume files in the data directory.
 struct TorrentFiles: Sendable {
     let directory: URL
+    private let moves = MoveRegistry()
     /// Records of the other downloads.
     private let others: URL
 
@@ -131,6 +214,23 @@ struct TorrentFiles: Sendable {
         guard let resume = Self.decode(resumeURL(hash)), resume.infoHash == hash.hex else { return nil }
         return resume
     }
+
+    /// The record after a move that a crash has cut short was settled. One that is going on is left alone.
+    func settledResume(_ hash: InfoHash, _ metainfo: Metainfo, _ fault: @escaping @Sendable (TorrentMover.Step) throws(StorageError) -> Void) -> TorrentResume? {
+        guard moves.beginSettling(hash.hex) else {
+            var resume = loadResume(hash)
+            resume?.move = nil
+            return resume
+        }
+        defer { moves.endSettling(hash.hex) }
+        guard let resume = loadResume(hash) else { return nil }
+        let settled = resume.settled(metainfo, fault) { (try? saveResume($0, for: hash)) != nil }
+        if settled != resume { try? saveResume(settled, for: hash) }
+        return settled
+    }
+
+    func moveBegins(_ hash: InfoHash) { moves.begin(hash.hex) }
+    func moveEnds(_ hash: InfoHash) { moves.end(hash.hex) }
 
     func deleteResume(_ hash: InfoHash) { try? FileManager.default.removeItem(at: resumeURL(hash)) }
 

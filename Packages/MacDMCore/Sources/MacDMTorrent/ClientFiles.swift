@@ -40,11 +40,11 @@ extension TorrentClient {
         let (files, fault) = (files, environment.moveFault)
         let found: Resting? = await Self.offQueue {
             guard let data = files.loadMetainfo(hash), let metainfo = try? Metainfo(torrentFile: data, isStored: true), metainfo.infoHash.covers(hash) else { return nil }
-            let resume = files.loadResume(hash)?.settled(metainfo, fault)
+            let resume = files.settledResume(hash, metainfo, fault)
             let saved = state.files.isEmpty ? nil : state.files
             let selection = TorrentContent.selection(metainfo, saved: saved.map { resume?.merged($0) ?? $0 })
             var path = job.status == .completed ? job.finalPath : resume.flatMap { $0.isComplete ? nil : $0.path }
-            if job.status == .completed, let known = resume?.path, resume?.isComplete == true, let final = path, !Self.exists(final), Self.exists(known) { path = known }
+            if job.status == .completed, let final = path { path = resume?.place(insteadOf: final) ?? final }
             if let known = path, !known.hasPrefix("/") || known == "/" { path = nil }
             return Resting(hash: hash, metainfo: metainfo, resume: resume, files: selection, path: path, state: state)
         }
@@ -84,6 +84,28 @@ extension TorrentClient {
 
     // MARK: Moving
 
+    public func settleMoves(_ jobs: [Job]) async -> [Job.ID: String] {
+        let (files, fault) = (files, environment.moveFault)
+        let work = jobs.compactMap { job in job.torrent.flatMap { InfoHash($0) }.map { (job, $0) } }.filter { session($0.0.id) == nil }
+        return await Self.offQueue {
+            var places: [Job.ID: String] = [:]
+            for (job, hash) in work {
+                guard var resume = files.loadResume(hash), resume.jobID == job.id else { continue }
+                let isInterrupted = resume.move != nil
+                if isInterrupted, let data = files.loadMetainfo(hash), let metainfo = try? Metainfo(torrentFile: data, isStored: true) {
+                    resume = files.settledResume(hash, metainfo, fault) ?? resume
+                }
+                if job.status == .completed, let final = job.finalPath {
+                    let place = resume.place(insteadOf: final)
+                    if place != final { places[job.id] = place }
+                } else if isInterrupted, !resume.isComplete, Self.exists(resume.path) {
+                    places[job.id] = resume.path
+                }
+            }
+            return places
+        }
+    }
+
     public func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState {
         guard directory.hasPrefix("/") else { throw TorrentFilesError.folderMissing(directory) }
         var directory = URL(filePath: directory, directoryHint: .notDirectory).standardizedFileURL.path(percentEncoded: false)
@@ -108,7 +130,7 @@ extension TorrentClient {
             if resting.resume?.pieces.contains(where: { $0 != 0 }) == true { throw .filesMissing }
             return state(resting, path: nil)
         }
-        let source = resting.layout(path)
+        let source = resting.layout(path).asFound
         // A partial download keeps the name of its part file; its own name is that of the job.
         let root = job.status == .completed ? name ?? source.root : source.root
         var target = source
@@ -120,25 +142,58 @@ extension TorrentClient {
         let mover = TorrentMover(source: source, target: target, lengths: resting.metainfo.files.map(\.length), cancel: cancel,
                                  fault: environment.moveFault, progress: progress)
         let before = record(resting, job, path: path)
-        var announced = before
-        announced.move = TorrentResume.Move(from: source.rootPath, to: target.rootPath)
-        try await save(announced, resting.hash)
-        do throws(StorageError) { try await mover.transfer() } catch {
-            try? await save(before, resting.hash)
-            throw error.filesError(directory)
-        }
         var after = before
         after.path = target.rootPath
+        after.move = nil
+        after.formerPlace = source.rootPath
+        files.moveBegins(resting.hash)
+        defer { files.moveEnds(resting.hash) }
+        guard try await carry(mover, before, after, resting.hash, directory) else { return state(resting, path: target.rootPath) }
+        guard mover.isCopy else { return state(resting, path: target.rootPath) }
+        // What cannot be deleted now is tried again when MacDM is opened next.
+        let isGone = await mover.deleteSource()
+        after.needsCheck = after.needsCheck || mover.hasNews
+        after.move = isGone ? nil : TorrentResume.Move(from: source.rootPath, to: target.rootPath, copied: mover.copied)
+        try? await save(after, resting.hash)
+        return state(resting, path: target.rootPath)
+    }
+
+    /// Puts the files in their new place and records it. When that fails everything is as before, or, if
+    /// not even that is possible, the files are at the new place, and the answer is false.
+    private func carry(_ mover: TorrentMover, _ before: TorrentResume, _ after: TorrentResume, _ hash: InfoHash,
+                       _ directory: String) async throws(TorrentFilesError) -> Bool {
+        var announced = before, after = after
+        announced.move = TorrentResume.Move(from: mover.source.rootPath, to: mover.target.rootPath)
+        try await save(announced, hash)
         do {
-            do throws(StorageError) { try mover.willRecord() } catch { throw error.filesError(directory) }
-            try await save(after, resting.hash)
+            do throws(StorageError) {
+                if try await !mover.rename() {
+                    try await mover.copy()
+                    repeat {
+                        announced.move?.copied = mover.copied
+                        do { try await save(announced, hash) } catch { throw StorageError(code: EIO, path: "") }
+                    } while try await !mover.publish()
+                    after.move = announced.move
+                    after.needsCheck = after.needsCheck || mover.hasNews
+                }
+            } catch { throw error.filesError(directory) }
         } catch {
-            guard await mover.undo() else { return state(resting, path: target.rootPath) }
-            try? await save(before, resting.hash)
+            // In this order, see `discard`. If nothing can be recorded, the next launch deletes the copy.
+            announced.move?.copied = nil
+            let isKnown = (try? await save(announced, hash)) != nil
+            if isKnown { await mover.discard() }
+            if (try? await save(before, hash)) != nil, !isKnown { await mover.discard() }
             throw error as? TorrentFilesError ?? .disk(errno: EIO)
         }
-        _ = await mover.deleteSource()
-        return state(resting, path: target.rootPath)
+        do {
+            do throws(StorageError) { try await mover.willRecord() } catch { throw error.filesError(directory) }
+            try await save(after, hash)
+        } catch {
+            guard await mover.undo() else { return false }
+            try? await save(before, hash)
+            throw error as? TorrentFilesError ?? .disk(errno: EIO)
+        }
+        return true
     }
 
     /// A move must not turn "missing" into "moved".
@@ -216,6 +271,8 @@ extension TorrentClient {
             var record = record(resting, job, path: resting.layout(candidate).rootPath)
             // The sizes are right. Whether the bytes are is found out before anybody gets them.
             record.needsCheck = true
+            record.move = nil
+            record.formerPlace = nil
             try await save(record, resting.hash)
             return state(resting, path: record.path)
         }
@@ -243,24 +300,15 @@ extension TorrentClient {
         } while Self.exists(target.rootPath) && attempt < 1_000
         var after = record(resting, job, path: target.rootPath)
         after.isComplete = false
+        after.move = nil
+        after.formerPlace = nil
         after.needsCheck = after.needsCheck || !isWhole
         // The record is right about either name.
         let mover = TorrentMover(source: source, target: target, lengths: resting.metainfo.files.map(\.length), fault: environment.moveFault)
-        var announced = before
-        announced.move = TorrentResume.Move(from: source.rootPath, to: target.rootPath)
-        try await save(announced, resting.hash)
-        do throws(StorageError) { try await mover.transfer() } catch {
-            try? await save(before, resting.hash)
-            throw error.filesError(source.directory)
-        }
-        do {
-            do throws(StorageError) { try mover.willRecord() } catch { throw error.filesError(source.directory) }
-            try await save(after, resting.hash)
-        } catch {
-            guard await mover.undo() else { return state(resting, path: target.rootPath) }
-            try? await save(before, resting.hash)
-            throw error
-        }
+        files.moveBegins(resting.hash)
+        defer { files.moveEnds(resting.hash) }
+        // In the same folder, so nothing is copied.
+        _ = try await carry(mover, before, after, resting.hash, source.directory)
         return state(resting, path: target.rootPath)
     }
 

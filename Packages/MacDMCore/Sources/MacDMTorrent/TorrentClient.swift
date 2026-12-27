@@ -128,7 +128,7 @@ public final class TorrentClient: TorrentDownloading {
         let blocklist = BlocklistKeeper(paths: environment.paths, time: time, now: environment.date, fetch: fetch,
                                         isEnabled: settings.torrentBlocklistEnabled) { route.client.withLock { $0.value }?.blocklistChanged() }
         self.blocklist = blocklist
-        bans = BanList(now: environment.date)
+        bans = BanList(file: environment.paths.dataDirectory.appending(path: "torrent-bans.json", directoryHint: .notDirectory), now: environment.date)
         writeCache = WriteCache(limit: environment.writeCacheLimit)
         statistics = StatisticsKeeper(paths: environment.paths, time: time, now: environment.date)
         environment.network.allowsPeer = { [allowsPeer = environment.network.allowsPeer] in allowsPeer($0) && !blocklist.blocks($0) }
@@ -407,13 +407,14 @@ public final class TorrentClient: TorrentDownloading {
     }
     public func removeBlocklist() async { await blocklist.remove() }
 
-    /// "Ban Peer": closes its connections in every torrent and lets it into none until `unban`, or until
-    /// MacDM quits. It is in `bannedPeers()` from then on, without the port: another port of the same
+    /// "Ban Peer": closes its connections in every torrent and lets it into none until `unban`, also
+    /// after a restart. It is in `bannedPeers()` from then on, without the port: another port of the same
     /// address is the same peer, except on this Mac. `address` and `port` as in `TorrentProgress.PeerRow.address`.
     public func banPeer(_ address: String, port: Int) async throws(PeerCommandError) {
         guard let key = PeerAddress(entered: address, port: port)?.banKey else { throw .invalidAddress }
-        bans.insert(key)
+        bans.insertForOwner(key)
         for session in state.withLock({ $0.entries.values.map(\.session) }) { await session.expel(key) }
+        await bans.save()
     }
 
     /// "Add Peer…": connects to an address the owner knows, as soon as there is room for another peer.
@@ -427,13 +428,14 @@ public final class TorrentClient: TorrentDownloading {
         try await session.addPeer(peer)
     }
 
-    /// Of all torrents, since MacDM was opened. The latest first.
+    /// Of all torrents: those of the owner, and those that sent wrong data since MacDM was opened. The latest first.
     public func bannedPeers() async -> [BannedPeer] { bans.all }
 
     /// `address`: as in the list.
     public func unban(_ address: String) async {
         guard let key = bans.remove(address) else { return }
         for session in state.withLock({ $0.entries.values.map(\.session) }) { session.post { $0.forgive(key) } }
+        await bans.save()
     }
 
     // MARK: Sessions

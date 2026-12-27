@@ -459,6 +459,9 @@ public protocol TorrentDownloading: Sendable {
     /// Moves everything into `directory`, or gives the finished file or folder the name `name`, or both.
     /// Cancelling the task undoes what was done so far.
     func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState
+    /// Call once at launch, before anything is started: ends the moves that a crash has cut short, so that
+    /// there is one copy of each torrent. Returns where the files are of those `jobs` that say otherwise.
+    func settleMoves(_ jobs: [Job]) async -> [Job.ID: String]
     /// Gives one file inside the torrent another name. Also while it downloads.
     func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState
     /// The files were moved by somebody else and are at `path`, or in the folder `path`. They are checked
@@ -492,6 +495,7 @@ extension TorrentDownloading {
     public func networkDidChange() async {}
     public func setOptions(_ id: Job.ID, _ options: TorrentOptions) async {}
     public func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func settleMoves(_ jobs: [Job]) async -> [Job.ID: String] { [:] }
     public func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { throw TorrentFilesError.notAvailable }

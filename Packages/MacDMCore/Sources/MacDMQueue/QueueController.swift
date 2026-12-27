@@ -143,6 +143,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         guard !isStarted, !isShutDown else { return }
         let loadedSettings = try await settingsStore.load()
         let loadedJobs = try await jobStore.loadAll()
+        let places = await torrents?.settleMoves(loadedJobs.filter { $0.torrent != nil }) ?? [:]
         let updates = system.networkUpdates()
         var initialNetwork: NetworkState?
         for await state in updates {
@@ -163,8 +164,10 @@ public actor QueueController: DraftAccepting, JobInserting {
             }
             if saved == .processing { finishInterruptedTorrent(&job) }
             if saved == .processing || saved == .running { finishInterruptedDownload(&job, knownFiles: knownFiles) }
+            let place = places[job.id]
+            followFiles(place, &job)
             jobs[job.id] = job
-            if job.status != saved { persist(job) }
+            if job.status != saved || place != nil { persist(job) }
         }
         isStarted = true
         if let initialNetwork {

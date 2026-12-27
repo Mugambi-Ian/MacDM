@@ -30,8 +30,11 @@ final class PlayedStream: ByteStream {
     let takesWrites: Bool
     private let state = Mutex(State())
 
-    init(_ number: Int, takesWrites: Bool = true) {
-        remote = PeerAddress(host: "127.0.0.\(number)", port: 50_000)!
+    convenience init(_ number: Int, takesWrites: Bool = true) { self.init(host: "127.0.0.\(number)", takesWrites: takesWrites) }
+
+    /// Nothing goes there: the stream is only played.
+    init(host: String, takesWrites: Bool = true) {
+        remote = PeerAddress(host: host, port: 50_000)!
         self.takesWrites = takesWrites
     }
 
