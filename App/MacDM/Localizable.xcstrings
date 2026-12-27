@@ -33,6 +33,9 @@
     "%@ free" : {
 
     },
+    "%@ If you quit now, the latest changes to your downloads are lost." : {
+
+    },
     "%@ of %@" : {
       "localizations" : {
         "en" : {
@@ -2085,6 +2088,9 @@
     "Quit" : {
 
     },
+    "Quit Anyway" : {
+
+    },
     "Quit Hyper Download Manager to carry over partial downloads" : {
 
     },
@@ -2605,6 +2611,9 @@
 
     },
     "The blocklist is off, so nobody is blocked." : {
+
+    },
+    "The disk is full. Free some space, then try again. If you quit now, the latest changes to your downloads are lost." : {
 
     },
     "The Files Are Not Known Yet" : {
@@ -3157,6 +3166,9 @@
 
     },
     "You downloaded this before, so MacDM left it to your browser. “Download Again” gets another copy with MacDM; cancel it in the browser if you don’t need both." : {
+
+    },
+    "Your download list could not be saved" : {
 
     },
     "Your Mac will shut down in 60 seconds." : {
