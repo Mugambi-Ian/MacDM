@@ -265,6 +265,19 @@ extension RecordingInserter {
         #expect(await harness.inserter.job("t (1)") != nil)
     }
 
+    /// Whichever profile is read first, a file that is there is not fetched again.
+    @Test(arguments: [("Default", "Profile 1"), ("Profile 1", "Default")])
+    func aFileFinishedInOneProfileIsNotFetchedForAnother(finished: String, stopped: String) async throws {
+        try fixture.writeFile("a.zip")
+        try fixture.addBrowser(.chrome, profiles: ["Default": "A", "Profile 1": "B"])
+        try fixture.write([.init(links: link("a.zip"), target: "a.zip")], to: fixture.history(.chrome, finished))
+        try fixture.write([.init(state: .cancelled, links: link("a.zip"), target: "a.zip")], to: fixture.history(.chrome, stopped))
+        let harness = Harness(fixture)
+        let summary = try await harness.importAll()
+        #expect(summary.imported == [.finished: 1] && summary.leftOut == [.alreadyInMacDM: 1])
+        #expect(await harness.inserter.jobs.map(\.status) == [.completed])
+    }
+
     // MARK: Continuing
 
     private static let lastModified = "Thu, 01 Jan 2026 00:00:00 GMT"
