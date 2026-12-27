@@ -8,6 +8,11 @@ do {
         print(CLICommand.usage)
         exit(EXIT_SUCCESS)
     }
+    switch command {
+    case .importPreview(let stateFile): exit(await ImportCommands.preview(stateFile: stateFile))
+    case .metaDump(let metaFile): exit(ImportCommands.dump(metaFile: metaFile))
+    default: break
+    }
     // Each work package replaces its case with a call into the core.
     print("\(command.name): not implemented (\(command.workPackage))")
     exit(EXIT_FAILURE)
