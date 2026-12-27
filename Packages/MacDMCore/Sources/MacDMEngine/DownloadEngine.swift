@@ -7,19 +7,113 @@ import MacDMModels
 /// time, for ranged and unranged downloads alike. Post-processing reads the final URL and
 /// `Last-Modified` from it and then deletes it.
 public actor DownloadEngine: Downloading {
-    public init(environment: EngineEnvironment) { fatalError("WP1") }
+    private let environment: EngineEnvironment
+    private let clock: EngineClock
+    private let globalLimit: TokenBucket
+    private var limits: [Job.ID: Int64]?
+    private var runners: [Job.ID: JobRunner] = [:]
 
-    /// Starts or resumes a job. Events end with `.finished`, `.failed`, or `.paused`.
-    public func start(_ request: JobRequest, resume: ResumeState?) -> AsyncStream<JobEvent> { fatalError("WP1") }
-    public func pause(_ id: Job.ID) async { fatalError("WP1") }
-    public func cancel(_ id: Job.ID, deletePartFile: Bool) async { fatalError("WP1") }
-    public func replaceSource(_ id: Job.ID, old: URL, new: URL) async throws { fatalError("WP1") }
-    public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async { fatalError("WP1") }
-    public func setConnectionPolicy(_ id: Job.ID, _ policy: ConnectionPolicy) async { fatalError("WP1") }
-    public func snapshot(_ id: Job.ID) async -> JobProgress? { fatalError("WP1") }
-    public func probe(_ request: JobRequest) async throws -> ProbeResult { fatalError("WP1") }
-    public func checkpointAll() async { fatalError("WP1") }
-    public func resetStallTimers() async { fatalError("WP1") }
+    public init(environment: EngineEnvironment) {
+        self.environment = environment
+        clock = EngineClock(environment.clock)
+        globalLimit = TokenBucket(rate: nil, now: clock.elapsed)
+    }
+
+    /// Starts or resumes a job. Events end with `.finished`, `.failed`, or `.paused`; a cancelled
+    /// job's stream just ends.
+    ///
+    /// With `resume` nil, progress saved for this job in the resume store is used. To start from the
+    /// beginning, delete the sidecar first.
+    public func start(_ request: JobRequest, resume: ResumeState?) -> AsyncStream<JobEvent> {
+        let (stream, events) = AsyncStream<JobEvent>.makeStream()
+        let id = request.jobID
+        guard runners[id] == nil else {
+            events.yield(.failed(.jobAlreadyRunning, nil))
+            events.finish()
+            return stream
+        }
+        let runner = JobRunner(request: request, resume: resume, environment: environment, clock: clock, globalLimit: globalLimit,
+                               speedLimit: limits?[id] ?? request.speedLimit, events: events)
+        runners[id] = runner
+        runner.start { [weak self] in await self?.ended(id) }
+        return stream
+    }
+
+    private func ended(_ id: Job.ID) { runners[id] = nil }
+
+    /// Returns once everything received is on the disk and the sidecar is saved.
+    public func pause(_ id: Job.ID) async { await runners[id]?.stop(.paused) }
+
+    /// Also works for a job that is not running: then only its files are deleted, if asked.
+    public func cancel(_ id: Job.ID, deletePartFile: Bool) async {
+        if let runner = runners[id] { return await runner.stop(.cancelled(deletePartFile: deletePartFile)) }
+        guard deletePartFile else { return }
+        if let saved = try? environment.resumeStore.load(id) { PartFile.delete(saved.partPath) }
+        environment.resumeStore.delete(id)
+    }
+
+    public func replaceSource(_ id: Job.ID, old: URL, new: URL) async throws {
+        guard let runner = runners[id] else { throw EngineError.jobNotFound }
+        try await runner.replaceSource(old: old, new: new)
+    }
+
+    public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async {
+        globalLimit.setRate(global)
+        limits = perJob
+        for (id, runner) in runners { runner.setSpeedLimit(perJob[id]) }
+    }
+
+    public func setConnectionPolicy(_ id: Job.ID, _ policy: ConnectionPolicy) async { runners[id]?.setPolicy(policy) }
+
+    public func snapshot(_ id: Job.ID) async -> JobProgress? { runners[id]?.progress() }
+
+    public func probe(_ request: JobRequest) async throws -> ProbeResult {
+        let setup = RequestSetup(request, environment: environment, settings: environment.settings())
+        guard let source = setup.sources.first, source.url.isWebURL else { throw EngineError.invalidURL }
+        return try await Prober(requests: setup.requests, sessions: setup.sessions, clock: clock, jitter: environment.jitter,
+                                retriesNetworkErrors: false).probe(source.url, index: 0)
+    }
+
+    public func checkpointAll() async {
+        await withTaskGroup { group in
+            for runner in runners.values { group.addTask { await runner.checkpoint() } }
+        }
+    }
+
+    public func resetStallTimers() async {
+        for runner in runners.values { runner.resetStallTimer() }
+    }
+}
+
+/// Splits a request into clean URLs and the rules for asking them.
+struct RequestSetup {
+    var sources: [Source]
+    var requests: RequestFactory
+    var sessions: SessionMaker
+
+    init(_ request: JobRequest, environment: EngineEnvironment, settings: EngineSettings) {
+        var credentials: [RequestFactory.Credential] = []
+        sources = request.sources.map { source in
+            var source = source
+            let (url, authorization) = source.url.separatingUserInfo()
+            source.url = url
+            if let authorization { credentials.append(.init(origin: url, authorization: authorization)) }
+            return source
+        }
+        var secrets = request.inlineSecrets ?? JobSecrets()
+        if request.inlineSecrets == nil, request.request.hasCookie || request.request.hasAuthorization {
+            do { secrets = try environment.secrets.jobSecrets(request.jobID) } catch {
+                // The server will say what it thinks of a request without them.
+                engineLog.error("the job's secrets cannot be read")
+            }
+        }
+        let origin = sources.first?.url ?? URL(filePath: "/")
+        if let authorization = secrets.authorization { credentials.insert(.init(origin: origin, authorization: authorization), at: 0) }
+        requests = RequestFactory(jar: CookieJar(seed: secrets.cookie, origin: origin), credentials: credentials, context: request.request,
+                                  userAgent: settings.userAgent)
+        sessions = SessionMaker(factory: environment.sessionFactory, settings: settings,
+                                proxyPassword: settings.proxy.isEmpty ? nil : try? environment.secrets.get(.proxyPassword))
+    }
 }
 
 public struct EngineEnvironment: Sendable {
@@ -29,6 +123,10 @@ public struct EngineEnvironment: Sendable {
     public var settings: @Sendable () -> EngineSettings
     public var clock: any Clock<Duration>
     public var sessionFactory: SessionFactory
+    /// Free bytes for a folder; nil when unknown. Tests replace it.
+    var freeSpace: @Sendable (String) -> Int64? = Volume.freeSpace
+    /// Factor for back-off delays, plus or minus 20 percent.
+    var jitter: @Sendable () -> Double = { .random(in: 0.8...1.2) }
 
     public init(resumeStore: any ResumeStoring, secrets: any SecretStoring, hostProfiles: any HostProfileStoring,
                 settings: @escaping @Sendable () -> EngineSettings, clock: any Clock<Duration> = ContinuousClock(),
