@@ -365,6 +365,24 @@ private func processorTime(_ work: @escaping @Sendable () -> Void) async -> Dura
     #expect(time < .seconds(4))
 }
 
+/// Something put into our hidden folder (macOS does so on volumes without extended attributes) made a
+/// download that had everything fail at the end, and again at each attempt.
+@Test func strangeFilesAmongThePaddingDoNotStopTheEnd() async throws {
+    let folder = try TemporaryDirectory()
+    let fixture = TorrentFixture.multiple("s", [.init(["a"], size: 20_000, seed: 1), .init(["b"], size: 20_000, seed: 2)], pieceLength: 16_384)
+    let metainfo = try Metainfo(torrentFile: fixture.metainfo)
+    let layout = FileLayout(directory: folder.url.path(percentEncoded: false), root: "s.macdmpart", metainfo: metainfo, wanted: [true, false])
+    let storage = TorrentStorage(geometry: PieceGeometry(metainfo), layout: layout, isWritable: true)
+    _ = try await storage.prepare()
+    try await storage.write(fixture.data(offset: 16_384, length: 16_384), piece: 1)
+    let stray = folder.url.appending(path: "s.macdmpart/.macdm-pad/._0")
+    try Data("x".utf8).write(to: stray)
+    let final = try await storage.finish(name: "s", magnet: "magnet:?xt=urn:btih:\(fixture.infoHashHex)")
+    #expect(final == folder.url.appending(path: "s").path(percentEncoded: false))
+    // Not ours, so it stays.
+    #expect(try Data(contentsOf: URL(filePath: final).appending(path: ".macdm-pad/._0")) == Data("x".utf8))
+}
+
 // MARK: - Damaged input
 
 /// The small parsers that had no such test: whatever arrives, they answer or refuse.
