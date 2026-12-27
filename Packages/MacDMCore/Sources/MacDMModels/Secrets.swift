@@ -4,6 +4,8 @@ public enum SecretKey: Hashable, Sendable {
     case jobCookie(UUID), jobAuthorization(UUID), jobPassword(UUID)
     case proxyPassword, webhookURL
     case archivePassword(setID: String)
+    /// The API key of one torrent search source.
+    case searchAPIKey(sourceID: UUID)
 
     /// Key string used as the Keychain account and in `secrets.json`.
     public var account: String {
@@ -14,6 +16,7 @@ public enum SecretKey: Hashable, Sendable {
         case .proxyPassword: "proxy.password"
         case .webhookURL: "webhook.url"
         case .archivePassword(let setID): "archive.\(setID)"
+        case .searchAPIKey(let id): "search.\(id.uuidString).apikey"
         }
     }
 
@@ -28,6 +31,10 @@ public enum SecretKey: Hashable, Sendable {
                 return
             }
             let parts = account.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count == 3, parts[0] == "search", parts[2] == "apikey", let id = UUID(uuidString: String(parts[1])) {
+                self = .searchAPIKey(sourceID: id)
+                return
+            }
             guard parts.count == 3, parts[0] == "job", let id = UUID(uuidString: String(parts[1])) else { return nil }
             switch parts[2] {
             case "cookie": self = .jobCookie(id)

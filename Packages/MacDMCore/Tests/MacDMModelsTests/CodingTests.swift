@@ -111,6 +111,7 @@ private var fullSettings: Settings {
     s.torrentUploadSlots = 5
     s.torrentSeedPolicy = .untilMinutes(9)
     s.schemaVersion = 2
+    s.searchSources = [SearchSource(id: UUID(), displayName: "Made up", baseURL: URL(string: "https://source.invalid/api")!, enabled: false)]
     return s
 }
 
