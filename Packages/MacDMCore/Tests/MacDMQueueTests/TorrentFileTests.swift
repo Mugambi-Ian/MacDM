@@ -103,6 +103,24 @@ private func completed(_ number: Int = 1) -> Job {
     #expect(h.torrents.state.withLock { $0.started.last?.status } == .running)
 }
 
+@Test func damagedFilesOfAnotherAppAreRepairedOnlyWhenAskedFor() async throws {
+    var job = completed()
+    job.origin = .otherApp(name: "Transmission")
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    h.torrents.state.withLock { $0.fileWork = { _, job, _ in moved(job, Rig.folder + "/t.macdmpart") } }
+    var state = try #require(job.torrent)
+    state.seeding = .stopped(.damaged)
+    h.torrents.send(.metadata(state), to: job.id)
+    h.torrents.end(job.id)
+    await eventually { await h.job(job.id)?.warnings.isEmpty == false }
+    await settleTasks()
+    let now = try #require(await h.job(job.id))
+    #expect(now.status == .completed && now.finalPath == job.finalPath && now.torrent?.seeding == .stopped(.damaged))
+    await h.queue.downloadTorrentAgain(job.id)
+    await h.expectStatus(job.id, .running)
+}
+
 @Test func T63_locatedFilesAreUsedAgain() async throws {
     var job = completed()
     job.torrent?.seeding = .stopped(.filesMissing)
@@ -218,6 +236,8 @@ private func completed(_ number: Int = 1) -> Job {
     // The fake still has the old one.
     h.torrents.end(job.id)
     let check = Task { await h.queue.recheck([job.id]) }
+    // A check that comes after the rename has begun is passed over.
+    await settleTasks()
     let rename = Task { try await h.queue.renameTorrentFile(job.id, 0, to: "new.bin") }
     await settleTasks()
     #expect(h.torrents.state.withLock { $0.rechecked.isEmpty })

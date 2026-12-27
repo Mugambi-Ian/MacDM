@@ -31,7 +31,9 @@ struct HelpView: View {
             }
             Section("Importing") {
                 Text("File > Import from Browser lists downloads from the profiles of Chrome, Chromium, Brave, Edge, Arc and Vivaldi. Finished files stay where they are. Unfinished downloads arrive paused, and continue from the browser’s partial file where that is safe. Importing again adds nothing twice.")
-                Text("For this MacDM reads only the names of the profiles and their download lists, not the rest of the history, passwords or cookies. To see whether its extension is loaded, it looks at the browser’s list of extensions. It never changes a browser’s files. File > Import from HyperDM brings over downloads and settings from Hyper Download Manager.")
+                Text("For this MacDM reads only the names of the profiles and their download lists, not the rest of the history, passwords or cookies. To see whether its extension is loaded, it looks at the browser’s list of extensions. It never changes a browser’s files.")
+                Text("File > Import from Download Manager brings over the lists of \(OtherAppWording.known), and HyperDM’s settings too. Complete files stay where they are. Everything unfinished arrives paused, and no torrent seeds by itself. Of an unfinished torrent MacDM clones what is there and checks it at the first start.")
+                Text("MacDM never changes the other app’s files. Before you start an imported torrent in MacDM, stop it in the other app, or remove it there but keep its files. Otherwise both use the same files.")
                 Text("Help > Welcome to MacDM shows the steps of the first launch again.")
             }
             Section("Torrents") {

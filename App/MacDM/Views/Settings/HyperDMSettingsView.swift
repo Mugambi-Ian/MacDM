@@ -10,18 +10,22 @@ struct HyperDMSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Hyper Download Manager") {
-                Button("Import from HyperDM…") {
+            Section {
+                Button("Import from Download Manager…") {
                     openWindow(id: "main")
                     model.showImportSheet()
                 }
-                Button("Show Last Report") {
+                Button("Show Last HyperDM Report") {
                     Task {
                         report = await model.support.importer.lastReport()
                         showingReport = report != nil
                     }
                 }
                 .disabled(report == nil)
+            } header: {
+                Text("Download Managers and Torrent Apps")
+            } footer: {
+                Text("From \(OtherAppWording.known). MacDM does not change their files.")
             }
             Section {
                 Button("Import from Browser…") {
@@ -31,7 +35,7 @@ struct HyperDMSettingsView: View {
             } header: {
                 Text("Browsers")
             } footer: {
-                Text("From Chrome, Chromium, Brave, Edge, Arc, and Vivaldi. MacDM does not change their files or Hyper Download Manager’s.")
+                Text("From Chrome, Chromium, Brave, Edge, Arc, and Vivaldi. MacDM does not change their files.")
             }
             Section {
                 Button("Welcome to MacDM…") { openWindow(id: WelcomeView.id) }
@@ -40,7 +44,7 @@ struct HyperDMSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task(id: model.importSession?.phase) { report = await model.support.importer.lastReport() }
+        .task(id: model.importSession?.hyperDM?.phase) { report = await model.support.importer.lastReport() }
         .sheet(isPresented: $showingReport) {
             if let report { ImportReportSheet(report: report) }
         }

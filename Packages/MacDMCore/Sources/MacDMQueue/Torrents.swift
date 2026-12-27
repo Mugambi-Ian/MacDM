@@ -250,11 +250,7 @@ extension QueueController {
         return .added(job.id)
     }
 
-    /// By the largest wanted file: a folder's name says little.
-    static func category(_ name: String, _ state: TorrentState) -> Category {
-        let largest = state.files.filter(\.wanted).max { $0.length < $1.length }
-        return .classify(fileName: largest?.path.last ?? name)
-    }
+    static func category(_ name: String, _ state: TorrentState) -> Category { state.category(named: name) }
 
     /// Adds the trackers of the same torrent from elsewhere, and what a magnet link did not know.
     private func merge(_ new: TorrentState, into id: Job.ID) {
@@ -602,7 +598,13 @@ extension QueueController {
         setActivity(id, JobActivity())
         summaryChanged()
         reschedule()
-        if jobs[id]?.torrent?.seeding == .stopped(.damaged) { repair(id) }
+        guard let job = jobs[id], job.torrent?.seeding == .stopped(.damaged) else { return }
+        // A repair renames the files, which another app may still use. The owner can ask for it.
+        if case .otherApp(let name) = job.origin {
+            addWarning("Some of the files are not right. They came from \(name), so MacDM has not changed them. To repair them, choose Download Again.", to: id)
+        } else {
+            repair(id)
+        }
     }
 
     /// Returns at once when the torrent is not about to start.

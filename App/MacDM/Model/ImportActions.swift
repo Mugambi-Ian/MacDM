@@ -8,7 +8,7 @@ extension AppModel {
     func showImportSheet() {
         guard !isImportOpen else { return }
         detailsID = nil
-        importSession = ImportSession(importer: support.importer) { [weak self] in
+        importSession = ManagerImportSession(support: support) { [weak self] in
             await self?.reloadSettingsAfterImport()
         }
     }

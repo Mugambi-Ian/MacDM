@@ -78,7 +78,13 @@ extension MediaDownloading {
 public protocol PostProcessing: Sendable {
     /// The stream ends after `.done` or `.failed`.
     func run(_ job: Job, partPath: String) -> AsyncStream<PostEvent>
+    /// `wasInPlace`: see `FinishedDownload`.
+    func run(_ job: Job, partPath: String, wasInPlace: Bool) -> AsyncStream<PostEvent>
     func cancel(_ id: Job.ID) async
+}
+
+extension PostProcessing {
+    public func run(_ job: Job, partPath: String, wasInPlace: Bool) -> AsyncStream<PostEvent> { run(job, partPath: partPath) }
 }
 
 // MARK: - Entry points into the queue (MacDMQueue)

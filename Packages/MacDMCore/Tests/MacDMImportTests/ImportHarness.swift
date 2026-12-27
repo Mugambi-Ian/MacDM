@@ -10,7 +10,8 @@ actor RecordingInserter: JobInserting {
     private(set) var jobs: [Job] = []
     init(_ jobs: [Job] = []) { self.jobs = jobs }
     func insert(_ jobs: [Job]) async {
-        for job in jobs where !self.jobs.contains(where: { $0.id == job.id }) { self.jobs.append(job) }
+        let known = Set(self.jobs.map(\.id))
+        self.jobs += jobs.filter { !known.contains($0.id) }
     }
 }
 

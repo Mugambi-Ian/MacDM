@@ -37,13 +37,13 @@ extension Fixture {
     /// Replaces everything outside the model, so a test touches neither disk nor keychain.
     @discardableResult
     func useSupport(importer: FakeImporter = FakeImporter(), secrets: FakeSecrets = FakeSecrets(),
-                    browsers: FakeBrowserImporter = FakeBrowserImporter(), extensions: FakeExtensions = FakeExtensions(),
+                    browsers: FakeBrowserImporter = FakeBrowserImporter(), otherApps: FakeOtherApps = FakeOtherApps(), extensions: FakeExtensions = FakeExtensions(),
                     installed: [ChromiumBrowser] = [], firstLaunch: Bool = true, offers: Bool = true) -> SupportServices {
         let directory = URL(filePath: "/nonexistent/macdm-tests", directoryHint: .isDirectory)
         let support = SupportServices(
             paths: AppPaths(dataDirectory: directory, hyperDMDirectory: directory, defaultDownloadDirectory: directory),
             secrets: secrets, hostProfiles: FakeHostProfiles(), importer: importer,
-            browserImporter: browsers, extensions: extensions, installedBrowsers: { installed },
+            browserImporter: browsers, otherApps: otherApps, extensions: extensions, installedBrowsers: { installed },
             prepareExtension: { directory.appending(path: "WebExtension", directoryHint: .isDirectory) },
             isFirstLaunch: firstLaunch, offersWelcome: offers)
         model.support = support

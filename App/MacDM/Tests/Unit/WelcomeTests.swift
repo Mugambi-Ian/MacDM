@@ -9,6 +9,7 @@ struct WelcomeTests {
     private let fixture = Fixture()
     private let hyperDM = FakeImporter()
     private let browsers = FakeBrowserImporter()
+    private let otherApps = FakeOtherApps()
     private let control = FakeCapture()
 
     init() {
@@ -18,7 +19,7 @@ struct WelcomeTests {
     }
 
     private func open(extensions: FakeExtensions = FakeExtensions(), installed: [ChromiumBrowser] = []) throws -> WelcomeModel {
-        fixture.useSupport(importer: hyperDM, browsers: browsers, extensions: extensions, installed: installed)
+        fixture.useSupport(importer: hyperDM, browsers: browsers, otherApps: otherApps, extensions: extensions, installed: installed)
         return try #require(fixture.model.openWelcome(control: control))
     }
 
@@ -61,6 +62,13 @@ struct WelcomeTests {
         #expect(folder([AppPaths.browserDirectoryVariable: ""], true) == "/nonexistent/data/browsers/")
         #expect(folder([AppPaths.browserDirectoryVariable: "/nonexistent/b"], true) == "/nonexistent/b/")
         #expect(folder([:], false) == URL.applicationSupportDirectory.path(percentEncoded: false))
+        func home(_ environment: [String: String], _ isDevelopment: Bool) -> String {
+            SupportServices.importHome(paths: paths, isDevelopment: isDevelopment, environment: environment).path(percentEncoded: false)
+        }
+        #expect(home([:], true) == "/nonexistent/data/import-home/")
+        #expect(home([AppPaths.importHomeVariable: ""], true) == "/nonexistent/data/import-home/")
+        #expect(home([AppPaths.importHomeVariable: "/nonexistent/h"], true) == "/nonexistent/h/")
+        #expect(home([:], false) == URL.homeDirectory.path(percentEncoded: false))
     }
 
     @Test func oneImportAtATime() throws {
@@ -134,11 +142,81 @@ struct WelcomeTests {
         #expect(welcome.outcomes[1].title.hasSuffix(": 1") && welcome.outcomes[2].title.contains("1,258"))
     }
 
+    @Test func otherAppsAreImportedBetweenHyperDMAndTheBrowsers() async throws {
+        offerHyperDM()
+        otherApps[\.scan] = OtherAppSamples.scan
+        otherApps[\.summary] = OtherAppSamples.summary
+        let welcome = try open()
+        await goToImport(welcome)
+        #expect(welcome.outcomes.map(\.isDone) == [true, false, false, false, false])
+        await welcome.startImport()
+        #expect(otherApps[\.imported] == [[.transmission, .qBittorrent, .motrix]] && browsers[\.imported].count == 1)
+        #expect(welcome.outcomes.map(\.id) == [.folder, .hyperDM, .apps, .browsers, .browserExtension])
+        #expect(welcome.outcomes[2].isDone)
+    }
+
+    @Test func stoppingOtherAppsStopsTheRest() async throws {
+        otherApps[\.scan] = OtherAppSamples.scan
+        let welcome = try open()
+        await goToImport(welcome)
+        otherApps[\.hangs] = true
+        let work = Task { await welcome.startImport() }
+        await fixture.eventually { welcome.managers.apps.phase == .importing }
+        #expect(welcome.action == .stop && !welcome.canGoBack)
+        welcome.stopImport()
+        await work.value
+        #expect(otherApps[\.stopped] == 1 && browsers[\.imported].isEmpty && welcome.action == .startImport)
+    }
+
+    @Test func stoppingTooLateStillStopsTheRest() async throws {
+        otherApps[\.scan] = OtherAppSamples.scan
+        otherApps[\.summary] = OtherAppSamples.summary
+        otherApps[\.isLate] = true
+        let welcome = try open()
+        await goToImport(welcome)
+        let work = Task { await welcome.startImport() }
+        await fixture.eventually { welcome.managers.apps.phase == .importing && !otherApps[\.imported].isEmpty }
+        welcome.stopImport()
+        await work.value
+        #expect(welcome.managers.apps.phase == .finished(OtherAppSamples.summary) && browsers[\.imported].isEmpty)
+    }
+
+    @Test func quittingDuringHyperDMsImportStartsNoOther() async throws {
+        offerHyperDM()
+        otherApps[\.scan] = OtherAppSamples.scan
+        fixture.useSupport(importer: hyperDM, otherApps: otherApps)
+        fixture.model.showImportSheet()
+        let sheet = try #require(fixture.model.importSession)
+        await sheet.load()
+        let gate = AsyncStream<Void>.makeStream()
+        hyperDM[\.gate] = gate.stream
+        let work = Task { await sheet.startImport() }
+        await fixture.eventually { hyperDM[\.committed].count == 1 }
+        await fixture.model.shutDown()
+        gate.continuation.finish()
+        _ = await work.value
+        #expect(otherApps[\.imported].isEmpty)
+    }
+
+    @Test func quittingWaitsForAnImportFromOtherApps() async throws {
+        otherApps[\.scan] = OtherAppSamples.scan
+        fixture.useSupport(importer: hyperDM, otherApps: otherApps)
+        fixture.model.showImportSheet()
+        let sheet = try #require(fixture.model.importSession)
+        await sheet.load()
+        otherApps[\.hangs] = true
+        let work = Task { await sheet.startImport() }
+        await fixture.eventually { sheet.apps.phase == .importing }
+        await fixture.model.shutDown()
+        #expect(otherApps[\.stopped] == 1 && sheet.apps.phase == .ready)
+        _ = await work.value
+    }
+
     @Test func hyperDMCanBeLeftOut() async throws {
         offerHyperDM()
         let welcome = try open()
         await goToImport(welcome)
-        welcome.importsHyperDM = false
+        welcome.managers.importsHyperDM = false
         await welcome.startImport()
         #expect(hyperDM[\.committed].isEmpty && browsers[\.imported].count == 1)
         #expect(welcome.outcomes.map(\.isDone) == [true, false, true, false])

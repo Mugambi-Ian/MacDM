@@ -107,6 +107,12 @@ public struct TorrentState: Codable, Sendable, Equatable {
         creationDate = try c.decodeIfPresent(Date.self, forKey: .creationDate)
     }
 
+    /// By the largest wanted file: a folder's name says little.
+    public func category(named name: String) -> Category {
+        let largest = files.filter(\.wanted).max { $0.length < $1.length }
+        return .classify(fileName: largest?.path.last ?? name)
+    }
+
     /// Size of the wanted files.
     public var wantedBytes: Int64 {
         files.reduce(0) { sum, file in

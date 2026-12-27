@@ -59,6 +59,9 @@
     "%@ downloaded" : {
 
     },
+    "%@ downloads" : {
+
+    },
     "%@ downloads were imported" : {
 
     },
@@ -172,6 +175,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld active — %2$@"
+          }
+        }
+      }
+    },
+    "%lld active — %@ — %@ left" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld active — %2$@ — %3$@ left"
           }
         }
       }
@@ -355,6 +368,9 @@
     "A browser appears once its extension has the pairing token. Cookies are sent only if you turn on “Send cookies with captured downloads” in the extension’s options. MacDM keeps them with its passwords, not in the download list." : {
 
     },
+    "A completed download whose file was moved or deleted is in Deleted in the sidebar, and in no other list. It comes back when the file does. Download Again fetches it once more." : {
+
+    },
     "A download that receives no data for this long is reported as stalled." : {
 
     },
@@ -482,6 +498,9 @@
 
     },
     "Adding Downloads" : {
+
+    },
+    "Adding “%@”…" : {
 
     },
     "Address" : {
@@ -658,6 +677,9 @@
     "Banned addresses" : {
 
     },
+    "Before you start an imported torrent in MacDM, stop it in the other app, or remove it there but keep its files." : {
+
+    },
     "Being tried out for a while" : {
 
     },
@@ -787,7 +809,7 @@
     "Choose File > Import from Browser at any time." : {
 
     },
-    "Choose File > Import from HyperDM at any time." : {
+    "Choose File > Import from Download Manager at any time." : {
 
     },
     "Choose Files" : {
@@ -847,6 +869,9 @@
     "Close" : {
 
     },
+    "Collapse All Folders" : {
+
+    },
     "Columns" : {
 
     },
@@ -860,6 +885,12 @@
 
     },
     "Complete copies" : {
+
+    },
+    "Complete torrents" : {
+
+    },
+    "Complete torrents: %@" : {
 
     },
     "Completed" : {
@@ -1050,6 +1081,9 @@
     "Delete the torrent file after adding" : {
 
     },
+    "Deleted" : {
+
+    },
     "Details" : {
 
     },
@@ -1125,6 +1159,9 @@
     "Download Limit" : {
 
     },
+    "Download Managers and Torrent Apps" : {
+
+    },
     "Download Schedule" : {
 
     },
@@ -1192,6 +1229,9 @@
 
     },
     "Downloads run during either." : {
+
+    },
+    "Downloads whose file is no longer where it was saved are listed here" : {
 
     },
     "Download…" : {
@@ -1266,6 +1306,9 @@
     "Exclude" : {
 
     },
+    "Expand All Folders" : {
+
+    },
     "Export Diagnostics…" : {
 
     },
@@ -1315,6 +1358,9 @@
 
     },
     "File > Import from Browser lists downloads from the profiles of Chrome, Chromium, Brave, Edge, Arc and Vivaldi. Finished files stay where they are. Unfinished downloads arrive paused, and continue from the browser’s partial file where that is safe. Importing again adds nothing twice." : {
+
+    },
+    "File > Import from Download Manager brings over the lists of %@, and HyperDM’s settings too. Complete files stay where they are. Everything unfinished arrives paused, and no torrent seeds by itself. Of an unfinished torrent MacDM clones what is there and checks it at the first start." : {
 
     },
     "File gone: %@" : {
@@ -1387,13 +1433,23 @@
     "Folder" : {
 
     },
+    "Folder %@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Folder %1$@, %2$@"
+          }
+        }
+      }
+    },
     "For %@" : {
 
     },
     "For a time" : {
 
     },
-    "For this MacDM reads only the names of the profiles and their download lists, not the rest of the history, passwords or cookies. To see whether its extension is loaded, it looks at the browser’s list of extensions. It never changes a browser’s files. File > Import from HyperDM brings over downloads and settings from Hyper Download Manager." : {
+    "For this MacDM reads only the names of the profiles and their download lists, not the rest of the history, passwords or cookies. To see whether its extension is loaded, it looks at the browser’s list of extensions. It never changes a browser’s files." : {
 
     },
     "Force Re-announce" : {
@@ -1423,7 +1479,10 @@
     "From" : {
 
     },
-    "From Chrome, Chromium, Brave, Edge, Arc, and Vivaldi. MacDM does not change their files or Hyper Download Manager’s." : {
+    "From %@. MacDM does not change their files." : {
+
+    },
+    "From Chrome, Chromium, Brave, Edge, Arc, and Vivaldi. MacDM does not change their files." : {
 
     },
     "From the feed" : {
@@ -1565,10 +1624,10 @@
     "Import from Browser…" : {
 
     },
-    "Import from Hyper Download Manager" : {
+    "Import from Download Manager" : {
 
     },
-    "Import from HyperDM…" : {
+    "Import from Download Manager…" : {
 
     },
     "Import settings" : {
@@ -1584,6 +1643,9 @@
 
     },
     "Imported from browsers: %@" : {
+
+    },
+    "Imported from other apps: %@" : {
 
     },
     "Importing" : {
@@ -1623,6 +1685,9 @@
 
     },
     "It connected here" : {
+
+    },
+    "It is checked when you start them." : {
 
     },
     "It is still in your list. Show it in Finder to delete it there." : {
@@ -1727,6 +1792,9 @@
     "Links, one per line" : {
 
     },
+    "List" : {
+
+    },
     "Listed as history only." : {
 
     },
@@ -1766,6 +1834,9 @@
     "Looking for browsers…" : {
 
     },
+    "Looking for other apps…" : {
+
+    },
     "Low" : {
 
     },
@@ -1793,16 +1864,22 @@
     "MacDM did not finish starting." : {
 
     },
-    "MacDM does not change Hyper Download Manager’s files. Imported downloads arrive paused." : {
+    "MacDM downloads files and torrents, and continues them after a break.\nIt can take over the downloads you start in your browser." : {
 
     },
-    "MacDM downloads files and torrents, and continues them after a break.\nIt can take over the downloads you start in your browser." : {
+    "MacDM looks for %@." : {
 
     },
     "MacDM may not shut down your Mac" : {
 
     },
+    "MacDM never changes the other app’s files. Before you start an imported torrent in MacDM, stop it in the other app, or remove it there but keep its files. Otherwise both use the same files." : {
+
+    },
     "MacDM reads the browsers’ download lists. It changes nothing in them, and nothing leaves this Mac." : {
+
+    },
+    "MacDM reads the lists of other apps and changes nothing in them. Files stay where they are, and unfinished downloads arrive paused." : {
 
     },
     "MacDM searches only the sources you add. Add a Torznab-compatible address in Settings > Search." : {
@@ -1997,6 +2074,9 @@
     "No day is selected, so this window allows no time." : {
 
     },
+    "No download manager or torrent app that MacDM can import from was found on this Mac." : {
+
+    },
     "No downloads" : {
 
     },
@@ -2037,6 +2117,9 @@
 
     },
     "Not a valid regular expression: %@" : {
+
+    },
+    "Not a web or magnet link" : {
 
     },
     "Not active" : {
@@ -2102,6 +2185,9 @@
     "Not working" : {
 
     },
+    "Nothing Deleted" : {
+
+    },
     "Nothing Failed" : {
 
     },
@@ -2118,6 +2204,9 @@
 
     },
     "Nothing was imported from browsers" : {
+
+    },
+    "Nothing was imported from other apps" : {
 
     },
     "Notifications" : {
@@ -2202,6 +2291,9 @@
 
     },
     "Other" : {
+
+    },
+    "Other Apps" : {
 
     },
     "Overall progress" : {
@@ -2347,9 +2439,6 @@
     "Preferred" : {
 
     },
-    "Preparing “%@”…" : {
-
-    },
     "Press Return after each word. Write /…/ for a regular expression. Leave Include empty to match everything." : {
 
     },
@@ -2458,6 +2547,9 @@
     "Reading the files…" : {
 
     },
+    "Reading the list of %@…" : {
+
+    },
     "Reading the torrent…" : {
 
     },
@@ -2516,6 +2608,9 @@
 
     },
     "Remove completed downloads" : {
+
+    },
+    "Remove or stop these torrents there before you start them here." : {
 
     },
     "Remove the feed “%@”?" : {
@@ -2608,6 +2703,9 @@
     "Retry" : {
 
     },
+    "Retrying" : {
+
+    },
     "Router" : {
 
     },
@@ -2618,9 +2716,6 @@
 
     },
     "Runs whatever the queue limits say. Pausing it, or stopping to seed, turns this off." : {
-
-    },
-    "Sent for with a form, so the link alone does not bring it" : {
 
     },
     "SHA-256" : {
@@ -2725,6 +2820,9 @@
     "Send a message when a download ends" : {
 
     },
+    "Sent for with a form, so the link alone does not bring it" : {
+
+    },
     "Separate downloads" : {
 
     },
@@ -2758,16 +2856,16 @@
     "Show Address" : {
 
     },
+    "Show As" : {
+
+    },
     "Show Data Folder in Finder" : {
 
     },
     "Show Folder" : {
 
     },
-    "Show Last Report" : {
-
-    },
-    "Show Report" : {
+    "Show Last HyperDM Report" : {
 
     },
     "Show in Finder" : {
@@ -2786,6 +2884,9 @@
 
     },
     "Show speed in menu bar" : {
+
+    },
+    "Show the downloads as a list, or under the folders they are saved in" : {
 
     },
     "Show the extension folder in the Finder and copy its path" : {
@@ -2987,6 +3088,9 @@
     "The Files Are Not Known Yet" : {
 
     },
+    "The List" : {
+
+    },
     "The action after all downloads failed" : {
 
     },
@@ -3074,6 +3178,9 @@
     "The file matches." : {
 
     },
+    "The file was moved or deleted" : {
+
+    },
     "The files could not be moved" : {
 
     },
@@ -3089,6 +3196,9 @@
     "The full address can contain a key that identifies you to the tracker" : {
 
     },
+    "The import did not finish, and nothing was added. Try again." : {
+
+    },
     "The import did not finish. Try again." : {
 
     },
@@ -3102,6 +3212,9 @@
 
     },
     "The map is shown while the torrent is downloading and when it is complete." : {
+
+    },
+    "The other apps’ lists could not be read. Try again." : {
 
     },
     "The partial file will be deleted." : {
@@ -3189,6 +3302,9 @@
 
     },
     "The torrent file could not be saved." : {
+
+    },
+    "The torrent file is missing or damaged" : {
 
     },
     "The torrent file is ready, and MacDM is seeding it." : {
@@ -3356,6 +3472,9 @@
     "Treat extra lines as" : {
 
     },
+    "Tree" : {
+
+    },
     "Try Again" : {
 
     },
@@ -3366,6 +3485,19 @@
 
     },
     "Try step 3 first. Steps 1 and 2 are only needed if MacDM is not in the list." : {
+
+    },
+    "Trying again at %@, attempt %lld of %lld." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Trying again at %1$@, attempt %2$lld of %3$lld."
+          }
+        }
+      }
+    },
+    "Trying again soon." : {
 
     },
     "Turn Off" : {
@@ -3387,6 +3519,15 @@
 
     },
     "Unfinished downloads" : {
+
+    },
+    "Unfinished torrents" : {
+
+    },
+    "Unfinished torrents with their data" : {
+
+    },
+    "Unfinished torrents: %@" : {
 
     },
     "Unfinished: %@" : {
@@ -3525,6 +3666,9 @@
 
     },
     "Video" : {
+
+    },
+    "View > Show As, or the two buttons in the toolbar, shows the downloads one after the other or under the folders they are saved in. A selected folder stands for the downloads in it: Pause, Resume and Remove act on all of them." : {
 
     },
     "Waiting" : {

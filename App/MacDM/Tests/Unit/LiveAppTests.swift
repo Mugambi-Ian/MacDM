@@ -287,9 +287,10 @@ struct LiveAppTests {
             paths: paths, queue: app.model.queue, settings: app.stack.settings, secrets: app.stack.secrets,
             resume: app.stack.resume, isHyperDMRunning: { false }, hyperDMVersion: { "0.10.9" })
         app.model.showImportSheet()
-        let session = try #require(app.model.importSession)
-        await session.load()
-        await session.commit()
+        let sheet = try #require(app.model.importSession)
+        await sheet.load()
+        let session = try #require(sheet.hyperDM)
+        await sheet.startImport()
         guard case .finished(let report) = session.phase else { Issue.record("not finished: \(session.phase)"); return }
         #expect(report.hyperdmVersion == "0.10.9")
         #expect(report.jobs.map(\.result) == [.adopted, .imported])
@@ -316,6 +317,95 @@ struct LiveAppTests {
         #expect(fetchedBytes(try server.requests().filter { $0.path.hasSuffix("carried.bin") }) < size)
         #expect(try fixture.fingerprints() == before, "HyperDM's own files were changed")
         await app.quit()
+        #expect(app.blocked.isEmpty)
+    }
+
+    /// A torrent that is complete where the other app has it, and one that is not. Neither is moved,
+    /// although MacDM sorts what it finishes itself.
+    @Test func torrentsOfAnotherAppStayWhereTheyAre() async throws {
+        let app = try LiveApp()
+        let home = app.temporary.url.appending(path: "home", directoryHint: .isDirectory)
+        let state = home.appending(path: "Library/Application Support/Transmission", directoryHint: .isDirectory)
+        for folder in [state.appending(path: "Torrents"), state.appending(path: "Resume"), app.paths.defaultDownloadDirectory] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        var place = app.path(app.paths.defaultDownloadDirectory)
+        if place.hasSuffix("/") { place.removeLast() }
+        let done = TorrentFixture.single("done.mkv", size: 600_000, seed: 3)
+        let unsure = TorrentFixture.multiple("Unsure", [.init(["a.mkv"], size: 300_000, seed: 4), .init(["b.mkv"], size: 5_000, seed: 5)])
+        // Both have everything. Of the second one Transmission says that it has nothing.
+        for (torrent, blocks) in [(done, "all"), (unsure, "none")] {
+            try torrent.write(to: app.paths.defaultDownloadDirectory)
+            try torrent.metainfo.write(to: state.appending(path: "Torrents/\(torrent.infoHashHex).torrent"))
+            let text = TorrentFixture.text
+            try (Data("d".utf8) + text("destination") + text(place) + text("progress") + Data("d".utf8) + text("blocks") + text(blocks) + Data("ee".utf8))
+                .write(to: state.appending(path: "Resume/\(torrent.infoHashHex).resume"))
+        }
+        let before = [done, unsure].map { torrent in torrent.files.map { file in
+            TorrentFixture.sha256(of: URL(filePath: place + "/" + torrent.name + (torrent.isSingleFile ? "" : "/" + file.path[0]))) } }
+
+        await app.launch()
+        app.model.updateSettings { $0.sortIntoCategoryFolders = true }
+        await app.model.settingsSave?.value
+        app.model.support.otherApps = LiveOtherAppImporter(paths: app.paths, homeDirectory: home, queue: app.model.queue, settings: app.stack.settings)
+        app.model.showImportSheet()
+        let sheet = try #require(app.model.importSession)
+        await sheet.load()
+        #expect(sheet.apps.rows.map(\.title) == ["Transmission"] && sheet.canImport)
+        await sheet.startImport()
+        guard case .finished(let summary) = sheet.apps.phase else { Issue.record("not finished: \(sheet.apps.phase)"); return }
+        #expect(summary.imported == [.finishedTorrent: 1, .unfinishedTorrent: 1])
+        await app.quit()
+
+        await app.launch()
+        await app.wait { app.model.boxes.count == 2 }
+        let jobs = app.model.boxes.values.map(\.row.job)
+        let whole = try #require(jobs.first { $0.name == "done.mkv" }), other = try #require(jobs.first { $0.name == "Unsure" })
+        #expect(whole.status == .completed && !whole.isSeeding && other.status == .paused)
+        await app.model.queue.resume([other.id])
+        await app.waitFor(.completed, other.id)
+        #expect(app.job(other.id)?.finalPath == place + "/Unsure")
+        await app.model.queue.setSeeding([whole.id], active: true)
+        await app.wait { app.job(whole.id)?.isSeeding == true }
+        await app.quit()
+        let after = [done, unsure].map { torrent in torrent.files.map { file in
+            TorrentFixture.sha256(of: URL(filePath: place + "/" + torrent.name + (torrent.isSingleFile ? "" : "/" + file.path[0]))) } }
+        #expect(before == after && !after.joined().contains(nil))
+        #expect(app.blocked.isEmpty)
+    }
+
+    @Test func aTorrentOfAnotherAppThatMacDMCompletesIsSorted() async throws {
+        let app = try LiveApp()
+        let home = app.temporary.url.appending(path: "home", directoryHint: .isDirectory)
+        let torrents = home.appending(path: "Library/Application Support/Transmission/Torrents", directoryHint: .isDirectory)
+        for folder in [torrents, app.paths.defaultDownloadDirectory] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        // Everything is there under the name of an unfinished file, so MacDM completes a copy of its own.
+        let torrent = TorrentFixture.single("new.mkv", size: 600_000, seed: 3)
+        let data = torrent.files[0].content.data(0..<600_000)
+        try data.write(to: app.paths.defaultDownloadDirectory.appending(path: "new.mkv.part"))
+        try torrent.metainfo.write(to: torrents.appending(path: "\(torrent.infoHashHex).torrent"))
+        let resume = torrents.deletingLastPathComponent().appending(path: "Resume", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: resume, withIntermediateDirectories: true)
+        var place = app.path(app.paths.defaultDownloadDirectory)
+        if place.hasSuffix("/") { place.removeLast() }
+        try (Data("d".utf8) + TorrentFixture.text("destination") + TorrentFixture.text(place) + Data("e".utf8))
+            .write(to: resume.appending(path: "\(torrent.infoHashHex).resume"))
+
+        await app.launch()
+        app.model.updateSettings { $0.sortIntoCategoryFolders = true }
+        await app.model.settingsSave?.value
+        app.model.support.otherApps = LiveOtherAppImporter(paths: app.paths, homeDirectory: home, queue: app.model.queue, settings: app.stack.settings)
+        app.model.showImportSheet()
+        let sheet = try #require(app.model.importSession)
+        await sheet.load()
+        await sheet.startImport()
+        await app.wait { app.model.boxes.count == 1 }
+        let id = try #require(app.model.boxes.keys.first)
+        await app.model.queue.resume([id])
+        await app.waitFor(.completed, id)
+        #expect(app.job(id)?.finalPath == place + "/" + MacDMModels.Category.video.folderName + "/new.mkv")
+        await app.quit()
+        #expect(try Data(contentsOf: URL(filePath: place + "/new.mkv.part")) == data)
         #expect(app.blocked.isEmpty)
     }
 

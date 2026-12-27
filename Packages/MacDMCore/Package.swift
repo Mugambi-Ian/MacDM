@@ -3,7 +3,8 @@ import PackageDescription
 
 // Dependency order (SPEC.md section 4.2 rule 3), no cycles:
 // Models < Store < Engine < Post, Feeds, Import, Capture < Media < Queue
-// (Media uses only the hardened XML reader of Feeds.)
+// (Media uses only the hardened XML reader of Feeds, Import only the file formats of Torrent,
+// which itself comes after Store.)
 let base: [Target.Dependency] = ["MacDMModels"]
 let throughStore = base + ["MacDMStore"]
 let throughEngine = throughStore + ["MacDMEngine"]
@@ -17,7 +18,7 @@ let modules: [(name: String, dependencies: [Target.Dependency])] = [
     ("MacDMMedia", throughEngine + ["MacDMFeeds"]),
     ("MacDMPost", throughEngine),
     ("MacDMFeeds", throughEngine),
-    ("MacDMImport", throughEngine),
+    ("MacDMImport", throughEngine + ["MacDMTorrent"]),
     ("MacDMCapture", throughEngine),
     ("MacDMTorrent", throughStore),
     ("MacDMSearch", throughStore + ["MacDMFeeds"]),

@@ -173,6 +173,8 @@ actor TorrentSession: QueueActor {
     private var drainDeadline: Duration?
 
     private var ticker: Task<Void, Never>?
+    /// The files had their final names before this session. False once it gives them these itself.
+    private var wasInPlace = true
     /// Gives the files their final names.
     private var finishing: Task<Result<String, StorageError>, Never>?
     var isStopping = false
@@ -1212,6 +1214,7 @@ actor TorrentSession: QueueActor {
         stopWebSeeds()
         let storage = content.storage
         let name = finalName(content.metainfo)
+        wasInPlace = !content.path.hasSuffix(FileName.partSuffix)
         // The record first: what it says is all that is known after a crash between the two.
         let (record, files) = (record(), services.files)
         let work = Task { [identity, infoHash] in
@@ -1243,7 +1246,7 @@ actor TorrentSession: QueueActor {
         guard !isStopping else { return }
         emit(.metadata(state()))
         emit(.finished(FinishedDownload(jobID: job.id, partPath: path, bytes: bytes,
-                                        averageBytesPerSecond: elapsed > 0 ? Double(sessionDownloaded) / elapsed : 0)))
+                                        averageBytesPerSecond: elapsed > 0 ? Double(sessionDownloaded) / elapsed : 0, wasInPlace: wasInPlace)))
         output?.finish()
         output = nil
         isAttached = false

@@ -246,17 +246,16 @@ A non-resumable running job shows an inline note "This server does not support r
 
 ---
 
-## 9. Import sheet (HyperDM)
+## 9. Import sheet
 
-Shown per spec/03 section 3. Width 560.
+File > "Import from Download Manager…". Width 560, a grouped form.
 
-1. Title "Import from Hyper Download Manager". Subtitle with counts: "9 downloads and your settings".
-2. If HyperDM is running: an inline warning with the text from spec/03 and "Check Again".
-3. A list of jobs: name, size, and the planned result with an icon (continue from X / start from beginning + reason / skip + reason).
-4. Checkboxes: "Import settings" (on), "Continue partial downloads where possible" (on; disabled while HyperDM runs).
-5. Footer note: "MacDM does not change Hyper Download Manager's files. Imported downloads arrive paused."
-6. Buttons: Import (default), Not Now. The sheet no longer opens by itself: spec/14.
-7. After commit: a result view with totals and "Show Report".
+1. Title "Import from Download Manager", and under it that other apps' lists are only read and unfinished downloads arrive paused.
+2. **Other Apps** (spec/15): each app that was found, with a checkbox and its counts, or why it cannot be read. "Check Again". Below, for torrents, the advice to stop them in the other app before starting them here. Then what will be left out, with reasons.
+3. **Hyper Download Manager** (spec/03 section 3), when its data exists: a checkbox with "9 downloads and your settings"; if HyperDM is running, the text from spec/03 and "Check Again"; "Import settings" (on), "Continue partial downloads where possible" (on; disabled while HyperDM runs); the list of downloads with size and planned result (continue from X / start from beginning + reason / skip + reason), open at first.
+4. With nothing found: "No download manager or torrent app that MacDM can import from was found on this Mac.", and the names of those it looks for.
+5. Buttons: Import (default), Cancel; while other apps are imported, Stop. The sheet does not open by itself: spec/14.
+6. After the import: a result for each section. HyperDM's last report stays in Settings > Import.
 
 ---
 
@@ -273,7 +272,7 @@ Shown per spec/03 section 3. Width 560.
 | Notifications | `bell` | The four notification settings; "Open Notification Settings…" | M2 |
 | After Download | `checkmark.seal` | Verify checksums; auto-extract and what to do with archives; after each; after all; command (text, enabled, "Test"); webhook (URL, enabled, "Test"); extractor status ("7-Zip not installed" with the Homebrew command and a copy button) | M3 |
 | Video | `play.rectangle` | ffmpeg path with detected version; preferred height; container | M3 |
-| Import | `square.and.arrow.down.on.square` | "Import from HyperDM…", "Show Last Report", "Import from Browser…", "Welcome to MacDM…" | M1, M3 |
+| Import | `square.and.arrow.down.on.square` | "Import from Download Manager…", "Show Last HyperDM Report", "Import from Browser…", "Welcome to MacDM…" | M1, M3 |
 | Advanced | `wrench.and.screwdriver` | Stall timeout; "Reveal Data Folder"; "Reset Host Profiles"; "Export Diagnostics…" (writes a redacted JSON: versions, settings without secrets, job counts) | M1 |
 
 ---
@@ -298,7 +297,7 @@ Standard App, Edit, View, Window, Help menus are kept. Added:
 |---|---|
 | New Download… | Command-N |
 | Add from Clipboard | Shift-Command-V |
-| Import from HyperDM… | |
+| Import from Download Manager… (spec/15) | |
 | Import from Browser… (spec/14) | |
 | Close Window | Command-W |
 

@@ -16,6 +16,8 @@ final class FakeImporter: HyperDMImporting {
         var events: [ImportEvent] = []
         var committed: [ImportOptions] = []
         var plans = 0
+        /// The events come once this is finished.
+        var gate: AsyncStream<Void>?
         var report: ImportReport?
     }
 
@@ -35,6 +37,7 @@ final class FakeImporter: HyperDMImporting {
     func commit(_ plan: ImportPlan, options: ImportOptions) async -> AsyncStream<ImportEvent> {
         self[\.committed].append(options)
         let events = self[\.events]
+        if let gate = self[\.gate] { for await _ in gate {} }
         return AsyncStream { continuation in
             for event in events { continuation.yield(event) }
             continuation.finish()
@@ -184,13 +187,13 @@ struct ImportTests {
         importer[\.events] = [.finished(report)]
         fixture.useSupport(importer: importer)
         fixture.model.showImportSheet()
-        guard let session = fixture.model.importSession else {
+        guard let sheet = fixture.model.importSession else {
             Issue.record("no sheet")
             return
         }
-        await session.load()
+        await sheet.load()
         _ = try? await fixture.model.services.settings.update { $0.maxRunningJobs = 7 }
-        await session.commit()
+        await sheet.startImport()
         #expect(fixture.model.settings.maxRunningJobs == 7)
         #expect(fixture.model.settings.welcomeShown, "the welcome window has nothing left to offer")
     }

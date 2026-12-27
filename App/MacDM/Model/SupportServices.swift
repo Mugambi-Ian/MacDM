@@ -11,6 +11,8 @@ struct SupportServices {
     var hostProfiles: any HostProfileStoring
     var importer: any HyperDMImporting
     var browserImporter: any BrowserImporting
+    /// Every download manager and torrent app but HyperDM.
+    var otherApps: any OtherAppImporting
     /// Looks for MacDM's extension in the browsers' profiles.
     var extensions: any ExtensionFinding
     /// Which browsers are installed; asks Launch Services only.
@@ -42,6 +44,9 @@ struct SupportServices {
                 paths: paths, supportDirectory: browserFolder, queue: services.queue, settings: services.settings, resume: resume,
                 // A made-up browser folder does not belong to the browser that is running.
                 isRunning: isDevelopment ? { _ in false } : LiveBrowserImporter.isRunning),
+            otherApps: LiveOtherAppImporter(
+                paths: paths, homeDirectory: importHome(paths: paths, isDevelopment: isDevelopment, environment: environment),
+                queue: services.queue, settings: services.settings),
             extensions: ExtensionDetector(supportDirectory: browserFolder, extensionFolder: paths.webExtensionDirectory),
             prepareExtension: {
                 guard let installer = ExtensionInstaller.bundled(into: paths) else { throw ExtensionInstaller.Failure.noBundledExtension }
@@ -60,6 +65,15 @@ struct SupportServices {
             return URL(filePath: folder, directoryHint: .isDirectory)
         }
         return isDevelopment ? paths.dataDirectory.appending(path: "browsers", directoryHint: .isDirectory) : .applicationSupportDirectory
+    }
+
+    /// The home folder under which other apps keep their lists. Again never the owner's own in a
+    /// development or test run.
+    static func importHome(paths: AppPaths, isDevelopment: Bool, environment: [String: String]) -> URL {
+        if let folder = environment[AppPaths.importHomeVariable], !folder.isEmpty {
+            return URL(filePath: folder, directoryHint: .isDirectory)
+        }
+        return isDevelopment ? paths.dataDirectory.appending(path: "import-home", directoryHint: .isDirectory) : .homeDirectory
     }
 
     /// `AppPaths.current`, except that a development or test run never falls back to the owner's

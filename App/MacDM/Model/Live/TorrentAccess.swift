@@ -15,6 +15,7 @@ enum TorrentAccess: Equatable, Sendable {
             || environment.keys.contains { $0.hasPrefix("XCTest") }
             || environment[AppPaths.dataDirectoryVariable]?.isEmpty == false
             || environment[AppPaths.hyperDMDirectoryVariable]?.isEmpty == false
+            || environment[AppPaths.importHomeVariable]?.isEmpty == false
         return isDevelopment ? .thisMacOnly : .internet
     }
 

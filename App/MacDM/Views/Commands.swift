@@ -24,7 +24,7 @@ struct MacDMCommands: Commands {
                 .keyboardShortcut("o")
             Button("Create Torrent…") { inWindow { model.showCreateTorrent() } }
             AddFeedButton(model: model.feeds) { openWindow(id: "main") }
-            Button("Import from HyperDM…") { inWindow { model.showImportSheet() } }
+            Button("Import from Download Manager…") { inWindow { model.showImportSheet() } }
             Button("Import from Browser…") { inWindow { model.showBrowserImport() } }
         }
 

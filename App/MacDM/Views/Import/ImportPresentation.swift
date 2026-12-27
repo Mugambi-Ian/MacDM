@@ -7,7 +7,7 @@ struct ImportPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $model.importSession) { session in ImportSheet(model: model, session: session) }
+            .sheet(item: $model.importSession) { session in ManagerImportSheet(model: model, session: session) }
             .background {
                 // A sheet of its own: two on one view get in each other's way.
                 Color.clear.sheet(item: $model.browserImport) { session in BrowserImportSheet(model: model, session: session) }

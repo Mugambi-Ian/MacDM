@@ -1,29 +1,29 @@
 import Foundation
 
 /// A bencoded value (BEP 3). Keys and strings are bytes, not text.
-enum Bencode: Sendable, Equatable {
+package enum Bencode: Sendable, Equatable {
     case integer(Int64)
     case bytes(Data)
     case list([Bencode])
     case dictionary([Data: Bencode])
 
-    static func string(_ text: String) -> Bencode { .bytes(Data(text.utf8)) }
+    package static func string(_ text: String) -> Bencode { .bytes(Data(text.utf8)) }
     /// A dictionary with text keys.
-    static func object(_ values: [String: Bencode]) -> Bencode {
+    package static func object(_ values: [String: Bencode]) -> Bencode {
         .dictionary(Dictionary(uniqueKeysWithValues: values.map { (Data($0.key.utf8), $0.value) }))
     }
 
-    var integerValue: Int64? { if case .integer(let value) = self { value } else { nil } }
-    var bytesValue: Data? { if case .bytes(let value) = self { value } else { nil } }
-    var listValue: [Bencode]? { if case .list(let value) = self { value } else { nil } }
-    var dictionaryValue: [Data: Bencode]? { if case .dictionary(let value) = self { value } else { nil } }
+    package var integerValue: Int64? { if case .integer(let value) = self { value } else { nil } }
+    package var bytesValue: Data? { if case .bytes(let value) = self { value } else { nil } }
+    package var listValue: [Bencode]? { if case .list(let value) = self { value } else { nil } }
+    package var dictionaryValue: [Data: Bencode]? { if case .dictionary(let value) = self { value } else { nil } }
     /// Strict UTF-8.
-    var stringValue: String? { bytesValue.flatMap { String(bytes: $0, encoding: .utf8) } }
-    subscript(key: String) -> Bencode? { dictionaryValue?[Data(key.utf8)] }
+    package var stringValue: String? { bytesValue.flatMap { String(bytes: $0, encoding: .utf8) } }
+    package subscript(key: String) -> Bencode? { dictionaryValue?[Data(key.utf8)] }
 
     // MARK: Encoding
 
-    func encoded() -> Data {
+    package func encoded() -> Data {
         var output = Data()
         write(to: &output)
         return output
@@ -51,18 +51,18 @@ enum Bencode: Sendable, Equatable {
     }
 }
 
-enum BencodeError: Error, Equatable {
+package enum BencodeError: Error, Equatable {
     case tooLarge, tooDeep, tooManyValues, truncated, trailingData
     case invalidInteger, invalidLength, invalidKey, duplicateKey, unexpectedByte
     case notADictionary
 }
 
 /// Strict decoder for untrusted input: bounded size, depth, and number of values.
-struct BencodeDecoder {
+package struct BencodeDecoder {
     static let metainfoLimit = 10 * 1024 * 1024
     /// Of our own copy: an `info` dictionary of that size with the trackers and web seeds around it.
     static let storedLimit = metainfoLimit + 2 * 1024 * 1024
-    static let messageLimit = 64 * 1024
+    package static let messageLimit = 64 * 1024
     static let maximumDepth = 100
     /// Many tiny values take far more memory than their encoding.
     static let maximumValues = 2_000_000
@@ -77,7 +77,7 @@ struct BencodeDecoder {
     }
 
     /// The whole input must be one value.
-    static func decode(_ data: Data, limit: Int = messageLimit) throws(BencodeError) -> Bencode {
+    package static func decode(_ data: Data, limit: Int = messageLimit) throws(BencodeError) -> Bencode {
         var decoder = try BencodeDecoder(data, limit: limit)
         let value = try decoder.value(depth: 1)
         guard decoder.position == decoder.input.count else { throw .trailingData }

@@ -76,6 +76,7 @@ public enum JobOrigin: Codable, Sendable, Equatable {
     case browser(name: String)
     case hyperDM(adopted: Bool)
     case feed(id: UUID, itemGUID: String)
+    case otherApp(name: String)                 // spec/15
 }
 
 public struct JobError: Codable, Sendable, Equatable {
