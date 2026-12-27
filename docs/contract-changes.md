@@ -116,3 +116,26 @@ All additive: new values come last in their initialisers and have defaults. Data
 | Package.swift | `MacDMTorrentTests` also depends on `MacDMEngine` and `MacDMQueue` | Web seeds are tested with the real engine. No product depends on more than before |
 
 `MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new fields.
+
+## WP34: client features and performance (spec/13 sections 20.8 to 20.17 and 20.19), granted in its brief
+
+All additive except the two marked "changed". New values have defaults, and data written before still loads.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `TorrentState.infoHashV1`, `options: TorrentOptions`, `path` | Hybrid torrents known by either hash; options of one torrent; where renamed or moved files are |
+| MacDMModels | `TorrentOptions`, `TorrentPreallocation`, `TorrentFilesError`; `JobEdit.torrentOptions` | Sections 20.8 to 20.12 |
+| MacDMModels | `TorrentState.knownHashes`, `isKnown(as:)`, `isSameTorrent(as:)`, `plainMagnet` | Duplicates across versions |
+| MacDMModels | **changed:** `TorrentLink.plainMagnet(_:)` takes the torrent, not a hash | Version 2 magnets |
+| MacDMModels | `SeedingState.StopReason.damaged`, `TorrentProgress.Phase.moving(Double)` | Check Files, Set Location. Exhaustive switches need the new cases |
+| MacDMModels | `TorrentDownloading`: `setOptions`, `cancelRecheck`, `moveFiles`, `renameFile`, `locateFiles`, `reopen`, `filesOnDisk`, `createTorrent`, `summarizeTorrent`, `countAdded`, with defaults | The queue drives the client through it |
+| MacDMModels | `Settings.torrentMaxActiveDownloads` 5, `torrentMaxActiveSeeds` 10, `torrentMaxActive` 15, `torrentIgnoreSlow` true, `torrentPreallocation` sparse, `torrentPartSuffix` false, `torrentWatchFolder` "", `torrentWatchFolderDeletes` false, `torrentBlocklistEnabled` false, `torrentBlocklistURL` "", `torrentUseProxy` false | Sections 20.10 to 20.16 |
+| MacDMModels | `TorrentRecipe`, `TorrentMetaVersion`, `TorrentRecipeSummary`, `CreatedTorrent`, `TorrentCreationError` | Create Torrent |
+| MacDMModels | `BlocklistStatus`, `BlocklistError`, `BannedPeer`, `Settings.torrentProxyNote`, `TorrentStatistics` | Settings and statistics |
+| MacDMSearch | **changed:** its own `TorrentLink` is now `SearchTorrentLink`, so that it does not clash with the one in the models | Two types of one name |
+| MacDMQueue | `QueueController.init` takes `trash:`; `forceStart`, `moveTorrent`, `cancelTorrentMove`, `renameTorrent`, `renameTorrentFile`, `locateTorrent`, `downloadTorrentAgain`, `removeWithData`, `cancelRecheck`, `summarizeTorrent`, `createTorrent`, `watchFolderProblems` | Commands |
+| MacDMQueue | `EngineBlocklists`, `EngineSettings.forTorrents`, `EngineEnvironment.forTorrents` | Blocklist downloads and web seeds by the rules of the proxy |
+| MacDMTorrent | `TorrentClient`: `blocklistStatus`, `importBlocklist`, `refreshBlocklist`, `removeBlocklist`, `bannedPeers`, `unban`, `torrentStatistics`, `resetTorrentStatistics`; `TorrentCreator`; `TorrentEnvironment.proxyPassword`, `fetchBlocklist` | Blocklist, statistics, proxy |
+| MacDMTestSupport | `TestProxy`, `Version1Reference`, `Version2Reference.runPython` | Tests |
+| macdm-cli | `torrent create`; the tool now depends on `MacDMTorrent` | Creation without the app |
+| Tools/bep3 | A version 1 reference in Python, run by `scripts/test.sh` | Creation is checked against it |
