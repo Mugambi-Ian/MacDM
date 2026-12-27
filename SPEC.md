@@ -29,7 +29,7 @@ These were chosen by the owner and are not open for agents to change.
 | D13 | Delivery | Three milestones, M1 to M3 (section 6). A working app exists after M1. |
 | D14 | Builders | Sonnet and Opus agents, assigned per work package in spec/12. |
 | D15 | BitTorrent | `.torrent` files and magnet links are in scope (added 2026-12-27), with MacDM's own client. See [spec/13-bittorrent.md](spec/13-bittorrent.md). |
-| D16 | Priorities | Ordinary downloads and torrents are the priority features and must be first-class before the app ships (owner, 2026-12-27). Streaming video is secondary: the HLS and DASH cores that exist are wired minimally, and the media Add-sheet variant and the extension's media list (WP20) wait until after the first shipped build. |
+| D16 | Priorities | Ordinary downloads and torrents are the priority features and must be first-class before the app ships (owner, 2026-12-27). Streaming video is paused and disabled for version 1 (owner, same day): the HLS and DASH code stays in the package behind `Features.streamingVideo = false`, nothing in the app offers it, and work on it (including WP20) resumes only after version 1 is ready. |
 
 ### Undecided (do not build)
 

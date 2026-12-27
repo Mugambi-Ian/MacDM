@@ -175,7 +175,7 @@ Parallelism: after WP0, WP1, WP2, WP4, WP5, WP6 run in parallel. WP3 starts with
 |---|---|---|---|---|
 | WP18 | HLS | Opus | WP8 | 08 §1–3, 5 |
 | WP19 | DASH | Opus | WP18 | 08 §4 |
-| WP20 | Media UI and extension media list (after the first shipped build, see SPEC.md D16) | Sonnet | WP18, WP13 | 08 §6; 07 §4.6 |
+| WP20 | Media UI and extension media list (paused: streaming is disabled for version 1, see SPEC.md D16) | Sonnet | WP18, WP13 | 08 §6; 07 §4.6 |
 | WP21 | Checksum | Sonnet | WP8 | 09 §2 |
 | WP22 | Archive sets and extraction | Sonnet (Opus reviews path-escape and set logic) | WP8 | 09 §5 |
 | WP23 | Commands, webhook, after-all | Sonnet (Opus reviews injection safety) | WP8 | 09 §6, 7 |
