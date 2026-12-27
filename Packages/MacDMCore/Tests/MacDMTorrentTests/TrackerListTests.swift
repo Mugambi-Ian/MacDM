@@ -205,3 +205,36 @@ struct TrackerListTests {
         await plain.client.shutDown()
     }
 }
+
+struct CompletedAnnounceTests {
+    /// Started and complete, with the `completed` announce handed out and not answered yet.
+    private func completing() throws -> (TrackerSchedule, TrackerSchedule.Announce) {
+        var schedule = TrackerSchedule([["http://a.test/announce"]])
+        schedule.succeeded(try #require(schedule.due(.zero).first), none, now: .zero)
+        schedule.downloadCompleted(.seconds(10))
+        let announce = try #require(schedule.due(.seconds(10)).first)
+        #expect(announce.event == .completed)
+        return (schedule, announce)
+    }
+
+    /// Trackers count downloads by this event.
+    @Test func stoppingWhileCompletedIsOnItsWayDoesNotRepeatIt() throws {
+        var (schedule, _) = try completing()
+        #expect(schedule.stop().map { $0.map(\.event) } == [[.stopped]])
+    }
+
+    @Test func completedThatFailedIsSaidAtTheEnd() throws {
+        var (schedule, announce) = try completing()
+        schedule.failed(announce, "x", now: .seconds(11))
+        #expect(schedule.stop().map { $0.map(\.event) } == [[.completed, .stopped]])
+    }
+
+    @Test func completedThatFailedIsRepeatedOnce() throws {
+        var (schedule, announce) = try completing()
+        schedule.failed(announce, "x", now: .seconds(11))
+        let again = try #require(schedule.due(.seconds(3_600)).first)
+        #expect(again.event == .completed)
+        schedule.succeeded(again, none, now: .seconds(3_600))
+        #expect(schedule.stop().map { $0.map(\.event) } == [[.stopped]])
+    }
+}

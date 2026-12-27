@@ -25,6 +25,10 @@ struct TrackerSchedule: Sendable {
         var isStarted = false
         /// `completed` was accepted, or was never due.
         var completedSent = false
+        /// `completed` has been handed out and not answered. Trackers count downloads by it, so it is not
+        /// said again unless it failed, even when the answer is never waited for.
+        var completedOnItsWay = false
+        func mustSayCompleted(_ isDue: Bool) -> Bool { isDue && !completedSent && !completedOnItsWay }
         var peersReturned = 0
         var seeds: Int?
         var leechers: Int?
@@ -145,7 +149,8 @@ struct TrackerSchedule: Sendable {
         for index in tiers.indices where !tiers[index].isAnnouncing && tiers[index].next <= now {
             tiers[index].isAnnouncing = true
             let entry = tiers[index].entries[tiers[index].current]
-            let event: AnnounceEvent = !entry.isStarted ? .started : completedIsDue && !entry.completedSent ? .completed : .none
+            let event: AnnounceEvent = !entry.isStarted ? .started : entry.mustSayCompleted(completedIsDue) ? .completed : .none
+            if event == .completed { tiers[index].entries[tiers[index].current].completedOnItsWay = true }
             result.append(Announce(tier: index, address: entry.address, event: event))
         }
         return result
@@ -167,7 +172,10 @@ struct TrackerSchedule: Sendable {
         entry.seeds = response.seeds ?? entry.seeds
         entry.leechers = response.leechers ?? entry.leechers
         if announce.event == .started { entry.isStarted = true }
-        if announce.event == .completed { entry.completedSent = true }
+        if announce.event == .completed {
+            entry.completedSent = true
+            entry.completedOnItsWay = false
+        }
         // The one that works is asked first from now on.
         tier.entries.insert(entry, at: 0)
         tier.current = 0
@@ -179,7 +187,7 @@ struct TrackerSchedule: Sendable {
             tier.next = tier.earliest
         }
         // Completed while `started` was on its way.
-        if completedIsDue, !entry.completedSent { tier.next = now }
+        if entry.mustSayCompleted(completedIsDue) { tier.next = now }
     }
 
     mutating func failed(_ announce: Announce, _ message: String, now: Duration) {
@@ -189,6 +197,7 @@ struct TrackerSchedule: Sendable {
         // The next attempt says the new port anyway.
         tier.mustRepeat = false
         tier.entries[position].lastError = message
+        if announce.event == .completed { tier.entries[position].completedOnItsWay = false }
         tier.triedThisRound += 1
         tier.current = (position + 1) % tier.entries.count
         if tier.triedThisRound < tier.entries.count {
@@ -226,7 +235,7 @@ struct TrackerSchedule: Sendable {
         var result: [[Announce]] = []
         for (index, tier) in tiers.enumerated() {
             for entry in tier.entries where entry.isStarted {
-                let events: [AnnounceEvent] = completedIsDue && !entry.completedSent ? [.completed, .stopped] : [.stopped]
+                let events: [AnnounceEvent] = entry.mustSayCompleted(completedIsDue) ? [.completed, .stopped] : [.stopped]
                 result.append(events.map { Announce(tier: index, address: entry.address, event: $0) })
             }
             for position in tier.entries.indices { tiers[index].entries[position].isStarted = false }
