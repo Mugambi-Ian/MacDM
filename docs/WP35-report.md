@@ -54,7 +54,6 @@ progress report; one running torrent inside the test process with a seeder and a
 | Piece map while paused, queued or seeding with unchosen files | Pieces | The same |
 | Availability per piece (bar), list of pieces in progress | Pieces | Piece availability counts and started pieces |
 | Local discovery row | Trackers | A count in the snapshot |
-| Port forwarding in the General tab of a sample-data run | General | Nothing; it needs the real queue |
 
 ## Controls left for the follow-up
 
@@ -78,7 +77,6 @@ progress report; one running torrent inside the test process with a seeder and a
 | Columns Availability, Upload Limit, Download Limit, Tracker, Completed On | Main window |
 | Sidebar group Torrents with Downloading, Paused, Errored | Sidebar |
 | Skip hash check, add to top of queue | Add Torrent sheet |
-| Total upload speed and seeding count | Menu bar panel (check what WP28 already shows) |
 
 ## Ran
 
