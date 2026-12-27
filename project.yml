@@ -64,11 +64,18 @@ targets:
     platform: macOS
     sources:
       - path: App/MacDM/Tests/Unit
+      # Synthetic HyperDM data, shared with the import module's own tests.
+      - path: Packages/MacDMCore/Tests/MacDMImportTests/HyperDMFixture.swift
     dependencies:
       - target: MacDM
       - package: MacDMCore
         products:
           - MacDMModels
+          - MacDMStore
+          - MacDMEngine
+          - MacDMImport
+          - MacDMQueue
+          - MacDMTestSupport
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.macdm.app.tests

@@ -41,6 +41,9 @@ final class AddForm {
     var speedLimit = ""
     var speedUnit = SpeedUnit.kilobytes
     var probe = Probe.idle
+    /// A web page can open this sheet with a `macdm://` link, and a check is a request from this Mac to
+    /// an address the page chose. So it waits until the owner asks, or adds the download.
+    var mayCheck: Bool
     /// Drafts turned down because they are already listed.
     var duplicates: [(draft: JobDraft, existing: Job.ID, completed: Bool)] = []
     var rejection: String?
@@ -55,6 +58,7 @@ final class AddForm {
         name = request.name ?? ""
         referer = request.referrer?.absoluteString ?? ""
         origin = request.origin
+        mayCheck = request.origin != .urlScheme
         directory = defaultDirectory
         self.defaultDirectory = defaultDirectory
     }
@@ -80,7 +84,11 @@ final class AddForm {
     var invalidLines: [String] { Self.parse(linkText).invalid }
     var mirrorMode: Bool { asMirrors && urls.count > 1 }
     var isSingle: Bool { urls.count == 1 || mirrorMode }
-    var probeTarget: URL? { isSingle ? urls.first : nil }
+    /// The link that is checked, or would be if the owner asks.
+    var checkable: URL? { isSingle ? urls.first : nil }
+    var probeTarget: URL? { mayCheck ? checkable : nil }
+    /// Shows the "Check Link" button.
+    var offersCheck: Bool { !mayCheck && checkable != nil }
 
     var variant: Variant {
         // `.media` once the media sheet exists; stream links use the file form until then.

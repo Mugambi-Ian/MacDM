@@ -85,6 +85,25 @@ struct AddFormTests {
         #expect(bad.canAdd, "a failed probe never blocks adding")
     }
 
+    /// A web page chose the address, so nothing is sent to it before the owner asks.
+    @Test func aLinkFromTheURLSchemeIsNotCheckedUntilAsked() async {
+        let fixture = DesktopFixture()
+        let url = URL(string: "https://a.example.com/x.bin")!
+        let form = AddForm(request: AddRequest(urls: [url], origin: .urlScheme), defaultDirectory: "/nonexistent")
+        #expect(form.offersCheck && form.probeTarget == nil && form.canAdd)
+        await form.runProbe(fixture.queue, delay: .zero)
+        #expect(await fixture.queue.probes == 0)
+        #expect(form.probe == .idle)
+
+        form.mayCheck = true
+        #expect(!form.offersCheck && form.probeTarget == url)
+        await form.runProbe(fixture.queue, delay: .zero)
+        #expect(await fixture.queue.probes == 1)
+        for origin in [JobOrigin.manual, .clipboard, .dragDrop, .service] {
+            #expect(AddForm(request: AddRequest(urls: [url], origin: origin), defaultDirectory: "/nonexistent").mayCheck)
+        }
+    }
+
     @Test func recentFoldersKeepFiveNewestFirst() {
         var stored = ""
         for folder in ["1", "2", "3", "4", "5", "6", "3"] { stored = RecentFolders.adding(folder, to: stored) }

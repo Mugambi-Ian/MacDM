@@ -7,6 +7,9 @@ struct ImportPresentation: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $model.importSession) { session in ImportSheet(model: model, session: session) }
-            .task { await model.offerImportIfNeeded() }
+            // Only once the list is loaded: the plan leaves out what is already there.
+            .task(id: model.isReady) {
+                if model.isReady { await model.offerImportIfNeeded() }
+            }
     }
 }

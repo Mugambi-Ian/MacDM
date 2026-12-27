@@ -227,7 +227,14 @@ extension AppModel {
 
     private func restore(_ removed: [Job]) {
         registerUndo(String(localized: "Remove")) { model in model.removeAgain(removed) }
-        command { await $0.insert(removed) }
+        // Its cookie and sign-in were deleted when it left the list.
+        let jobs = removed.map { job in
+            var job = job
+            job.request.hasCookie = false
+            job.request.hasAuthorization = false
+            return job
+        }
+        command { await $0.insert(jobs) }
     }
 
     private func removeAgain(_ removed: [Job]) {
@@ -347,7 +354,10 @@ extension AppModel {
         desktop?.settingsChanged()
         let value = settings
         let store = services.settings
-        command { queue in
+        let queue = queue
+        let previous = settingsSave
+        settingsSave = Task {
+            await previous?.value
             await store.save(value)
             await queue.settingsDidChange()
         }

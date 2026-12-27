@@ -22,7 +22,8 @@ final class SmokeTests: XCTestCase {
     /// The arguments also override stored view state, so a test starts from the defaults.
     private func launch(sample: Bool = true, resetView: Bool = true) {
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
-        if sample { app.launchArguments += ["-MacDMSampleData", "demo"] }
+        // Always the in-memory queue: the real one would contact the made-up hosts.
+        app.launchArguments += ["-MacDMSampleData", sample ? "demo" : "0"]
         if resetView { app.launchArguments += ["-sidebarSelection", "all", "-tableSort", "", "-tableColumns", ""] }
         app.launch()
     }

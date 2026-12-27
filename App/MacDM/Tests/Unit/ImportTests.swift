@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import MacDMImport
 import MacDMModels
+import MacDMStore
 import Synchronization
 import Testing
 @testable import MacDM
@@ -177,8 +178,10 @@ struct ImportTests {
         }
     }
 
-    @Test func theImportIsOfferedOnceOnFirstLaunch() async {
-        fixture.useSupport()
+    /// "Not Now" holds for this launch only, first or later.
+    @Test(arguments: [true, false])
+    func theImportIsOfferedOncePerLaunch(firstLaunch: Bool) async {
+        fixture.useSupport(firstLaunch: firstLaunch)
         await fixture.model.offerImportIfNeeded()
         #expect(fixture.model.importSession != nil)
         fixture.model.importSession = nil
@@ -186,12 +189,12 @@ struct ImportTests {
         #expect(fixture.model.importSession == nil)
     }
 
-    @Test(arguments: [(false, true, true), (true, false, true), (true, true, false)])
-    func noOfferWithout(firstLaunch: Bool, available: Bool, offers: Bool) async {
+    @Test(arguments: [(false, true), (true, false)])
+    func noOfferWithout(available: Bool, offers: Bool) async {
         let fixture = Fixture()
         let importer = FakeImporter()
         importer[\.available] = available
-        fixture.useSupport(importer: importer, firstLaunch: firstLaunch, offers: offers)
+        fixture.useSupport(importer: importer, offers: offers)
         await fixture.model.offerImportIfNeeded()
         #expect(fixture.model.importSession == nil)
     }
@@ -248,7 +251,8 @@ struct ImportTests {
             .write(to: paths.hyperDMDirectory.appending(path: "state.json"))
 
         let importer = LiveHyperDMImporter(paths: paths, queue: fixture.queue, settings: fixture.model.services.settings,
-                                           secrets: FakeSecrets(), isHyperDMRunning: { false })
+                                           secrets: FakeSecrets(), resume: FileResumeStore(paths: paths),
+                                           isHyperDMRunning: { false })
         #expect(await importer.isAvailable())
         let session = await session(importer: importer)
         #expect(session.rows.map(\.name) == ["one.rar", "two.rar"])

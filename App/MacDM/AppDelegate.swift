@@ -4,6 +4,7 @@ import MacDMModels
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var model: AppModel?
+    static let quitPatience = Duration.seconds(20)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let model = Self.model else { return }
@@ -24,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
     /// `-MacDMSampleData demo` or `-MacDMSampleData 5000`.
     private static func loadLaunchSample(_ model: AppModel) async {
-        guard let value = UserDefaults.standard.string(forKey: "MacDMSampleData"), let sample = model.services.sample
+        guard let value = QueueFactory.sampleData, let sample = model.services.sample
         else { return }
         if value == "demo" {
             let writes = ProcessInfo.processInfo.environment[AppPaths.dataDirectoryVariable] != nil
@@ -61,9 +62,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model = Self.model else { return .terminateNow }
         if model.settings.confirmQuitWhileDownloading, !confirmQuit(model) { return .terminateCancel }
+        // Whichever is first: a disk that has stopped answering must not keep the app from quitting.
+        // The last checkpoint is at most a few seconds old.
+        var hasReplied = false
+        func reply() {
+            guard !hasReplied else { return }
+            hasReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
         Task {
             await model.shutDown()
-            sender.reply(toApplicationShouldTerminate: true)
+            reply()
+        }
+        Task {
+            try? await Task.sleep(for: Self.quitPatience)
+            reply()
         }
         return .terminateLater
     }

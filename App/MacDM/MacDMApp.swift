@@ -7,7 +7,10 @@ struct MacDMApp: App {
     @State private var model: AppModel
 
     init() {
-        let model = AppModel()
+        Launch.raiseDescriptorLimit()
+        let services = QueueFactory.make()
+        if let stack = services.stack { Launch.takeInstanceLock(paths: stack.paths) }
+        let model = AppModel(services: services)
         _model = State(initialValue: model)
         AppDelegate.model = model
         // Before launch finishes, so that a notification click that started the app arrives.

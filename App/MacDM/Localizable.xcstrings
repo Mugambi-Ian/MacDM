@@ -1091,6 +1091,43 @@
     },
     "“%@” could not be moved to the Trash. It is still in your list." : {
 
+    },
+    "This link came from another app or a web page. It has not been contacted." : {
+
+    },
+    "Check Link" : {
+
+    },
+    "Keep Both" : {
+
+    },
+    "Replace" : {
+
+    },
+    "The replaced or skipped file goes to the Trash." : {
+
+    },
+    "The download list was damaged. It was restored from the copy made at the last launch, so the newest changes may be missing." : {
+
+    },
+    "This data was written by a newer MacDM. You can look at your downloads, but changes will not be saved." : {
+
+    },
+    "The download list was damaged and could not be restored, so it starts empty. The damaged file was kept as “%@” in the MacDM data folder." : {
+
+    },
+    "The settings were damaged, so MacDM starts with the default settings. The damaged file was kept as “%@” in the MacDM data folder." : {
+
+    },
+    "“%@” already exists in “%@”." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” already exists in “%2$@”."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

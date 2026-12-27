@@ -10,11 +10,12 @@ extension AppModel {
         }
     }
 
-    /// Spec/03 section 3.1: once, on first launch, when there is something to import.
+    /// Once per launch, when there is something to import, until the owner says "Don't Ask Again" or an
+    /// import succeeds. "Not Now" means the next launch asks again.
     func offerImportIfNeeded() async {
         guard !didOfferImport else { return }
         didOfferImport = true
-        guard support.offersImportOnLaunch, support.isFirstLaunch, await support.importer.isAvailable(),
+        guard support.offersImportOnLaunch, await support.importer.isAvailable(),
               let stored = try? await services.settings.load(), stored.offerHyperDMImport else { return }
         showImportSheet()
     }

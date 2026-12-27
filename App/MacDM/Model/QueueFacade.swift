@@ -7,6 +7,8 @@ protocol QueueFacade: Sendable {
     /// Each call returns an independent stream that begins with every loaded job and a summary.
     func events() async -> AsyncStream<QueueEvent>
     func start() async throws
+    /// What `start` found that the owner should know. Each is returned once.
+    func takeLaunchNotices() async -> [LaunchNotice]
     func shutDown() async
     func allJobs() async -> [Job]
 
@@ -27,4 +29,8 @@ protocol QueueFacade: Sendable {
     func settingsDidChange() async
 
     func probe(_ request: JobRequest) async throws -> ProbeResult
+}
+
+extension QueueFacade {
+    func takeLaunchNotices() async -> [LaunchNotice] { [] }
 }

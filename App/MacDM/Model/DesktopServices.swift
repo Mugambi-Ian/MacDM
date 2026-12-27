@@ -162,6 +162,16 @@ final class DesktopServices {
         activate()
     }
 
+    /// The main window, opened if need be, to show a question on. nil if it does not appear.
+    func windowForSheet() async -> NSWindow? {
+        if mainWindow?.isVisible != true { showMainWindow() }
+        for _ in 0..<60 where mainWindow?.isVisible != true {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        NSApplication.shared.requestUserAttention(.informationalRequest)
+        return mainWindow?.isVisible == true ? mainWindow : nil
+    }
+
     /// A login launch opens no window (spec/06 section 5). The window may come before or after
     /// this call, and the wish lapses so that it can't swallow one the owner asks for later.
     func suppressMainWindow(for time: Duration = .seconds(3)) {
