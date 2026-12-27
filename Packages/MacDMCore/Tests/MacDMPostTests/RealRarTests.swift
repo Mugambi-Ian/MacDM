@@ -6,8 +6,8 @@ import Synchronization
 import Testing
 @testable import MacDMPost
 
-/// A 7-Zip with RAR decompression. Homebrew's has none, so the tests that need one run only when the
-/// environment says where it is.
+/// The 7-Zip that the app carries, or another with RAR decompression. `scripts/test.sh` sets it from
+/// `scripts/build-7zz.sh`. The other tests use Homebrew's, which has none.
 private let rarSevenZip = ProcessInfo.processInfo.environment["MACDM_TEST_RAR_7ZZ"].flatMap { $0.isEmpty ? nil : $0 }
 private let needsRarSevenZip: ConditionTrait = .enabled(
     if: rarSevenZip != nil, "set MACDM_TEST_RAR_7ZZ to the path of a 7zz that can decompress RAR")
@@ -37,7 +37,7 @@ private enum Fixture {
         "rar5_encrypted.rar", "rar5_encrypted_filenames.rar", "rar5_solid_encrypted.rar", "rar5_solid_encrypted_filenames.rar",
         "rar_encryption_data.rar", "rar_encryption_header.rar", "rar_encryption_partially.rar",
     ]
-    /// Everything not claimed by another list, so that no file is forgotten. Three of them are not
+    /// Everything not claimed by another list, so that no file is forgotten. Four of them are not
     /// damaged but are read wrongly by bsdtar.
     static let damaged: [String] = {
         let others = Set(RealRar.valid.flatMap { parts($0.name) } + encrypted)
@@ -146,9 +146,9 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
         try await world.expectNoProcess()
     }
 
-    @Test(needsRarSevenZip, arguments: RealRar.valid.indices)
+    @Test(needsRarSevenZip, arguments: RealRar.forSevenZip.indices)
     func P6_everyValidArchiveComesOutRightWithSevenZipAlone(_ index: Int) async throws {
-        let archive = RealRar.valid[index]
+        let archive = RealRar.forSevenZip[index]
         var world = try ArchiveWorld()
         world.tools.paths = [.sevenZip: try #require(rarSevenZip)]
         let outcome = await Outcome(world.processor().run(try world.place(fixture: archive.name), partPath: ""))
@@ -291,27 +291,36 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
         let outcome = await Outcome(world.processor().run(try world.place(fixture: name), partPath: ""))
         #expect(outcome.warnings.count == 1)
         #expect(outcome.warnings.first?.hasPrefix("“\(name)” is protected with a password and was not extracted.") == true)
-        #expect(outcome.warnings.first?.contains("built without RAR support") == true)
+        #expect(outcome.warnings.first?.contains("MacDM’s own 7-Zip is missing") == true)
         #expect(await world.prompt.asked.isEmpty)
         #expect(world.listing() == [name])
     }
 
-    @Test(needsRarSevenZip, arguments: Fixture.encrypted.filter { $0 != "rar_encryption_header.rar" })
+    @Test(needsRarSevenZip, arguments: Fixture.encrypted)
     func P8_withRarSupportWrongThenRight(_ name: String) async throws {
         var world = try ArchiveWorld()
         world.tools.paths = [.sevenZip: try #require(rarSevenZip)]
-        world.prompt = PasswordPrompt(["nope", "password"])
+        world.prompt = PasswordPrompt(["nope", name.hasPrefix("rar_") ? "12345678" : "password"])
         let outcome = await Outcome(world.processor().run(try world.place(fixture: name), partPath: ""))
+        #expect(await world.prompt.asked.prefix(2) == [false, true])
+        if ["rar4_encrypted.rar", "rar5_encrypted.rar"].contains(name) {
+            // `d.txt` has another password, `password2`, so no single one opens everything.
+            #expect(outcome.warnings == ["“\(name)” needs a password and was not extracted."])
+            #expect(world.listing() == [name])
+            return
+        }
         #expect(outcome.warnings.isEmpty)
-        #expect(await world.prompt.asked == [false, true])
+        #expect(await world.prompt.asked.count == 2)
         if name.hasPrefix("rar_") {
             #expect(world.listing(base(name)) == ["foo.txt", "bar.txt"])
             #expect(world.read(base(name) + "/foo.txt").map(RarVerification.crc32) == 0xA6AD_865C)
         } else {
+            #expect(world.listing(base(name)) == ["a.txt", "b.txt", "c.txt", "d.txt"])
             for letter in ["a", "b", "c", "d"] {
                 #expect(world.read("\(base(name))/\(letter).txt") == Data("This is from \(letter).txt".utf8))
             }
         }
+        try await world.expectNoProcess()
     }
 
     // MARK: Archives that are not in order
@@ -333,6 +342,49 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
         #expect(world.listing() == [name])
         #expect(world.trash.contents.isEmpty)
         #expect(await world.prompt.asked.isEmpty)
+        try await world.expectNoProcess()
+    }
+
+    @Test(needsRarSevenZip, arguments: Fixture.damaged.filter { name in
+        !RealRar.onlyWithSevenZip.contains { $0.name == name }
+    } + RealRar.onlyWithBsdtar)
+    func aDamagedArchiveLeavesNothingBehindWithSevenZip(_ name: String) async throws {
+        var world = try ArchiveWorld()
+        world.settings.afterExtract = .trash
+        let tool = try #require(rarSevenZip)
+        world.tools.paths = [.sevenZip: tool]
+        let clock = ManualClock()
+        world.clock = clock
+        _ = await SevenZipCapability.shared.unpacksRar(Extractor(kind: .sevenZip, path: tool, clock: ContinuousClock()))
+        let job = try world.place(fixture: name)
+        let processor = world.processor(rarWatch: quickWatch)
+        let outcome = await advancing(clock) { await Outcome(processor.run(job, partPath: "")) }
+        #expect(outcome.warnings.count == 1, "\(outcome.warnings)")
+        #expect(world.listing() == [name])
+        #expect(world.trash.contents.isEmpty)
+        try await world.expectNoProcess()
+    }
+
+    @Test func aSevenZipThatGoesInCirclesIsStopped() async throws {
+        var world = try ArchiveWorld()
+        let clock = ManualClock()
+        world.clock = clock
+        let script = try world.write("stuck.sh", Data("""
+        #!/bin/sh
+        case "$1" in
+        i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
+        l) printf -- '----------\\nPath = a\\nSize = 1\\n';;
+        t) while :; do :; done;;
+        esac
+        """.utf8)).path(percentEncoded: false)
+        chmod(script, 0o755)
+        world.tools.paths[.sevenZip] = script
+        _ = await SevenZipCapability.shared.unpacksRar(Extractor(kind: .sevenZip, path: script, clock: ContinuousClock()))
+        let job = try world.place(fixture: "rar5_compressed.rar")
+        let processor = world.processor(rarWatch: quickWatch)
+        let outcome = await advancing(clock) { await Outcome(processor.run(job, partPath: "")) }
+        #expect(outcome.warnings == ["“rar5_compressed.rar” is damaged and was not extracted."])
+        #expect(world.listing() == ["rar5_compressed.rar"])
         try await world.expectNoProcess()
     }
 
@@ -417,7 +469,7 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
     @Test func aFailedManualExtractionSaysWhy() async throws {
         let world = try ArchiveWorld()
         let locked = await Outcome(world.processor().extract(try world.place(fixture: "rar5_encrypted.rar")))
-        #expect(locked.error?.message.contains("built without RAR support") == true)
+        #expect(locked.error?.message.contains("MacDM’s own 7-Zip is missing") == true)
         let wrong = await Outcome(world.processor().extract(try world.place(fixture: "rar5_solid_window_history.rar")))
         #expect(wrong.error?.message.contains("could not be unpacked correctly") == true)
     }

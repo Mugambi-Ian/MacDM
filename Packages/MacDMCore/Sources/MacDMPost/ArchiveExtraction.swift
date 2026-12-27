@@ -24,7 +24,7 @@ struct ArchiveExtraction: Sendable {
     var trash: PostProcessor.Trash
     /// Free bytes on the volume holding a folder.
     var availableSpace: @Sendable (URL) -> Int64?
-    /// When a bsdtar unpacking RAR is given up on.
+    /// When a bsdtar unpacking RAR is given up on; 7-Zip gets longer.
     var rarWatch = ProcessRunner.Watch()
 
     static let stagingSuffix = ".macdm-extracting"
@@ -46,10 +46,11 @@ struct ArchiveExtraction: Sendable {
         let folder = source.first.deletingLastPathComponent()
         let zip = source.format == .zip && source.style == nil ? ZipPeek(source.first) : ZipPeek()
 
-        guard let extractor = await Extractor.choose(
+        guard var extractor = await Extractor.choose(
             for: source, encrypted: zip.isEncrypted, macMetadata: zip.hasMacMetadata, tools: environment.tools,
             clock: environment.clock)
         else { return .noExtractor }
+        if extractor.kind == .sevenZip { extractor.watch = rarWatch.patient }
 
         let stored = try? environment.secrets.get(.archivePassword(setID: key))
         var password = stored ?? ""

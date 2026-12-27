@@ -193,4 +193,31 @@ struct RealRar: Sendable {
         .file("testshortcut.lnk", 441, "08b633f146f22534956b11bbc92e85f3f975e2820ecb892f958db5ae7bd7cf1f"),
     ]),
     ]
+
+    /// Those that bsdtar reads wrongly, from a 7-Zip with RAR support, which checks them itself.
+    static let onlyWithSevenZip: [RealRar] = [
+        RealRar("rar3_lowdist_reset.rar", [
+            .file("lowdist-reset.bin", 64, "353d5f7a0789034186922e5834f666f36fa1f98e18f53fb4140b336ba090a923"),
+        ]),
+        RealRar("rar5_extra_field_version.rar", [
+            .folder("[VER]"),
+            .folder("[VER]/1"),
+            .folder("[VER]/1/bin"),
+            .file("[VER]/1/bin/2to3", 95, "b2672f8304a45f633267966c282924c955f189463ddc728657924d01832a1c0c"),
+            .folder("bin"),
+            .file("bin/2to3", 95, "b2672f8304a45f633267966c282924c955f189463ddc728657924d01832a1c0c"),
+        ]),
+        RealRar("rar5_solid_window_shrink.rar", [
+            .file("a.txt", 200000, "1e1f86c7b6c707ef8b2eaa70a48b48ad323802fb4b552d661fa8581812ce99cb"),
+            .file("b.txt", 797, "4b2d906420909d307c80d6ec8709c54ea310f90bcca5ac49d4d8bdf2a86c0aab"),
+        ]),
+        RealRar("rar_filter_incomplete_block.rar", [
+            .file("f2500.bin", 10000, "0aa5515fef1e70bf15fc5ec629771a9ee6029e49782df8bee9791add8690d020"),
+        ]),
+    ]
+
+    /// bsdtar gets the content that the CRC asks for; 7-Zip calls the data damaged.
+    static let onlyWithBsdtar = ["rar_unbound_staticdata.rar"]
+
+    static let forSevenZip = valid.filter { !onlyWithBsdtar.contains($0.name) } + onlyWithSevenZip
 }

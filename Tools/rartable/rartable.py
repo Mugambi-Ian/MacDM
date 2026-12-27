@@ -180,7 +180,7 @@ def main():
             if options.what == "survey":
                 verdict = "CORRECT" if not problems and entries and status == 0 else "WRONG"
                 first = [l for l in said.splitlines() if "rror" in l or "bsdtar" in l][:2]
-                print("    %-8s exit=%s %s %s %s %s" % (os.path.basename(tool), result, verdict, problems[:3], notes, first))
+                print("    %-8s exit=%s %s %s %s %s" % ("rar-7zz" if tool == options.rar_7zz else os.path.basename(tool), result, verdict, problems[:3], notes, first))
             elif not name.endswith(".exe") and status == 0 and entries and not problems and not encrypted and not name.endswith(".exe"):
                 print('    RealRar("%s", [' % name)
                 for path in sorted(found):

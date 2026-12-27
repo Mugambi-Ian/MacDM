@@ -128,18 +128,16 @@ struct ExtractStage: PipelineStage {
         switch outcome {
         case .missingPart(let number): "“\(name)” is incomplete: missing part \(number)."
         case .needsRarSevenZip(.password): """
-            “\(name)” is protected with a password and was not extracted. The installed 7-Zip cannot unpack such \
-            archives, because it was built without RAR support, as Homebrew’s copy is. Install unar, or put the 7zz \
-            from 7-zip.org in /usr/local/bin.
+            “\(name)” is protected with a password and was not extracted. MacDM’s own 7-Zip is missing, and the one \
+            installed on this Mac cannot unpack RAR. Install MacDM again to get it back.
             """
         case .needsRarSevenZip(.method): """
-            “\(name)” was not extracted. It uses a RAR feature that macOS cannot unpack, and the installed 7-Zip was \
-            built without RAR support, as Homebrew’s copy is. Install unar, or put the 7zz from 7-zip.org in \
-            /usr/local/bin.
+            “\(name)” was not extracted. It uses a RAR feature that macOS cannot unpack. MacDM’s own 7-Zip is \
+            missing, and the one installed on this Mac cannot unpack RAR. Install MacDM again to get it back.
             """
         case .unconfirmed: """
-            “\(name)” could not be unpacked correctly, so nothing was kept. It is damaged, or it needs a 7-Zip with \
-            RAR support, which the installed copy lacks.
+            “\(name)” could not be unpacked correctly, so nothing was kept. It is damaged, or macOS cannot read \
+            it. MacDM’s own 7-Zip, which could tell, is missing. Install MacDM again to get it back.
             """
         case .noExtractor: "7-Zip is not installed, so “\(name)” was not extracted."
         case .hostile: "Archive tried to write outside its folder, so “\(name)” was not extracted."

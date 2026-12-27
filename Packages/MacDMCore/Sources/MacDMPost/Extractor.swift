@@ -36,6 +36,9 @@ struct Extractor: Sendable {
     var clock: any Clock<Duration>
     /// 7-Zip only: whether it has RAR decompression.
     var unpacksRar = true
+    /// 7-Zip only: when it is given up on. Its patience is longer than bsdtar's, since a test shows its
+    /// progress only by the percentages and by what is read from the disk.
+    var watch: ProcessRunner.Watch?
 
     static let sandbox = "/usr/bin/sandbox-exec"
     static let listingLimit = 32 * 1024 * 1024
@@ -125,7 +128,7 @@ struct Extractor: Sendable {
         request.discardsErrors = dataOnly
         request.inputFiles = inputFiles
         request.onInput = onInput
-        request.watch = watch
+        request.watch = watch ?? self.watch
         do {
             return try await ProcessRunner.run(request, outputLimit: outputLimit, timeout: timeout, clock: clock, onOutput: onOutput)
         } catch is ProcessRunner.LaunchError {

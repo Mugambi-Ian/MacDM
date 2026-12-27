@@ -24,8 +24,8 @@ enum ProcessRunner {
         var watch: Watch?
     }
 
-    /// Progress is bytes taken from `inputFiles` and bytes written to files. Waiting is counted in
-    /// ticks, so that neither a busy Mac nor one that slept looks like a stuck program.
+    /// Progress is bytes taken from `inputFiles` and bytes read from or written to files. Waiting is
+    /// counted in ticks, so that neither a busy Mac nor one that slept looks like a stuck program.
     struct Watch: Sendable {
         var tick = Duration.seconds(5)
         /// Without progress for this long, and having used `processorTime` meanwhile: going in circles.
@@ -38,6 +38,16 @@ enum ProcessRunner {
         /// Printing counts as progress. Otherwise it does not: a program going in circles may
         /// complain each time round.
         var printsData = false
+
+        /// For a program that shows less of its progress.
+        var patient: Watch {
+            var watch = self
+            watch.stalled *= 10
+            watch.processorTime *= 6
+            watch.blocked *= 3
+            watch.printsData = true
+            return watch
+        }
     }
 
     struct Result: Sendable {
@@ -99,7 +109,7 @@ enum ProcessRunner {
             do { try await clock.sleep(for: limits.tick) } catch { return }
             guard let now = child.usage() else { return }
             if max(now.written, now.printed) > limits.writeLimit { break }
-            let hasMoved = now.written != last.written || now.taken != last.taken
+            let hasMoved = now.written != last.written || now.read != last.read || now.taken != last.taken
                 || (limits.printsData && now.printed != last.printed)
             if !hasMoved {
                 idle += limits.tick
@@ -117,6 +127,7 @@ enum ProcessRunner {
     private struct Usage {
         var processorTime: Duration
         var written: Int64
+        var read: Int64
         var taken: Int64
         var printed: Int64
     }
@@ -172,7 +183,7 @@ enum ProcessRunner {
             let nanoseconds = ticks * Double(base.numer) / Double(max(1, base.denom))
             let traffic = traffic.withLock { $0 }
             return Usage(processorTime: .seconds(nanoseconds / 1e9), written: Int64(clamping: info.ri_logical_writes),
-                         taken: traffic.taken, printed: traffic.printed)
+                         read: Int64(clamping: info.ri_diskio_bytesread), taken: traffic.taken, printed: traffic.printed)
         }
 
         /// Sends the files until all are sent or the program stops reading. Blocks its thread, which
