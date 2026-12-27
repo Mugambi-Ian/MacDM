@@ -61,3 +61,24 @@ private func processed(_ name: String, in folder: URL, bytes: Int64, startedAt: 
     try await h.queue.start()
     await h.expectActive([size.id, older.id, saved.id, taken.id])
 }
+
+/// The disk came back before the engine reported it gone, so no further event says so.
+@Test func resumeLiftsAHoldForAMissingVolume() async throws {
+    let rig = try await Rig()
+    let id = await rig.add()[0]
+    await rig.expectActive([id])
+    await rig.enginePause(id, .volumeUnavailable)
+    await rig.expectStatus(id, .waiting)
+    await rig.queue.resume([id])
+    await rig.expectActive([id])
+}
+
+@Test func aVolumeThatIsBackNeedsNoFurtherEvent() async throws {
+    let rig = try await Rig()
+    let id = await rig.add()[0]
+    await rig.expectActive([id])
+    await rig.enginePause(id, .volumeUnavailable)
+    await rig.expectStatus(id, .waiting)
+    await rig.advance(31)
+    await rig.expectActive([id])
+}

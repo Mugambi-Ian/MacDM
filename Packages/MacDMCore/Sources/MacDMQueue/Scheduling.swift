@@ -25,7 +25,8 @@ extension QueueController {
 
     /// Why a job the engine paused by itself still waits.
     private func holdReason(_ id: Job.ID) -> WaitReason? {
-        diskHolds[id] == .volumeUnavailable ? .volumeUnavailable : engineHolds[id]
+        guard let hold = engineHolds[id] else { return nil }
+        return diskHolds[id] == .volumeUnavailable ? .volumeUnavailable : hold
     }
 
     /// The limits in force now (spec/04 section 4). Every limit is computed here.
