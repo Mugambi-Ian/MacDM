@@ -17,6 +17,15 @@ that needs one failed every plain `http` download. The engine now answers a `407
 only over `http`, only to addresses that asked, and never to one on the bypass list. Setting the header
 for `https` too would have shown the password to the server; there the system's own challenge is used.
 
+## Settings have several writers
+
+`SettingsStoring.update { }` changes what is stored in one step and is the only way to save; `save` is
+gone. `AppModel.updateSettings` applies a change to its own copy at once, then to the stored settings, in
+order, and takes over the stored result. An import applies HyperDM's values to the settings as they are
+at that moment, not as they were at the preview, so the public `ImportPlan.settings` is for display only.
+A change made by another writer shows in the app at its next settings change or launch; wiring the feeds
+should connect `FeedsModel.feedsDidChange` to refresh the model's copy.
+
 ## Decisions
 
 - An imported speed limit stays switched off, and the report says so.

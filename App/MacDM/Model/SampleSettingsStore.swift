@@ -8,5 +8,8 @@ actor SampleSettingsStore: SettingsStoring {
     init(_ value: Settings) { self.value = value }
 
     func load() async throws -> Settings { value }
-    func save(_ settings: Settings) async { value = settings }
+    func update(_ change: @Sendable (inout Settings) -> Void) async throws -> Settings {
+        change(&value)
+        return value
+    }
 }

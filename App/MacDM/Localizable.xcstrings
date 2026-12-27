@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The settings could not be saved. %@" : {
+
+    },
     "%@ complete in %lld segments" : {
       "localizations" : {
         "en" : {

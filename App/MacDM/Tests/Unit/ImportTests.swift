@@ -218,9 +218,7 @@ struct ImportTests {
             return
         }
         await session.load()
-        var imported = await fixture.stored()
-        imported.maxRunningJobs = 7
-        await fixture.model.services.settings.save(imported)
+        _ = try? await fixture.model.services.settings.update { $0.maxRunningJobs = 7 }
         await session.commit()
         #expect(fixture.model.settings.maxRunningJobs == 7)
         #expect(!fixture.model.settings.offerHyperDMImport)

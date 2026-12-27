@@ -213,7 +213,7 @@ and are noted in `docs/contract-changes.md`.
 |---|---|---|
 | CaptureServer.swift | actor | `CaptureServer` |
 | CaptureServer.swift | enum | `CaptureServerError` |
-| CaptureRules.swift | enum | `CaptureRules` (`matches(fileName:extensions:)`, the shared capture rule incl. numbered archive volumes) |
+| CaptureRules.swift | enum | `CaptureRules` (`matches(fileName:extensions:)`, the shared capture rule incl. numbered archive volumes; `isListed(host:in:)`, site lists covering subdomains) |
 | ClipboardRules.swift | struct | `ClipboardOffer` |
 | ClipboardRules.swift | struct | `ClipboardRules` |
 

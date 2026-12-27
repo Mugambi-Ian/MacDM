@@ -1,0 +1,949 @@
+import Foundation
+import MacDMModels
+
+/// What sessions share. Made once by `TorrentClient`.
+struct TorrentServices: Sendable {
+    let time: TimeSource
+    let files: TorrentFiles
+    let budget: ConnectionBudget
+    let connector: any StreamConnecting
+    let tracker: any TrackerAnnouncing
+    /// Opens the listener if needed.
+    let preparePort: @Sendable () async -> PortStatus
+    let port: @Sendable () -> PortStatus
+    let isPathInUse: @Sendable (_ path: String, _ job: Job.ID) -> Bool
+    let extensions: [@Sendable () -> any PeerExtension]
+    let metadataFetcher: (@Sendable () -> any MetadataFetching)?
+    let peerSources: [any PeerSourcing]
+}
+
+/// One active torrent: its peers, its pieces, its trackers (spec/13). All state is confined to one
+/// serial queue; disk and hash work happens elsewhere and posts its results back here.
+actor TorrentSession: QueueActor {
+    static let tickInterval = Duration.milliseconds(250)
+    static let checkpointInterval = Duration.seconds(5)
+    /// How long the trackers get to hear `stopped`.
+    static let farewellLimit = Duration.seconds(3)
+    static let lingerLimit = Duration.seconds(5)
+    /// Requests a peer may have waiting with us; told to peers in the extension handshake.
+    static let advertisedQueue = 250
+    static let maximumStrikes = 3
+
+    enum Phase { case preparing, metadata, checking, downloading, finishing, seeding, draining, stopping }
+
+    enum End {
+        case pause
+        case enginePause(PauseReason)
+        case cancel(deleteFiles: Bool)
+        case fail(EngineError)
+        case seedingDone(SeedingState.StopReason)
+    }
+
+    nonisolated let queue = DispatchSerialQueue(label: "local.macdm.torrent.session")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    nonisolated let job: Job
+    nonisolated let infoHash: InfoHash
+    let services: TorrentServices
+    let peerID: PeerID
+    let capabilities: PeerCapabilities
+    var limits: SessionLimits
+    var settingsSeedPolicy: SeedPolicy
+    let strategy: any PieceSelecting
+    private let trustsResume: Bool
+    /// Everything is saved and closed, and the trackers know.
+    private let onEnd: @Sendable (TorrentSession) -> Void
+    /// The last event has been sent; only the trackers are still to be told.
+    private let onStop: @Sendable () -> Void
+
+    // MARK: State
+
+    private(set) var phase = Phase.preparing
+    private var output: AsyncStream<JobEvent>.Continuation?
+    private var checkFraction = 0.0
+    /// The record on disk must keep asking for a check until one has run to its end.
+    private var isCheckUnfinished = false
+    var content: TorrentContent?
+    /// Changes when the pieces are checked again: results of older work are ignored.
+    var epoch = 0
+    var schedule: TrackerSchedule
+    private let trackerKey = UInt32.random(in: .min ... .max)
+    private var announces: [Int: Task<Void, Never>] = [:]
+    private var announceCounter = 0
+
+    var peers: [SourceID: Peer] = [:]
+    var known: [PeerAddress: KnownPeer] = [:]
+    var nextSourceID = 0
+    var strikes: [PeerAddress: Int] = [:]
+    var banned: Set<PeerAddress> = []
+    var selfAddresses: Set<PeerAddress> = []
+    /// Who sent which block of pieces that failed, until the right bytes show who lied.
+    var suspects: [Int: [Suspect]] = [:]
+    /// Blocks can be judged after their sender has left.
+    var identities: [SourceID: PeerIdentity] = [:]
+    var choker = Choker()
+    var nextChoke = Duration.zero
+    private var nextInterestCheck = Duration.zero
+    private var nextCheckpoint = Duration.zero
+    private var isSaving = false
+
+    var handlers: [any PeerExtension] = []
+    private(set) var host: ExtensionHost?
+    private var activeSources: [any PeerSourcing] = []
+
+    var downloadMeter = RateMeter()
+    var uploadMeter = RateMeter()
+    /// Payload moved since this session started, for trackers.
+    var sessionDownloaded: Int64 = 0
+    var sessionUploaded: Int64 = 0
+    /// Totals over the life of the job.
+    var uploaded: Int64
+    var downloaded: Int64
+    private var startedAt: Duration = .zero
+
+    private var seedPolicy: SeedPolicy?
+    private var seedingAllowed = true
+    private var seedingSince: Date?
+    private var seedingState: SeedingState
+    private var seededSeconds = 0.0
+    private var lastTick: Duration?
+    /// The files moved after `finished`, and nobody has said where yet.
+    private var awaitsNewPath = false
+    private var isAttached = true
+    private var drainDeadline: Duration?
+
+    private var ticker: Task<Void, Never>?
+    private var isStopping = false
+    private var hasEnded = false
+    private var endWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(job: Job, infoHash: InfoHash, resume: Bool, services: TorrentServices, limits: SessionLimits, seedPolicy: SeedPolicy,
+         capabilities: PeerCapabilities, strategy: any PieceSelecting, output: AsyncStream<JobEvent>.Continuation,
+         onEnd: @escaping @Sendable (TorrentSession) -> Void, onStop: @escaping @Sendable () -> Void) {
+        self.job = job
+        self.infoHash = infoHash
+        self.services = services
+        self.limits = limits
+        self.capabilities = capabilities
+        self.strategy = strategy
+        self.output = output
+        self.onEnd = onEnd
+        self.onStop = onStop
+        trustsResume = resume
+        settingsSeedPolicy = seedPolicy
+        peerID = .random()
+        schedule = TrackerSchedule(job.torrent?.trackers ?? [])
+        self.seedPolicy = job.torrent?.seedPolicy
+        seedingState = job.torrent?.seeding ?? .notStarted
+        uploaded = max(0, job.torrent?.uploadedBytes ?? 0)
+        downloaded = max(0, job.torrent?.downloadedBytes ?? 0)
+    }
+
+    var now: Duration { services.time.now() }
+    var isComplete: Bool { content?.isFinished ?? false }
+    /// Peers are welcome.
+    var isNetworking: Bool { [.metadata, .downloading, .finishing, .seeding].contains(phase) }
+
+    func emit(_ event: JobEvent) { output?.yield(event) }
+
+    /// Runs `body` on this session after a delay, unless the session is gone.
+    func after(_ delay: Duration, _ body: @escaping @Sendable (isolated TorrentSession) -> Void) {
+        Task { [weak self, time = services.time] in
+            guard (try? await time.sleep(delay)) != nil else { return }
+            self?.post(body)
+        }
+    }
+
+    // MARK: Starting
+
+    func run() async {
+        guard !isStopping else { return }
+        startedAt = now
+        ticker = Task { [weak self, time = services.time] in
+            while !Task.isCancelled {
+                guard (try? await time.sleep(Self.tickInterval)) != nil, let self else { return }
+                await self.tick()
+            }
+        }
+        do {
+            guard let metainfo = try await loadMetainfo() else { return await fetchMetadata() }
+            try await open(metainfo)
+        } catch let error as EngineError {
+            await end(.fail(error))
+        } catch let error as StorageError {
+            await end(self.end(for: error))
+        } catch {
+            await end(.fail(.invalidTorrent("\(type(of: error))")))
+        }
+    }
+
+    /// nil for a magnet link whose metadata has not been fetched yet.
+    private func loadMetainfo() async throws -> Metainfo? {
+        let files = services.files
+        let hash = infoHash
+        let source = job.primaryURL
+        let stored = await Self.offQueue { () -> Data? in
+            files.loadMetainfo(hash)
+                ?? source.flatMap { $0.isFileURL ? TorrentFiles.read($0, limit: BencodeDecoder.metainfoLimit) : nil }
+        }
+        guard let stored else {
+            if source?.scheme?.lowercased() == "magnet" { return nil }
+            throw EngineError.invalidTorrent("The stored torrent file is missing.")
+        }
+        let metainfo = try Metainfo(torrentFile: stored)
+        guard metainfo.infoHash == hash else { throw EngineError.invalidTorrent("The stored torrent file belongs to another torrent.") }
+        return metainfo
+    }
+
+    private nonisolated static func offQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            HashQueue.shared.async { continuation.resume(returning: work()) }
+        }
+    }
+
+    private func fetchMetadata() async {
+        guard !isStopping else { return }
+        guard let fetcher = services.metadataFetcher?() else {
+            emit(.warning(.media("Getting torrent information from other peers is not available yet.")))
+            return await end(.fail(.metadataTimeout))
+        }
+        if let uri = job.torrent?.magnet ?? job.primaryURL?.absoluteString, let link = try? MagnetLink(uri) {
+            schedule.merge(link.trackers, now: now)
+            addPeers(link.peers, .magnet)
+        }
+        _ = await services.preparePort()
+        guard !isStopping else { return }
+        phase = .metadata
+        startHandlers(with: fetcher)
+        startPeerSources()
+    }
+
+    private func startHandlers(with fetcher: (any MetadataFetching)?) {
+        let host = ExtensionHost(self)
+        self.host = host
+        // The fetcher also answers other peers once the metadata is there, so it is always present.
+        handlers = (fetcher ?? services.metadataFetcher?()).map { [$0] } ?? []
+        handlers += services.extensions.map { $0() }
+        fetcher?.begin(infoHash, host)
+    }
+
+    private func startPeerSources() {
+        guard content?.metainfo.isPrivate != true, activeSources.isEmpty else { return }
+        activeSources = services.peerSources
+        for source in activeSources {
+            source.start(infoHash, port: services.port().announced) { [weak self, kind = source.kind] found in
+                self?.post { $0.addPeers(found, kind) }
+            }
+        }
+    }
+
+    /// Called through `ExtensionHost`.
+    func metadataArrived(_ rawInfo: Data) -> Bool {
+        guard infoHash.wireHashes.contains(Digest20(sha1: rawInfo)) else { return false }
+        guard phase == .metadata else { return true }
+        phase = .preparing
+        let trackers = schedule.addresses
+        let webSeeds = job.torrent?.webSeeds ?? []
+        Task {
+            do {
+                let metainfo = try Metainfo(rawInfo: rawInfo, trackers: trackers, webSeeds: webSeeds)
+                let (files, hash) = (services.files, infoHash)
+                let isSaved = await Self.offQueue { (try? files.saveMetainfo(metainfo.torrentFile(), for: hash)) != nil }
+                guard isSaved else { return await end(.fail(.diskError(errno: EIO))) }
+                if metainfo.isPrivate {
+                    // Learned only now: stop everything a private torrent must not use.
+                    for source in activeSources { source.stop(infoHash) }
+                    activeSources = []
+                    handlers.removeAll(where: \.isForbiddenForPrivateTorrents)
+                }
+                try await open(metainfo)
+            } catch let error as EngineError {
+                await end(.fail(error))
+            } catch let error as StorageError {
+                await end(end(for: error))
+            } catch {
+                await end(.fail(.metadataTimeout))
+            }
+        }
+        return true
+    }
+
+    /// Prepares the files, checks them if needed, and goes on the network.
+    private func open(_ metainfo: Metainfo) async throws {
+        guard !isStopping else { return }
+        let isSeedingJob = job.status == .completed
+        let files = services.files
+        let hash = infoHash
+        let resume = trustsResume ? await Self.offQueue { files.loadResume(hash) } : nil
+        if let resume {
+            uploaded = max(uploaded, resume.uploaded)
+            downloaded = max(downloaded, resume.downloaded)
+            seededSeconds = max(0, resume.seededSeconds)
+            addPeers(resume.peers.prefix(TorrentResume.maximumPeers).compactMap { PeerAddress($0) }, .resume)
+        }
+        schedule.merge(metainfo.trackers, now: now)
+
+        let selection = TorrentContent.selection(metainfo, saved: job.torrent?.files)
+        guard selection.contains(where: \.wanted) else { throw EngineError.invalidTorrent("No file is selected.") }
+        let wanted = TorrentContent.wanted(metainfo, selection)
+
+        var directory = job.destinationDirectory
+        let root: String
+        if isSeedingJob {
+            guard let final = job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
+            let url = URL(filePath: final, directoryHint: .notDirectory)
+            directory = url.deletingLastPathComponent().path(percentEncoded: false)
+            root = url.lastPathComponent
+        } else {
+            root = try await partName(metainfo, resume)
+        }
+        var layout = FileLayout(directory: directory, root: root, metainfo: metainfo, wanted: wanted)
+        if layout.directory.count > 1, layout.directory.hasSuffix("/") { layout.directory.removeLast() }
+        let storage = TorrentStorage(geometry: PieceGeometry(metainfo), layout: layout, isWritable: !isSeedingJob)
+        let present: [Bool]
+        do {
+            present = try await storage.prepare()
+        } catch {
+            if error.isMissing, error.path.isEmpty {
+                throw isSeedingJob ? EngineError.filesMissing : EngineError.destinationMissing(path: directory)
+            }
+            if isSeedingJob, error.isMissing { throw EngineError.filesMissing }
+            throw error
+        }
+        if isSeedingJob, zip(wanted, present).contains(where: { $0 && !$1 }) { throw EngineError.filesMissing }
+        guard !isStopping else { return await storage.closeFiles() }
+        content = TorrentContent(metainfo: metainfo, files: selection, storage: storage, path: layout.rootPath,
+                                 isFinished: isSeedingJob, strategy: strategy)
+
+        // Trust the record only as far as the files it speaks of are there.
+        var verified: Bitfield?
+        if let resume, !resume.needsCheck, resume.path == layout.rootPath || isSeedingJob,
+           let pieces = Bitfield(count: metainfo.pieceCount, wire: resume.pieces) {
+            verified = pieces
+        }
+        if let trusted = verified {
+            let usable = Self.dropMissing(trusted, PieceGeometry(metainfo), present)
+            content?.setVerified(usable, strategy: strategy)
+        } else if zip(metainfo.files, present).contains(where: { !$0.isPadding && $1 }) {
+            try await check(present)
+        }
+        guard !isStopping, let content else { return }
+
+        if !isSeedingJob {
+            let needed = content.wantedTotal - content.received
+            if let available = await storage.availableBytes(), needed > available {
+                throw EngineError.insufficientDiskSpace(needed: needed, available: available)
+            }
+        }
+        emit(.metadata(state()))
+        if isSeedingJob {
+            guard content.picker.isComplete else { throw EngineError.filesMissing }
+            if isPolicyMet { return await end(.seedingDone(.policyMet)) }
+            beginSeeding()
+        }
+        await startNetworking()
+    }
+
+    private static func dropMissing(_ pieces: Bitfield, _ geometry: PieceGeometry, _ present: [Bool]) -> Bitfield {
+        var result = pieces
+        for (index, isPresent) in present.enumerated() where !isPresent {
+            for piece in geometry.pieces(ofFile: index).map(Array.init) ?? [] { result[piece] = false }
+        }
+        return result
+    }
+
+    /// The name of the partial file or folder. Another torrent with the same name gets another one.
+    private func partName(_ metainfo: Metainfo, _ resume: TorrentResume?) async throws -> String {
+        let directory = job.destinationDirectory.hasSuffix("/") ? String(job.destinationDirectory.dropLast()) : job.destinationDirectory
+        if let resume, !resume.isComplete, resume.path.hasPrefix(directory + "/"), resume.path.hasSuffix(FileName.partSuffix),
+           !resume.path.dropFirst(directory.count + 1).contains("/") {
+            return String(resume.path.dropFirst(directory.count + 1))
+        }
+        let files = services.files
+        let others = await Self.offQueue { Set(files.allResumes().filter { !$0.isComplete }.map { [$0.infoHash, $0.path] }) }
+        let name = finalName(metainfo)
+        for attempt in 0..<1_000 {
+            let candidate = FileName.partFileName(for: name, attempt: attempt)
+            let path = directory + "/" + candidate
+            if !others.contains(where: { $0[0] != infoHash.hex && $0[1] == path }), !services.isPathInUse(path, job.id) { return candidate }
+        }
+        throw EngineError.permissionDenied(path: directory)
+    }
+
+    private func finalName(_ metainfo: Metainfo) -> String { job.explicitName ? FileName.sanitise(job.name) : metainfo.name }
+
+    /// For the client: where this session keeps its files.
+    var partialPath: String? { content?.path }
+
+    // MARK: Checking files
+
+    /// Hashes every piece whose files are there. Fills in `content`.
+    private func check(_ present: [Bool]) async throws {
+        guard let content else { return }
+        let previous = phase
+        phase = .checking
+        checkFraction = 0
+        isCheckUnfinished = true
+        epoch += 1
+        let (geometry, storage, verifier) = (content.geometry, content.storage, content.verifier)
+        let candidates = Self.dropMissing(Bitfield(count: geometry.pieceCount, filled: true), geometry, present).indexes
+        var verified = Bitfield(count: geometry.pieceCount)
+        // Several at once, but not more than 32 MiB in memory.
+        let width = min(8, max(1, Int(32 * 1024 * 1024 / geometry.pieceLength)))
+        var done = 0
+
+        try await withThrowingTaskGroup(of: (Int, Bool).self) { group in
+            func add(_ piece: Int) {
+                group.addTask {
+                    let data: Data
+                    do { data = try await storage.read(piece: piece, offset: 0, length: geometry.size(of: piece)) } catch let error as StorageError {
+                        if error.isMissing { return (piece, false) }
+                        throw error
+                    }
+                    return (piece, await Self.offQueue { verifier.isValid(piece: piece, [data]) })
+                }
+            }
+            var next = candidates.makeIterator()
+            for _ in 0..<width { if let piece = next.next() { add(piece) } }
+            while let (piece, isValid) = try await group.next() {
+                verified[piece] = isValid
+                done += 1
+                checkFraction = Double(done) / Double(max(candidates.count, 1))
+                if isStopping {
+                    group.cancelAll()
+                    return
+                }
+                if let piece = next.next() { add(piece) }
+            }
+        }
+        guard !isStopping else { return }
+        phase = previous
+        isCheckUnfinished = false
+        self.content?.setVerified(verified, strategy: strategy)
+        await save()
+    }
+
+    /// "Check Files": verifies everything again. Peers come back afterwards.
+    func recheck() async {
+        guard let content, [.downloading, .seeding].contains(phase) else { return }
+        phase = .checking
+        checkFraction = 0
+        isCheckUnfinished = true
+        epoch += 1
+        suspects = [:]
+        disconnectAll()
+        // If this is interrupted, the next start must begin it again.
+        await save(needsCheck: true)
+        do {
+            let storage = content.storage
+            let present = try await storage.prepare()
+            guard !isStopping else { return }
+            try await check(present)
+            guard !isStopping, let checked = self.content else { return }
+            if checked.isFinished {
+                guard checked.picker.isComplete else { return await end(.seedingDone(.filesMissing)) }
+                phase = .seeding
+            } else {
+                phase = .downloading
+                if checked.picker.isComplete { return finishDownload() }
+            }
+            for address in known.keys where known[address]?.connection == nil { known[address]?.nextAttempt = .zero }
+        } catch let error as StorageError {
+            await end(checkedEnd(for: error))
+        } catch {
+            await end(.fail(.diskError(errno: EIO)))
+        }
+    }
+
+    // MARK: Running
+
+    private func startNetworking() async {
+        _ = await services.preparePort()
+        guard !isStopping, let content else { return }
+        phase = content.isFinished ? .seeding : .downloading
+        nextCheckpoint = now + Self.checkpointInterval
+        if handlers.isEmpty { startHandlers(with: nil) }
+        if content.metainfo.isPrivate { handlers.removeAll(where: \.isForbiddenForPrivateTorrents) }
+        startPeerSources()
+        for peer in peers.values where peer.isReady { adoptEarlyState(of: peer) }
+        if !content.isFinished, content.picker.isComplete { return finishDownload() }
+        tick()
+    }
+
+    private func tick() {
+        let now = now
+        let elapsed = lastTick.map { (now - $0).seconds } ?? 0
+        lastTick = now
+        downloadMeter.update(now: now)
+        uploadMeter.update(now: now)
+        if phase == .draining {
+            if peers.isEmpty || drainDeadline.map({ now >= $0 }) ?? true { Task { await self.end(.seedingDone(.policyMet)) } }
+            return
+        }
+        guard isNetworking else {
+            if phase == .checking { emitProgress() }
+            return
+        }
+        maintainPeers(now)
+        if now >= nextInterestCheck {
+            nextInterestCheck = now + .seconds(1)
+            for peer in peers.values where peer.isReady { updateInterest(peer) }
+        }
+        if now >= nextChoke { rechoke(now) }
+        for peer in peers.values where peer.isReady { requestMore(peer) }
+        announceDue(now)
+        connectMore(now)
+        if let host { for handler in handlers { handler.tick(now, host) } }
+        if phase == .seeding {
+            seededSeconds += elapsed
+            if isPolicyMet { return drain() }
+        }
+        if now >= nextCheckpoint, content != nil {
+            nextCheckpoint = now + Self.checkpointInterval
+            if !isSaving {
+                isSaving = true
+                Task {
+                    await self.save()
+                    self.isSaving = false
+                }
+            }
+        }
+        emitProgress()
+    }
+
+    private func emitProgress() {
+        guard output != nil else { return }
+        let received = content?.received ?? 0
+        let total = content?.wantedTotal
+        let rate = downloadMeter.bytesPerSecond
+        let eta: Duration? = if let total, rate > 0, phase == .downloading, now - startedAt >= .seconds(3) {
+            .seconds(Double(total - received) / rate)
+        } else { nil }
+        let rows = schedule.rows(now)
+        var sources = rows.enumerated().map { index, row in
+            SourceStatus(index: index, host: row.host, state: row.sourceState)
+        }
+        for (kind, name) in [(PeerOrigin.dht, "DHT"), (.exchange, "Peer exchange")] {
+            let count = connected(from: kind)
+            if count > 0 { sources.append(SourceStatus(index: sources.count, host: name, state: .ok, connections: count)) }
+        }
+        emit(.progress(JobProgress(
+            jobID: job.id, received: received, total: total, bytesPerSecond: rate, eta: eta,
+            connectionsActive: peers.values.count(where: \.isReady), connectionsTarget: limits.maximumPeers,
+            segments: phase == .seeding ? [] : content?.pieceRuns() ?? [], sources: sources,
+            limiterActive: limits.download.contains { ($0 as? TokenBucket)?.isLimited ?? true })))
+    }
+
+    private func connected(from origin: PeerOrigin) -> Int {
+        known.values.count { $0.origin == origin && $0.connection != nil }
+    }
+
+    func snapshot() -> TorrentProgress {
+        let ready = peers.values.filter(\.isReady).sorted { $0.id < $1.id }
+        let wanted = content?.wantedTotal ?? 0
+        let phase: TorrentProgress.Phase = switch phase {
+        case .metadata: .gettingMetadata
+        case .preparing: content == nil && job.torrent?.metadataComplete == false ? .gettingMetadata : .checking(0)
+        case .checking: .checking(checkFraction)
+        case .downloading, .finishing: .downloading
+        case .seeding: .seeding
+        case .draining, .stopping: .stopping
+        }
+        return TorrentProgress(
+            jobID: job.id, phase: phase, downloadedBytes: downloaded, uploadedBytes: uploaded,
+            ratio: wanted > 0 ? Double(uploaded) / Double(wanted) : 0,
+            downloadBytesPerSecond: downloadMeter.bytesPerSecond, uploadBytesPerSecond: uploadMeter.bytesPerSecond,
+            peersConnected: ready.count, seedsConnected: ready.count(where: \.isSeed), peersKnown: known.count,
+            availability: (content?.picker.distributedCopies() ?? 0) + (content?.picker.verified.isComplete == true ? 1 : 0),
+            files: content?.fileProgress ?? [], trackers: schedule.rows(now), peersFromDHT: connected(from: .dht),
+            peersFromExchange: connected(from: .exchange), peers: ready.map { $0.row(optimistic: choker.optimistic) })
+    }
+
+    func state() -> TorrentState {
+        var state = content?.metainfo.state(magnet: job.torrent?.magnet)
+            ?? job.torrent ?? TorrentState(infoHash: infoHash.hex, metadataComplete: false)
+        if let content { state.files = content.files }
+        state.trackers = schedule.addresses
+        state.uploadedBytes = uploaded
+        state.downloadedBytes = downloaded
+        state.seedPolicy = seedPolicy
+        state.seeding = seedingState
+        return state
+    }
+
+    // MARK: Trackers
+
+    private func announceDue(_ now: Duration) {
+        for announce in schedule.due(now) {
+            announceCounter += 1
+            let id = announceCounter
+            let request = announceRequest(announce.event)
+            announces[id] = Task { [weak self, tracker = services.tracker] in
+                let result: Result<AnnounceResponse, any Error>
+                do { result = .success(try await tracker.announce(request, to: announce.address)) } catch { result = .failure(error) }
+                self?.post { $0.announced(id, announce, result) }
+            }
+        }
+    }
+
+    private func announced(_ id: Int, _ announce: TrackerSchedule.Announce, _ result: Result<AnnounceResponse, any Error>) {
+        guard announces.removeValue(forKey: id) != nil, !isStopping else { return }
+        switch result {
+        case .success(let response):
+            schedule.succeeded(announce, response, now: now)
+            addPeers(response.peers, .tracker)
+            connectMore(now)
+        case .failure(let error):
+            schedule.failed(announce, (error as? TrackerError)?.message ?? "The tracker could not be reached.", now: now)
+        }
+    }
+
+    private func announceRequest(_ event: AnnounceEvent) -> AnnounceRequest {
+        // Without metadata the size is unknown; anything but 0, which would mean a seed.
+        let left = content.map { $0.isFinished ? 0 : max(0, $0.wantedTotal - $0.received) } ?? 1
+        return AnnounceRequest(infoHash: infoHash.wire, peerID: peerID, port: services.port().announced, uploaded: sessionUploaded,
+                               downloaded: sessionDownloaded, left: left, event: event, key: trackerKey,
+                               wanted: event == .stopped ? 0 : 80)
+    }
+
+    func reannounce() {
+        guard isNetworking else { return }
+        schedule.announceSoon(now)
+        for address in known.keys where known[address]?.connection == nil { known[address]?.nextAttempt = .zero }
+    }
+
+    /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds.
+    private func sayGoodbye() async {
+        let farewells = schedule.stop().map { $0.map { ($0.address, announceRequest($0.event)) } }
+        guard !farewells.isEmpty else { return }
+        await services.time.limit(Self.farewellLimit) { [tracker = services.tracker] in
+            await withTaskGroup(of: Void.self) { group in
+                for messages in farewells {
+                    group.addTask {
+                        for (address, request) in messages { _ = try? await tracker.announce(request, to: address) }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Completion and seeding
+
+    /// Every wanted piece is on disk and right.
+    func finishDownload() {
+        guard phase == .downloading, let content else { return }
+        phase = .finishing
+        let storage = content.storage
+        let name = finalName(content.metainfo)
+        Task {
+            do {
+                let path = try await storage.finish(name: name, magnet: "magnet:?xt=urn:btih:\(infoHash.hex)")
+                await finished(path)
+            } catch let error as StorageError {
+                await end(end(for: error))
+            }
+        }
+    }
+
+    private func finished(_ path: String) async {
+        guard !isStopping, content != nil else { return }
+        content?.path = path
+        content?.isFinished = true
+        schedule.downloadCompleted(now)
+        let bytes = content?.wantedTotal ?? 0
+        let elapsed = (now - startedAt).seconds
+        let willSeed = seedingAllowed && !isPolicyMet
+        if willSeed { beginSeeding() } else { seedingState = .stopped(seedingAllowed ? .policyMet : .byOwner) }
+        await save()
+        guard !isStopping else { return }
+        emit(.metadata(state()))
+        emit(.finished(FinishedDownload(jobID: job.id, partPath: path, bytes: bytes,
+                                        averageBytesPerSecond: elapsed > 0 ? Double(sessionDownloaded) / elapsed : 0)))
+        output?.finish()
+        output = nil
+        isAttached = false
+        guard willSeed else {
+            if case .stopped(let reason) = seedingState { await end(.seedingDone(reason)) }
+            return
+        }
+        phase = .seeding
+        for peer in Array(peers.values) where peer.isSeed { disconnect(peer, .useless) }
+        rechoke(now)
+    }
+
+    private func beginSeeding() {
+        let since = Date.now.roundedToMilliseconds
+        seedingState = .active(since: since)
+    }
+
+    private var isPolicyMet: Bool {
+        guard let content else { return false }
+        return switch seedPolicy ?? settingsSeedPolicy {
+        case .stopWhenComplete: true
+        case .untilRatio(let ratio): Double(uploaded) >= ratio * Double(content.wantedTotal)
+        case .untilMinutes(let minutes): seededSeconds >= Double(minutes) * 60
+        case .forever: false
+        }
+    }
+
+    /// The goal is reached: lets what was sent arrive before the connections close.
+    private func drain() {
+        phase = .draining
+        drainDeadline = now + Self.lingerLimit
+        for peer in Array(peers.values) {
+            guard peer.isReady else {
+                disconnect(peer, .useless)
+                continue
+            }
+            peer.uploads = []
+            peer.amChoking = true
+            flush(peer)
+            peer.stream.finishWriting()
+        }
+    }
+
+    /// The job was started again after post-processing: its files may be elsewhere now.
+    /// False when this session is not one that seeds, or is ending.
+    func attach(_ job: Job, _ output: AsyncStream<JobEvent>.Continuation) async -> Bool {
+        guard phase == .seeding, !isAttached, job.status == .completed, let path = job.finalPath, let content else { return false }
+        isAttached = true
+        self.output = output
+        if path != content.path || awaitsNewPath {
+            let url = URL(filePath: path, directoryHint: .notDirectory)
+            let layout = FileLayout(directory: url.deletingLastPathComponent().path(percentEncoded: false), root: url.lastPathComponent,
+                                    metainfo: content.metainfo, wanted: TorrentContent.wanted(content.metainfo, content.files))
+            let storage = TorrentStorage(geometry: content.geometry, layout: layout, isWritable: false)
+            let wanted = TorrentContent.wanted(content.metainfo, content.files)
+            guard let present = try? await storage.prepare(), !zip(wanted, present).contains(where: { $0 && !$1 }) else {
+                await end(.seedingDone(.filesMissing))
+                return true
+            }
+            guard !isStopping else { return true }
+            self.content?.storage = storage
+            self.content?.path = path
+            awaitsNewPath = false
+            await content.storage.closeFiles()
+        }
+        emit(.metadata(state()))
+        return true
+    }
+
+    /// The job as the client knows it now. For matching a restart with a session.
+    var canAttach: Bool { phase == .seeding && !isAttached }
+
+    func setSeeding(_ active: Bool) async {
+        seedingAllowed = active
+        if !active, phase == .seeding { await end(.seedingDone(.byOwner)) }
+    }
+
+    /// Reading for an upload failed.
+    func uploadFailed(_ error: StorageError) {
+        guard phase == .seeding else {
+            if phase == .downloading { Task { await self.end(self.end(for: error)) } }
+            return
+        }
+        // Between `finished` and `attach`, post-processing may be moving the files.
+        guard isAttached else {
+            awaitsNewPath = true
+            return
+        }
+        Task { await self.end(.seedingDone(.filesMissing)) }
+    }
+
+    // MARK: Selection
+
+    func select(_ files: [TorrentFile]) async {
+        guard var content, !content.isFinished, [.downloading, .checking].contains(phase), files.count == content.files.count,
+              files.contains(where: \.wanted)
+        else { return }
+        var selection = content.files
+        for index in selection.indices {
+            selection[index].wanted = files[index].wanted
+            selection[index].priority = min(max(files[index].priority, -1), 1)
+        }
+        let dropped = content.select(selection)
+        self.content = content
+        for peer in peers.values {
+            for block in Array(peer.requests.keys) where dropped.contains(block.piece) {
+                peer.drop(block)
+                send(.cancel(block), to: peer)
+            }
+        }
+        do {
+            try await content.storage.setWanted(TorrentContent.wanted(content.metainfo, selection), keeping: content.completeFiles)
+        } catch {
+            return await end(end(for: error))
+        }
+        guard !isStopping, phase == .downloading else { return }
+        emit(.metadata(state()))
+        for peer in peers.values where peer.isReady { updateInterest(peer) }
+        if self.content?.picker.isComplete == true { finishDownload() }
+    }
+
+    // MARK: Settings
+
+    func apply(_ limits: SessionLimits, seedPolicy: SeedPolicy) {
+        self.limits = limits
+        settingsSeedPolicy = seedPolicy
+        let excess = peers.count - limits.maximumPeers
+        if excess > 0 { for peer in peers.values.sorted(by: { $0.downloaded < $1.downloaded }).prefix(excess) { disconnect(peer, .useless) } }
+        if isNetworking { rechoke(now) }
+    }
+
+    func warn(_ error: EngineError) { emit(.warning(.media(error.message()))) }
+
+    // MARK: Saving
+
+    /// Files first, then the record, so that it never promises pieces a crash could lose.
+    private func save(needsCheck: Bool = false) async {
+        guard let content else { return }
+        var addresses = known.filter { $0.value.hasConnected }.map(\.key)
+        addresses += known.filter { !$0.value.hasConnected && $0.value.failures == 0 }.map(\.key)
+        let resume = TorrentResume(
+            infoHash: infoHash.hex, jobID: job.id, pieces: content.picker.verified.data, needsCheck: needsCheck, path: content.path,
+            isComplete: content.isFinished, files: content.files.map { TorrentResume.File(wanted: $0.wanted, priority: $0.priority) },
+            uploaded: uploaded, downloaded: downloaded, seededSeconds: seededSeconds,
+            peers: addresses.prefix(TorrentResume.maximumPeers).map(\.description))
+        let error = await content.storage.checkpoint(resume, for: infoHash, in: services.files)
+        if let error, !isStopping { await end(end(for: error)) }
+    }
+
+    // MARK: Ending
+
+    /// What a disk error means for the job.
+    private func end(for error: StorageError) -> End {
+        if error.isObstructed { return .fail(.unsafePath) }
+        if error.isFull {
+            let needed = content.map { $0.wantedTotal - $0.received } ?? 0
+            return .enginePause(.diskFull(needed: needed, available: 0))
+        }
+        if error.isMissing { return .fail(.filesMissing) }
+        if error.code == EACCES || error.code == EPERM || error.code == EROFS {
+            return .fail(.permissionDenied(path: job.destinationDirectory))
+        }
+        return .fail(.diskError(errno: error.code))
+    }
+
+    private func checkedEnd(for error: StorageError) -> End {
+        isComplete && error.isMissing ? .seedingDone(.filesMissing) : end(for: error)
+    }
+
+    func diskFailed(_ error: StorageError) { Task { await self.end(self.end(for: error)) } }
+
+    /// Winds everything down. Returns when the trackers know, or after about 3 seconds. A second
+    /// call waits for the first.
+    func end(_ end: End) async {
+        guard !isStopping else { return await ended() }
+        isStopping = true
+        phase = .stopping
+        ticker?.cancel()
+        for task in announces.values { task.cancel() }
+        announces = [:]
+        for source in activeSources { source.stop(infoHash) }
+        activeSources = []
+        disconnectAll()
+        handlers = []
+
+        if case .seedingDone(let reason) = end { seedingState = .stopped(reason) }
+        var deletes = false
+        if case .cancel(let deleteFiles) = end { deletes = deleteFiles && !isComplete }
+        if let content {
+            if deletes {
+                await content.storage.deletePartial()
+                services.files.deleteResume(infoHash)
+            } else if !isCheckUnfinished {
+                // Pieces being written now count too; their results arrive before this returns.
+                await content.storage.settle()
+                await save()
+            }
+            await content.storage.closeFiles()
+        }
+
+        let resume = resumeState()
+        switch end {
+        case .pause:
+            emit(.metadata(state()))
+            emit(.paused(resume))
+        case .enginePause(let reason):
+            emit(.metadata(state()))
+            emit(.warning(.pausing(reason)))
+            emit(.paused(resume))
+        case .cancel: break
+        case .fail(let error):
+            if isComplete || job.status == .completed {
+                // The download itself is done; only the seeding is over.
+                seedingState = .stopped(.filesMissing)
+                warn(error)
+                emit(.metadata(state()))
+            } else {
+                emit(.metadata(state()))
+                emit(.failed(error, content == nil ? nil : resume))
+            }
+        case .seedingDone(let reason):
+            if reason == .filesMissing { warn(.filesMissing) }
+            emit(.metadata(state()))
+        }
+        // Before the stream ends: whoever reads it may start the job again at once.
+        onStop()
+        output?.finish()
+        output = nil
+
+        await sayGoodbye()
+        hasEnded = true
+        onEnd(self)
+        for waiter in endWaiters { waiter.resume() }
+        endWaiters = []
+    }
+
+    func ended() async {
+        guard !hasEnded else { return }
+        await withCheckedContinuation { endWaiters.append($0) }
+    }
+
+    /// Torrents keep their own record; this only carries the byte counts that the queue shows.
+    private func resumeState() -> ResumeState {
+        let total = content?.wantedTotal ?? 0
+        return ResumeState(jobID: job.id, partPath: content?.path ?? "", total: content == nil ? nil : total,
+                           segments: [Segment(start: 0, end: total, cursor: content?.received ?? 0)])
+    }
+
+    #if DEBUG
+    /// For tests: stops as a killed process would, without saving or telling anyone.
+    func abandon() async {
+        guard !isStopping else { return }
+        isStopping = true
+        phase = .stopping
+        ticker?.cancel()
+        for task in announces.values { task.cancel() }
+        disconnectAll()
+        await content?.storage.closeFiles()
+        onStop()
+        output?.finish()
+        output = nil
+        hasEnded = true
+        onEnd(self)
+        for waiter in endWaiters { waiter.resume() }
+        endWaiters = []
+    }
+    #endif
+}
+
+extension TorrentProgress.TrackerRow {
+    var sourceState: SourceState {
+        switch status {
+        case .notContacted, .announcing: .unknown
+        case .working: .ok
+        case .failed(let message): .dead(reason: message)
+        }
+    }
+}
+
+extension TorrentStorage {
+    /// Makes the files durable and then saves the record that describes them.
+    func checkpoint(_ resume: TorrentResume, for hash: InfoHash, in files: TorrentFiles) -> StorageError? {
+        do { try sync() } catch { return error }
+        // Not being able to save progress must not stop a download; the files can be checked instead.
+        try? files.saveResume(resume, for: hash)
+        return nil
+    }
+}

@@ -54,7 +54,8 @@ enum DownloadCommand {
             case .progress(let progress):
                 if json { printLine(progress) } else { showProgress(progress) }
             case .warning(let warning): report(warning.message)
-            case .sourceChanged, .merging: break
+            // `.metadata` belongs to torrents; the HTTP engine never sends it.
+            case .sourceChanged, .merging, .metadata: break
             case .paused(let state):
                 report("paused. Continue with: macdm-cli resume \"\(SidecarStore.path(state.partPath))\"")
                 return EXIT_FAILURE

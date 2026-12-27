@@ -52,6 +52,18 @@ private func found(_ text: String, _ value: MacDMModels.Settings = settings(), e
     #expect(found("https://EXAMPLE.com/a.zip", blocked).isEmpty)
 }
 
+@Test func aListedSiteCoversItsSubdomainsAsInTheBrowser() {
+    let allowed = settings { $0.captureAllowedSites = ["*.Example.com."] }
+    #expect(found("https://cdn.example.com/page", allowed).count == 1)
+    #expect(found("https://notexample.com/page", allowed).isEmpty)
+    #expect(found("https://example.com.evil.org/page", allowed).isEmpty)
+    let blocked = settings { $0.captureBlockedSites = ["example.com"] }
+    #expect(found("https://dl.cdn.example.com/a.zip", blocked).isEmpty)
+    #expect(found("https://example.org/a.zip", blocked).count == 1)
+    #expect(!CaptureRules.isListed(host: "example.com", in: ["", " ", ".", "*."]))
+    #expect(!CaptureRules.isListed(host: "", in: ["example.com"]))
+}
+
 @Test func magnetLinksQualifyRegardlessOfTheExtensionList() {
     let value = settings { $0.captureExtensions = [] }
     let magnet = "magnet:?xt=urn:btih:\(hash)&dn=a.iso&tr=http%3A%2F%2Ftracker.example.com%2Fannounce"

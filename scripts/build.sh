@@ -40,6 +40,14 @@ fi
 if [[ $MACDM_SIGN_IDENTITY == "-" ]]; then print "Signing: ad-hoc"; else print "Signing: Apple Development"; fi
 
 mkdir -p build
+
+# Web extension (spec/07 sections 5.1 and 5.2): the folder the app bundles for Chromium browsers,
+# and the Safari variant that becomes the resources of the app extension.
+for variant in chromium:WebExtension safari:Safari; do
+    python3 -B Extensions/SafariContainer/package_extension.py ${variant%:*} \
+        Extensions/WebExtension build/generated/${variant#*:}
+done
+
 xcodegen generate --quiet --spec project.yml --project "$root"
 
 log=build/build.log
@@ -59,7 +67,7 @@ if warnings=$(grep -E "^($root/.*|ld|.*xcodeproj): warning:" $log | sort -u) && 
 fi
 
 app=$root/build/DerivedData/Build/Products/$configuration/MacDM.app
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 
 if (( install )); then
     target=/Applications/MacDM.app

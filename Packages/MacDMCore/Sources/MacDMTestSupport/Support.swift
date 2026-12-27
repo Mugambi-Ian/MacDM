@@ -125,6 +125,10 @@ public class LoopbackGuard: URLProtocol {
         fileprivate func record(_ host: String) { recorded.withLock { $0.append(host) } }
     }
 
+    private static let refused = Mutex<[String]>([])
+    /// Hosts refused by `allows(host:)`, in the whole test process. Sessions have a `Log` instead.
+    public static var violations: [String] { refused.withLock { $0 } }
+
     fileprivate static let logs = Mutex<[String: Log]>([:])
 
     /// `log` may be shared by several sessions.
@@ -138,7 +142,19 @@ public class LoopbackGuard: URLProtocol {
 
     override public class func canInit(with request: URLRequest) -> Bool {
         guard let host = request.url?.host() else { return false }
-        return !["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) && !host.hasSuffix(".localhost")
+        return !isLoopback(host)
+    }
+
+    private static func isLoopback(_ host: String) -> Bool {
+        ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) || host.hasSuffix(".localhost")
+    }
+
+    /// For connections that do not go through `URLSession`: raw TCP and UDP. A host other than this
+    /// Mac is recorded as a violation and must not be contacted.
+    public static func allows(host: String) -> Bool {
+        if isLoopback(host) { return true }
+        refused.withLock { $0.append(host) }
+        return false
     }
 
     override public class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -177,7 +193,11 @@ public actor MemorySettingsStore: SettingsStoring {
     public private(set) var settings: Settings
     public init(_ settings: Settings = Settings()) { self.settings = settings }
     public func load() async throws -> Settings { settings }
-    public func save(_ settings: Settings) async { self.settings = settings }
+    @discardableResult
+    public func update(_ change: @Sendable (inout Settings) -> Void) async throws -> Settings {
+        change(&settings)
+        return settings
+    }
 }
 
 public actor MemoryHostProfileStore: HostProfileStoring {

@@ -180,9 +180,7 @@ private func imported(_ fields: [String: JSONValue], name: String = "a.rar") asy
     try await harness.run()
     let jobs = await harness.inserter.jobs
     let files = try harness.ownFiles
-    var changed = await harness.settings.settings
-    changed.maxRunningJobs = 9
-    await harness.settings.save(changed)
+    try await harness.settings.update { $0.maxRunningJobs = 9 }
 
     // The same address under a new id is still the same download.
     var renamed = plain
@@ -197,6 +195,19 @@ private func imported(_ fields: [String: JSONValue], name: String = "a.rar") asy
 
     try await harness.run(ImportOptions(replaceExistingSettings: true))
     #expect(await harness.settings.settings.maxRunningJobs == 5)
+}
+
+/// Another writer, such as the feeds, is not undone by an import that was planned earlier.
+@Test func settingsChangedAfterThePreviewAreKept() async throws {
+    let fixture = try HyperDMFixture()
+    try fixture.write([], settings: ["max_running_jobs": .int(7)])
+    let harness = ImportHarness(fixture)
+    let plan = try await harness.importer.makePlan()
+    let feed = Feed(url: URL(string: "https://feeds.example.com/a")!)
+    try await harness.settings.update { $0.feeds = [feed] }
+    for await _ in await harness.importer.commit(plan, options: ImportOptions()) {}
+    #expect(await harness.settings.settings.feeds == [feed])
+    #expect(await harness.settings.settings.maxRunningJobs == 7)
 }
 
 @Test func I17_repeatsInsideOneFile() async throws {

@@ -20,7 +20,11 @@ public protocol ResumeStoring: Sendable {
 
 public protocol SettingsStoring: Sendable {
     func load() async throws -> Settings
-    func save(_ settings: Settings) async
+    /// The only way to save. `change` is applied to the stored settings in one step, so that writers
+    /// cannot undo each other's changes: set only what is to change. Returns the result. Throws, and
+    /// changes nothing, when the stored settings cannot be read.
+    @discardableResult
+    func update(_ change: @Sendable (inout Settings) -> Void) async throws -> Settings
 }
 
 public protocol HostProfileStoring: Sendable {

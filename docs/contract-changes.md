@@ -1,6 +1,23 @@
-# Contract changes
+# Changes to the frozen contracts
 
-Changes to public symbols after the contracts were frozen, newest work package last.
+## WP26: torrents (spec/13), granted in its brief
+
+All additive. Data written before still loads.
+
+- New file `Sources/MacDMModels/Torrent.swift`: `TorrentState`, `TorrentFile`, `SeedPolicy`, `SeedingState`,
+  `TorrentInput`, `TorrentPreview`, `TorrentProgress`, `TorrentDownloading`.
+- `JobKind.torrent`; `Job.torrent: TorrentState?`; `JobEvent.metadata(TorrentState)`.
+- Nine settings, `torrentPort` to `torrentSeedPolicy` (spec/13 section 3).
+- `EngineError`: `unsafePath`, `invalidTorrent`, `v2Unsupported`, `noPeers`, `metadataTimeout`,
+  `filesMissing`, `portInUse` (spec/13 section 10.5).
+
+Mechanical edits in other modules:
+
+- `MacDMQueue/Execution.swift`: a torrent job fails with the code `torrentNotWired` instead of
+  reaching the media downloader; discarding one does not call it either; `.metadata` is ignored.
+- `MacDMQueue/Commands.swift`: a torrent job gets no `MediaSelection`.
+- `MacDMQueueTests/BehaviourTests.swift`: one test of the above.
+- `MacDMModelsTests/CodingTests.swift`: the "every field changed" fixtures include the new fields.
 
 ## WP8 — milestone 1 wiring
 
@@ -14,3 +31,4 @@ Changes to public symbols after the contracts were frozen, newest work package l
 | MacDMTestSupport | `LoopbackGuard.install(in:log:) -> Log` and `LoopbackGuard.Log`; static `violations` removed | A violation belongs to the test that caused it. Names ending in `.localhost` now count as loopback. |
 | MacDMTestSupport | `Process.waitByPolling(milliseconds:)` | `RangeServer.stop()` cannot hang. |
 | Package.swift | `MacDMTestSupport` is a library product | The app's unit tests use it. |
+| MacDMModels | `SettingsStoring.save(_:)` is replaced by `update(_:) async throws -> Settings` | Settings have several writers. A change is applied to what is stored, in one step, and the result comes back. It throws when the stored settings cannot be read. |

@@ -97,6 +97,6 @@ enum ImportCommands {
         func set(_ value: String?, for key: SecretKey) throws {}
         func removeAll(forJob id: Job.ID) throws {}
         func load() async throws -> Settings { settings }
-        func save(_ settings: Settings) async {}
+        func update(_ change: @Sendable (inout Settings) -> Void) async throws -> Settings { settings }
     }
 }

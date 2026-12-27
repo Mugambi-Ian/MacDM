@@ -355,6 +355,22 @@ struct LiveAppTests {
         return file
     }
 
+    /// The model's own copy knows nothing of what another writer stored.
+    @Test func aSettingsChangeKeepsWhatAnotherWriterStored() async throws {
+        let app = try LiveApp()
+        await app.launch()
+        let feed = Feed(url: URL(string: "https://feeds.example.com/a")!)
+        try await app.stack.settings.update { $0.feeds = [feed] }
+        #expect(app.model.settings.feeds.isEmpty)
+        for count in 1...20 { app.model.updateSettings { $0.maxRunningJobs = count } }
+        #expect(app.model.settings.maxRunningJobs == 20)
+        await app.model.settingsSave?.value
+        #expect(app.model.settings.feeds == [feed] && app.model.settings.maxRunningJobs == 20)
+        await app.quit()
+        let stored = try await FileSettingsStore(paths: app.paths).load()
+        #expect(stored.feeds == [feed] && stored.maxRunningJobs == 20)
+    }
+
     @Test func damagedSettingsAreSetAside() async throws {
         let app = try LiveApp()
         try FileManager.default.createDirectory(at: app.paths.dataDirectory, withIntermediateDirectories: true)

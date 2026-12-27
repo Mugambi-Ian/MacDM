@@ -93,8 +93,8 @@ public struct ClipboardRules: Sendable {
     static func qualifies(_ url: URL, settings: Settings) -> Bool {
         if infoHash(url) != nil { return true }
         guard url.isWebURL, let host = url.host()?.lowercased() else { return false }
-        if settings.captureBlockedSites.contains(where: { $0.lowercased() == host }) { return false }
-        if settings.captureAllowedSites.contains(where: { $0.lowercased() == host }) { return true }
+        if CaptureRules.isListed(host: host, in: settings.captureBlockedSites) { return false }
+        if CaptureRules.isListed(host: host, in: settings.captureAllowedSites) { return true }
 
         let name = url.lastPathComponent
         let ext = url.pathExtension.lowercased()

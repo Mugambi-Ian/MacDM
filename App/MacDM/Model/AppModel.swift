@@ -79,6 +79,7 @@ final class AppModel {
     @ObservationIgnored var didOfferImport = false
     /// The last settings change on its way to the store. Quitting waits for it.
     @ObservationIgnored var settingsSave: Task<Void, Never>?
+    @ObservationIgnored var settingsChanges = 0
     @ObservationIgnored lazy var support = SupportServices.make(for: services)
 
     @ObservationIgnored var visibleRowIDs: Set<Job.ID> = []

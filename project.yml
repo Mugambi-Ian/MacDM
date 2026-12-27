@@ -33,7 +33,13 @@ targets:
     sources:
       - path: App/MacDM
         excludes: [Info.plist, MacDM.entitlements, Tests]
+      # The extension folder for Chromium browsers, made by scripts/build.sh.
+      - path: build/generated/WebExtension
+        type: folder
+        buildPhase: resources
     dependencies:
+      - target: MacDMSafari
+        embed: true
       - package: MacDMCore
         products:
           - MacDMModels
@@ -58,6 +64,36 @@ targets:
         SWIFT_EMIT_LOC_STRINGS: YES
     scheme:
       testTargets: [MacDMTests, MacDMUITests]
+
+  # The Safari container (spec/07 section 5.2). Its resources are the Safari variant of the web
+  # extension, made by scripts/build.sh; manifest.json has to sit at the top of Resources.
+  MacDMSafari:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Extensions/SafariContainer/Sources
+      - path: build/generated/Safari
+        excludes: [lib, icons]
+        buildPhase: resources
+      - path: build/generated/Safari/lib
+        type: folder
+        buildPhase: resources
+      - path: build/generated/Safari/icons
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.macdm.app.safari
+        PRODUCT_NAME: MacDMSafari
+        INFOPLIST_FILE: Extensions/SafariContainer/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Extensions/SafariContainer/MacDMSafari.entitlements
+        # Keeps the debugger entitlement out: the extension has the two listed ones only.
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        # One executable also in debug builds: a separate debug library would need a further
+        # entitlement to load under an ad-hoc signature.
+        ENABLE_DEBUG_DYLIB: NO
+        ENABLE_HARDENED_RUNTIME: YES
 
   MacDMTests:
     type: bundle.unit-test

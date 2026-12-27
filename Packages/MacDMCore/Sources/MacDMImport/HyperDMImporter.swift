@@ -43,6 +43,8 @@ public actor HyperDMImporter {
         var plan = ImportPlan(hyperDMWasRunning: running, jobs: [], settings: mapping.settings, settingsImported: mapping.imported,
                               settingsSkipped: mapping.skipped, warnings: mapping.warnings, unmapped: mapping.unmapped)
         plan.settingsSecrets = mapping.secrets
+        let fields = state.root["settings"]?.objectValue ?? [:], extensions = state.root["extensions"]
+        plan.applySettings = { $0 = SettingsMapping(fields, extensions: extensions, over: $0).settings }
 
         let ignored: Set<String> = ["jobs", "settings", "extensions", "uploads"]
         for (key, value) in state.root where !ignored.contains(key) && !value.isBlank { plan.unmapped[key] = value }
@@ -192,7 +194,7 @@ public actor HyperDMImporter {
             entries.append(entry)
         }
 
-        if appliesSettings { await environment.settings.save(plan.settings) }
+        if appliesSettings { try await environment.settings.update(plan.applySettings) }
         if !jobs.isEmpty { await environment.inserter.insert(jobs) }
 
         var report = ImportReport(
@@ -293,6 +295,8 @@ public struct ImportPlan: Sendable {
     public var unmapped: [String: JSONValue]
     /// Not public: the preview has no use for them.
     var settingsSecrets = SettingsSecrets()
+    /// Changes only what HyperDM has a value for. The settings may have changed since the preview.
+    var applySettings: @Sendable (inout Settings) -> Void = { _ in }
 
     public init(hyperDMWasRunning: Bool, jobs: [PlannedJob], settings: Settings, settingsImported: [String] = [],
                 settingsSkipped: [String] = [], warnings: [String] = [], unmapped: [String: JSONValue] = [:]) {
