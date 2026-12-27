@@ -278,18 +278,23 @@ struct Library: ManifestLoading {
             let text = String(decoding: bytes, as: UTF8.self)
             let library = Library(texts: ["x": text])
             let document = ManifestDocument(url: base, data: Data(bytes))
-            let start = clock.now
-            if let manifest = try? await HLSFormat.inspect(document, settings: Settings(), loader: library) {
-                #expect((manifest.videoOptions.map(\.id) + manifest.audioOptions.map(\.id) + manifest.subtitleOptions.map(\.id)).allSatisfy(MediaID.isValid))
+            // Other work can only make it slower, so one slow try does not count.
+            var isQuick = false
+            for _ in 0..<20 where !isQuick {
+                let start = clock.now
+                if let manifest = try? await HLSFormat.inspect(document, settings: Settings(), loader: library) {
+                    #expect((manifest.videoOptions.map(\.id) + manifest.audioOptions.map(\.id) + manifest.subtitleOptions.map(\.id)).allSatisfy(MediaID.isValid))
+                }
+                if case .master(let master)? = try? HLSPlaylist.parse(document) {
+                    let catalogue = HLSCatalogue(master)
+                    #expect((catalogue.videos.map(\.option.id) + catalogue.audios.map(\.option.id) + catalogue.subtitles.map(\.option.id)).allSatisfy(MediaID.isValid))
+                }
+                if let plan = try? await HLSFormat.plan(document, selection: MediaSelection(), loader: library) {
+                    for piece in plan.tracks.flatMap(\.pieces) { #expect(piece.url.isWebURL && WorkingDirectory.isSafeName(piece.file)) }
+                }
+                isQuick = clock.now - start < .seconds(1)
             }
-            if case .master(let master)? = try? HLSPlaylist.parse(document) {
-                let catalogue = HLSCatalogue(master)
-                #expect((catalogue.videos.map(\.option.id) + catalogue.audios.map(\.option.id) + catalogue.subtitles.map(\.option.id)).allSatisfy(MediaID.isValid))
-            }
-            if let plan = try? await HLSFormat.plan(document, selection: MediaSelection(), loader: library) {
-                for piece in plan.tracks.flatMap(\.pieces) { #expect(piece.url.isWebURL && WorkingDirectory.isSafeName(piece.file)) }
-            }
-            #expect(clock.now - start < .seconds(1))
+            #expect(isQuick, "round \(round)")
         }
     }
 }

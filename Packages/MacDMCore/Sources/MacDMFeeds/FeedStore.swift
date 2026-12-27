@@ -17,6 +17,19 @@ struct FeedState: Codable, Sendable, Equatable {
     /// Digests of the ids of dropped items, oldest first.
     var seen: [String] = []
 
+    init() {}
+
+    /// Everything has a default: a file that lacks a field must not cost the history, or old items
+    /// would look new.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        failures = try c.decodeIfPresent(Int.self, forKey: .failures) ?? 0
+        items = try c.decodeIfPresent([FeedItem].self, forKey: .items) ?? []
+        seen = try c.decodeIfPresent([String].self, forKey: .seen) ?? []
+        initialised = try c.decodeIfPresent(Bool.self, forKey: .initialised) ?? !(items.isEmpty && seen.isEmpty)
+    }
+
     /// Replaces the items with those now in the feed followed by the older ones, and remembers the
     /// ids of whatever no longer fits.
     mutating func retain(current: [FeedItem]) {

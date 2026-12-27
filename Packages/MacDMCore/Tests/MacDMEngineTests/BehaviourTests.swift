@@ -397,12 +397,18 @@ import Testing
 
     @Test func failedJobStopsAskingItsMirrors() async throws {
         let server = try await TestServer()
-        let harness = try Harness(freeSpace: { _ in 10 })
+        // It stands still, so a mirror that asks again would wait on it for ever.
+        let clock = ManualClock()
+        let harness = try Harness(clock: clock, freeSpace: { _ in
+            // The job fails once its mirror waits for its next try.
+            for _ in 0..<12_000 where clock.sleeperCount == 0 { usleep(10_000) }
+            return 10
+        })
         let outcome = await harness.run(harness.request(server.url("a.bin", size: 5000), server.url("b.bin", size: 5000, ["status": "503"])))
         #expect(outcome.failure == .insufficientDiskSpace(needed: 5000, available: 10))
-        let count = try server.requests().count
-        try await Task.sleep(for: .seconds(1.5))
-        #expect(try server.requests().count <= count + 1)
+        #expect(try server.requests().count == 2)
+        for _ in 0..<12_000 where clock.sleeperCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(clock.sleeperCount == 0)
     }
 
     @Test func mirrorOfAnotherSizeIsDropped() async throws {

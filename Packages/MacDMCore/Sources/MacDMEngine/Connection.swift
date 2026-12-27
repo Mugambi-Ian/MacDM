@@ -12,6 +12,8 @@ struct FetchPlan: Sendable {
     var total: Int64?
     var validators: Validators
     var isPrimary: Bool
+    /// The file is known not to be a web page.
+    var excludesPages = false
 }
 
 enum FetchOutcome: Sendable {
@@ -25,6 +27,8 @@ enum FetchOutcome: Sendable {
     case stopped
     case http(status: Int, retryAfter: Duration?)
     case resourceChanged
+    /// A web page came instead of the file.
+    case signInPage
     case protocolViolation(String)
     case tooManyRedirects
     case transport(code: Int, hadResponse: Bool, wasThrottled: Bool)
@@ -198,6 +202,10 @@ final class Connection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     static func validate(_ response: HTTPURLResponse, for plan: FetchPlan) -> Result<Int64?, Refusal> {
         let status = response.statusCode
         func fail(_ outcome: FetchOutcome) -> Result<Int64?, Refusal> { .failure(Refusal(outcome)) }
+        // Of another size than the file, or of a size nobody can compare.
+        let isSignInPage = status == 200 && plan.excludesPages && WebPage.isPage(contentType: response.header("Content-Type"))
+            && (plan.total == nil || response.isEncoded || response.contentLength != plan.total)
+        if isSignInPage { return fail(.signInPage) }
 
         guard let range = plan.range else {
             guard status == 200 else {

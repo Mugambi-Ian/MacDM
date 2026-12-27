@@ -377,3 +377,30 @@ import Testing
         #expect(FeedFetcher.proxyDictionary("junk://x", bypass: []) == nil)
     }
 }
+
+/// A field that a later version adds is missing in the files of this one. That must not lose the
+/// history, or old items would look new.
+@Test func aFileWithoutAFieldKeepsTheHistory() throws {
+    let temporary = try TemporaryDirectory()
+    let store = FeedStore(paths: temporary.paths)
+    let id = UUID()
+    var state = FeedState()
+    state.initialised = true
+    state.failures = 2
+    state.items = [FeedItem(id: "a", feedID: id, title: "A", state: .seen)]
+    state.seen = ["digest"]
+    try store.save(state, for: id)
+    let file = temporary.paths.feedItemsFile(id)
+    let whole = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    #expect(whole.count == 5)
+    for key in whole.keys {
+        var fields = whole
+        fields[key] = nil
+        try JSONSerialization.data(withJSONObject: fields).write(to: file)
+        let loaded = store.load(id)
+        if key != "seen" { #expect(loaded.seen == state.seen, "without \(key)") }
+        if key != "items" { #expect(loaded.items == state.items, "without \(key)") }
+        // Items in the file prove that the feed was fetched.
+        #expect(loaded.initialised, "without \(key)")
+    }
+}

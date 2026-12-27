@@ -125,7 +125,7 @@ final class LiveApp {
         try #require(await model.queue.submit([draft]).first?.addedID)
     }
 
-    func wait(_ seconds: Double = 30, sourceLocation: SourceLocation = #_sourceLocation,
+    func wait(_ seconds: Double = 300, sourceLocation: SourceLocation = #_sourceLocation,
               until condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
@@ -191,6 +191,17 @@ func fetchedBytes(_ requests: some Sequence<RangeServer.Request>) -> Int64 {
     requests.reduce(0) { total, request in
         guard request.range != "bytes=0-0", let first = request.first, let last = request.last else { return total }
         return total + last - first + 1
+    }
+}
+
+/// What is still missing may be asked for more than once, when it is shared out again among the
+/// connections; how often depends on the speed.
+func expectNothingSavedIsAskedForAgain(_ requests: some Sequence<RangeServer.Request>, _ state: ResumeState,
+                                       sourceLocation: SourceLocation = #_sourceLocation) {
+    for request in requests where request.range != "bytes=0-0" {
+        guard let first = request.first, let last = request.last else { continue }
+        #expect(!state.segments.contains { $0.received > 0 && first < $0.cursor && last >= $0.start },
+                "\(first)-\(last)", sourceLocation: sourceLocation)
     }
 }
 

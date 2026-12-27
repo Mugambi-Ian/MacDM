@@ -45,9 +45,8 @@ private final class JumpingClock: Clock, Sendable {
         let content = RangeContent(seed: 1, size: 8 * MiB)
         let file = server.staticDirectory.appending(path: "a.bin")
         try content.data(0..<content.size).write(to: file)
-        let request = harness.request(server.staticURL("a.bin", ["noetag": "1", "nolastmodified": "1", "throttle": "\(MiB)"]))
-        let state = try #require(await harness.run(request, pausingAt: 0.2).paused)
-        #expect(state.receivedBytes > 0)
+        let request = harness.request(server.staticURL("a.bin", ["noetag": "1", "nolastmodified": "1"]))
+        let state = try #require(await harness.runSlowlyAndPause(request))
         try RangeContent(seed: 2, size: content.size).data(0..<content.size).write(to: file)
         #expect(await harness.run(request, resume: state).failure == .resourceChanged)
         // Nothing was added to the saved bytes, and the right file can still be continued.
@@ -112,5 +111,145 @@ private final class JumpingClock: Clock, Sendable {
         #expect(ticks != nil)
         #expect(outcome.failure == nil)
         #expect(outcome.paused != nil)
+    }
+
+    /// Without ranges every try starts over, so the bytes of each try are no progress.
+    @Test(arguments: [["norange": "1"], ["chunked": "1"]]) func aServerThatAlwaysCutsOffIsGivenUp(options: [String: String]) async throws {
+        let server = try await TestServer()
+        let harness = try Harness(clock: JumpingClock(skipsLongSleeps: true))
+        let url = server.url("a.bin", size: 4 * MiB, options.merging(["dropafter": "\(2 * MiB)"]) { a, _ in a })
+        let request = harness.request(url)
+        let watch = Task {
+            while try server.requests().count < 30 { try await Task.sleep(for: .milliseconds(20)) }
+            await harness.engine.pause(request.jobID)
+        }
+        let outcome = await harness.run(request)
+        watch.cancel()
+        let failure = try #require(outcome.failure)
+        #expect(failure.message() == "The server keeps closing the connection before the file is complete.")
+        #expect((3...7).contains(try server.requests().fetches.count))
+    }
+
+    @Test func whatIsKnownNotToBeAPage() {
+        for name in ["a.zip", "a.part1.rar", "a.bin (2)"] { #expect(WebPage.isExcluded(contentType: nil, name: name)) }
+        for name in ["a.html", "a.HTM", "get.php", "a.html (2)", "a", ""] { #expect(!WebPage.isExcluded(contentType: nil, name: name)) }
+        // Some servers call everything HTML.
+        #expect(!WebPage.isExcluded(contentType: "text/html; charset=utf-8", name: "a.zip"))
+        #expect(WebPage.isExcluded(contentType: "application/zip", name: "get.php"))
+    }
+
+    /// The owner's session at the website has ended: every link now leads to its sign-in page.
+    @Test func aSignInPageIsNoChangedFile() async throws {
+        let server = try await TestServer()
+        let content = RangeContent(seed: 1, size: 8 * MiB)
+        let harness = try Harness(content: content)
+        var request = harness.request(server.url("a.bin", size: content.size))
+        request.name = "a.bin"
+        let state = try #require(await harness.runSlowlyAndPause(request))
+        // On resume.
+        request.sources = [Source(url: server.url("b.bin", size: content.size, ["loginafter": "0"]))]
+        var outcome = await harness.run(request, resume: state)
+        #expect(outcome.failure == .linkExpired(host: "127.0.0.1"))
+        #expect(outcome.failedState?.segments == state.segments)
+        // A page that belongs there is a changed file.
+        var page = harness.request(server.url("a.html", size: content.size))
+        let half = try #require(await harness.runSlowlyAndPause(page))
+        page.sources = [Source(url: server.url("b.html", size: 100))]
+        outcome = await harness.run(page, resume: half)
+        #expect(outcome.failure == .resourceChanged)
+        #expect(outcome.events.contains { if case .probed(let probe) = $0 { probe.contentType?.hasPrefix("text/html") == true } else { false } })
+        #expect(await harness.run({ var other = request; other.sources = [Source(url: server.url("c.bin", size: 100))]; return other }(),
+                                  resume: state).failure == .resourceChanged)
+
+        // In the middle.
+        request.jobID = UUID()
+        request.sources = [Source(url: server.url("d.bin", size: content.size, ["loginafter": "3", "dropafter": "\(MiB)"]))]
+        request.connectionPolicy = .fixed(1)
+        outcome = await harness.run(request)
+        #expect(outcome.failure == .linkExpired(host: "127.0.0.1"))
+        #expect(try #require(outcome.failedState).receivedBytes > 0)
+
+        // At the start, when the browser has said how large the file is.
+        request.jobID = UUID()
+        request.expectedTotal = content.size
+        request.sources = [Source(url: server.url("e.bin", size: content.size, ["loginafter": "0"]))]
+        #expect(await harness.run(request).failure == .linkExpired(host: "127.0.0.1"))
+        harness.expectNoProblems()
+    }
+
+    /// The server asks for more patience than the stall timeout allows.
+    @Test(arguments: [2, 1000]) func aWaitTheServerAskedForIsNoStall(refusals: Int) async throws {
+        let server = try await TestServer()
+        let clock = JumpingClock()
+        var settings = EngineSettings()
+        settings.stallTimeout = 30
+        let harness = try Harness(settings: settings, clock: clock)
+        let url = server.url("a.bin", size: MiB, ["after": "1", "failfirst": "\(refusals)", "failstatus": "503", "retryafter": "60"])
+        let outcome = await harness.run(harness.request(url, policy: .fixed(1))) { event in
+            // Less than what counts as sleep.
+            if case .progress(let progress) = event, progress.connectionsActive == 0 { clock.jump(by: .seconds(5)) }
+        }
+        if refusals == 2 {
+            #expect(outcome.finished != nil, "\(String(describing: outcome.failure))")
+        } else {
+            // Not for ever either.
+            #expect(outcome.failure == .stalled)
+            #expect((3...10).contains(try server.requests().fetches.count))
+        }
+    }
+
+    /// Losing the network, a source, or the disk must not overrule what the owner asked for.
+    @Test func theFirstEndingStands() {
+        for first in [Ending.cancelled(deletePartFile: true), .paused, .finished] {
+            var ending: Ending? = first
+            ending.settle(.failed(.stalled))
+            #expect(ending == first)
+        }
+        var ending: Ending?
+        ending.settle(.paused)
+        #expect(ending == .paused)
+    }
+
+    /// The bytes that are saved are those of the file, however they travel.
+    @Test(arguments: ["a.tar", "a.tar.gz", "a.tgz", "a"], [true, false]) func aCompressedReplyGivesTheFileItself(name: String, isChunked: Bool) async throws {
+        let server = try await TestServer()
+        let harness = try Harness()
+        let plain = RangeContent(seed: 1, size: 3 * MiB).data(0..<3 * MiB)
+        let raw = server.staticDirectory.appending(path: "a.tar")
+        try plain.write(to: raw)
+        let gzip = Process()
+        gzip.executableURL = URL(filePath: "/usr/bin/gzip")
+        gzip.arguments = ["-k", raw.path(percentEncoded: false)]
+        try gzip.run()
+        try #require(try await gzip.exited())
+        // Some servers call the compression of the file itself an encoding.
+        let isArchive = name != "a.tar"
+        if isArchive, name != "a.tar.gz" {
+            try FileManager.default.moveItem(at: server.staticDirectory.appending(path: "a.tar.gz"), to: server.staticDirectory.appending(path: name))
+        }
+        var options = ["gzip": isArchive ? "label" : "1"]
+        if name == "a" { options["disposition"] = "attachment; filename=a.tar.gz" }
+        if isChunked { options["chunked"] = "1" }
+        let outcome = await harness.run(harness.request(server.staticURL(name, options), policy: .fixed(4)))
+        let done = try #require(outcome.finished, "\(String(describing: outcome.failure))")
+        let saved = try Data(contentsOf: URL(filePath: done.partPath))
+        let file = try Data(contentsOf: server.staticDirectory.appending(path: name))
+        // Not inside the expectation, which would look for the differences between millions of bytes.
+        let isSame = saved == file
+        #expect(isSame, "\(saved.count) bytes, the file has \(file.count)")
+        #expect(done.bytes == Int64(saved.count))
+        #expect(outcome.progress.allSatisfy { $0.total == nil || $0.total == done.bytes })
+        #expect(try server.requests().allSatisfy { $0.headers["accept-encoding"] == "identity" })
+    }
+
+    /// Half of a compressed reply is not the file, whatever could be made of it.
+    @Test(arguments: [true, false]) func aCompressedReplyCutOffIsNotComplete(isChunked: Bool) async throws {
+        let server = try await TestServer()
+        let harness = try Harness(clock: JumpingClock(skipsLongSleeps: true))
+        var options = ["gzip": "1", "dropafter": "\(MiB)"]
+        if isChunked { options["chunked"] = "1" }
+        let outcome = await harness.run(harness.request(server.url("a.bin", size: 3 * MiB, options)))
+        #expect(outcome.finished == nil)
+        #expect(outcome.failure == .protocolViolation(EngineError.brokenOff))
     }
 }

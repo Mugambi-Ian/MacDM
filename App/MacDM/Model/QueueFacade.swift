@@ -11,6 +11,8 @@ protocol QueueFacade: TorrentFacade {
     /// What `start` found that the owner should know. Each is returned once.
     func takeLaunchNotices() async -> [LaunchNotice]
     func shutDown() async
+    /// Writes what is still only in memory. After `shutDown` it can be tried again.
+    func save() async throws
     func allJobs() async -> [Job]
 
     @discardableResult func add(_ drafts: [JobDraft]) async -> [Job.ID]
@@ -65,6 +67,7 @@ protocol QueueFacade: TorrentFacade {
 
 extension QueueFacade {
     func takeLaunchNotices() async -> [LaunchNotice] { [] }
+    func save() async throws {}
     func withdraw(_ id: Job.ID) async -> Bool { false }
     func inspectTorrent(_ draft: JobDraft) async throws -> TorrentPreview { throw EngineError.invalidTorrent("sample data") }
     func fetchMetadata(_ preview: TorrentPreview) async throws -> TorrentPreview { throw EngineError.metadataTimeout }
