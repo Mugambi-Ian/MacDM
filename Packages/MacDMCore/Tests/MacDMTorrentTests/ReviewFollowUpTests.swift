@@ -388,4 +388,26 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
     // MARK: Add Peer and Ban Peer
 
     // MARK: Files of others, and the proxy
+
+    /// With a proxy that cannot be used, torrents contact nothing. The server of the blocklist was asked directly.
+    @Test func theBlocklistIsNotFetchedAroundTheProxy() async throws {
+        let fetches = Mutex(0)
+        let client = try TestClient {
+            $0.torrentUseProxy = true
+            $0.proxy = "ftp://127.0.0.1:1"
+            $0.torrentBlocklistEnabled = true
+            $0.torrentBlocklistURL = "http://127.0.0.1:9/list"
+        } environment: {
+            $0.fetchBlocklist = { _, _ in
+                fetches.withLock { $0 += 1 }
+                return Data("5.5.5.5\n".utf8)
+            }
+        }
+        await #expect(throws: BlocklistError.notReachable) { try await client.client.refreshBlocklist() }
+        #expect(fetches.withLock { $0 } == 0)
+        await client.changeSettings { $0.torrentUseProxy = false }
+        try await client.client.refreshBlocklist()
+        #expect(fetches.withLock { $0 } > 0)
+        await client.client.shutDown()
+    }
 }

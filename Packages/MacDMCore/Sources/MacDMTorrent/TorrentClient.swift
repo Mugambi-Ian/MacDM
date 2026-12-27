@@ -118,7 +118,14 @@ public final class TorrentClient: TorrentDownloading {
         self.proxy = proxy
         environment.settings = { proxy.effectiveSettings }
         let settings = environment.settings()
-        let blocklist = BlocklistKeeper(paths: environment.paths, time: time, now: environment.date, fetch: environment.fetchBlocklist,
+        // Like everything else, not around a proxy that cannot be used.
+        let fetch = environment.fetchBlocklist.map { fetch in
+            { @Sendable (url: URL, limit: Int) async throws -> Data in
+                guard proxy.current != .unusable else { throw BlocklistError.notReachable }
+                return try await fetch(url, limit)
+            }
+        }
+        let blocklist = BlocklistKeeper(paths: environment.paths, time: time, now: environment.date, fetch: fetch,
                                         isEnabled: settings.torrentBlocklistEnabled) { route.client.withLock { $0.value }?.blocklistChanged() }
         self.blocklist = blocklist
         bans = BanList(now: environment.date)
