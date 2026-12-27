@@ -283,6 +283,7 @@ private struct Known {
     private var seen: Set<String> = []
     /// Numbers of the unfinished ones, in the order in which they were new. A complete one takes their place.
     private var unfinished: [String: Int] = [:]
+    private var replaced: Set<Int> = []
     private var count = 0
     private let downloads: KnownDownloads
 
@@ -314,9 +315,9 @@ private struct Known {
         }
         let marks = Self.marks(job)
         if found.kind == .finished || found.kind == .finishedTorrent {
-            let same = Set(marks.compactMap { unfinished[$0] })
+            let same = Set(marks.compactMap { unfinished[$0] }).subtracting(replaced)
             if let first = same.min() {
-                unfinished = unfinished.filter { !same.contains($0.value) }
+                replaced.formUnion(same)
                 seen.formUnion(marks)
                 return .instead(first, others: same.filter { $0 != first })
             }
