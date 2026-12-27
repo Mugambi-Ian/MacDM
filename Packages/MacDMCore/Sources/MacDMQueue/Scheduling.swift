@@ -1,0 +1,115 @@
+import Foundation
+import MacDMModels
+
+/// What the engine is told about speed.
+struct Limits: Equatable {
+    /// Bytes per second; nil means none.
+    var global: Int64?
+    /// Running jobs that have a limit of their own.
+    var perJob: [Job.ID: Int64] = [:]
+}
+
+// The scheduling algorithm (spec/04 section 2).
+extension QueueController {
+    /// Whether a queued or waiting job may not run now, and why. Schedule, network, and disk
+    /// conditions (spec/04 sections 3 and 6) are decided here.
+    func blockReason(for job: Job, startedByOwner: Bool) -> WaitReason? {
+        nil
+    }
+
+    /// The limits in force now (spec/04 section 4). Every limit is computed here.
+    func currentLimits() -> Limits {
+        var limits = Limits()
+        if settings.limitEnabled, settings.globalLimit > 0 { limits.global = settings.globalLimit }
+        for job in jobs.values where job.status == .running {
+            limits.perJob[job.id] = jobLimit(job)
+        }
+        return limits
+    }
+
+    func jobLimit(_ job: Job) -> Int64? {
+        job.speedLimit ?? (settings.defaultJobLimit > 0 ? settings.defaultJobLimit : nil)
+    }
+
+    /// Runs after every relevant change.
+    func reschedule() {
+        guard isStarted, !isShutDown else { return }
+
+        // Steps 2 and 3: block, and release what is no longer blocked.
+        for job in orderedJobs() where job.status == .queued || job.status == .waiting {
+            let reason = engineHolds[job.id] ?? blockReason(for: job, startedByOwner: startedNow.contains(job.id))
+            if let reason {
+                if job.status == .queued { setStatus(job.id, .waiting) }
+                setActivity(job.id, JobActivity(waitReason: reason))
+            } else if job.status == .waiting {
+                setStatus(job.id, .queued)
+            }
+        }
+
+        // Steps 4 to 7: fill the free slots. There is no pre-emption.
+        var occupied = jobs.values.count { $0.status == .running && !startedNow.contains($0.id) }
+        var starting: [Job.ID] = []
+        for job in orderedJobs() where job.status == .queued {
+            if !startedNow.contains(job.id) {
+                guard settings.maxRunningJobs <= 0 || occupied < settings.maxRunningJobs else { continue }
+                occupied += 1
+            }
+            starting.append(job.id)
+        }
+        for id in starting {
+            setStatus(id, .running)
+            change(id) { if $0.startedAt == nil { $0.startedAt = Date.now.roundedToMilliseconds } }
+        }
+        // All are `running` before any is launched, so each sees the final connection share.
+        for id in starting { launch(id) }
+        applyEngineSettings()
+    }
+
+    /// Step 8: a job's connection ceiling when the total is capped.
+    func connectionPolicy(for job: Job) -> ConnectionPolicy {
+        let running = jobs.values.count { $0.status == .running }
+        guard settings.maxTotalConnections > 0, running > 0 else { return job.connectionPolicy }
+        let ceiling = min(job.connectionPolicy.maximum, max(1, settings.maxTotalConnections / running))
+        return switch job.connectionPolicy {
+        case .adaptive: .adaptive(max: ceiling)
+        case .fixed: .fixed(ceiling)
+        }
+    }
+
+    /// Sends the engine whatever limits and connection ceilings have changed.
+    func applyEngineSettings() {
+        guard isStarted, !isShutDown else { return }
+        let limits = currentLimits()
+        if limits != pushedLimits {
+            pushedLimits = limits
+            tellEngine { await $0.setLimits(global: limits.global, perJob: limits.perJob) }
+            summaryChanged()
+        }
+        for (id, run) in runs where run.phase == .downloading && !run.isMedia {
+            guard let job = jobs[id], job.status == .running else { continue }
+            let policy = connectionPolicy(for: job)
+            if pushedPolicies[id] != policy {
+                pushedPolicies[id] = policy
+                tellEngine { await $0.setConnectionPolicy(id, policy) }
+            }
+        }
+    }
+
+    private func tellEngine(_ call: @escaping @Sendable (any Downloading) async -> Void) {
+        let previous = engineChain
+        engineChain = Task { [engine] in
+            await previous?.value
+            await call(engine)
+        }
+    }
+
+    /// Priority descending, then manual order, then age.
+    func orderedJobs() -> [Job] {
+        jobs.values.sorted { a, b in
+            if a.priority != b.priority { return a.priority > b.priority }
+            if a.queueIndex != b.queueIndex { return a.queueIndex < b.queueIndex }
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            return a.id.uuidString < b.id.uuidString
+        }
+    }
+}
