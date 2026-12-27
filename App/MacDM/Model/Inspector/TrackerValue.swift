@@ -3,18 +3,22 @@ import MacDMModels
 
 /// A row of the trackers table, as shown: a row is written only when what it says changes.
 struct TrackerValue: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case tracker, dht, exchange }
+    enum Kind: Equatable, Sendable { case tracker, dht, exchange, local }
     enum State: Equatable, Sendable { case inactive, off, notContacted, announcing, working, failed }
 
     var kind = Kind.tracker
-    /// From 1; nil for DHT and peer exchange.
+    /// From 1; nil for what is not a tracker.
     var tier: Int?
+    /// Within its tier, from 0.
+    var position: Int?
     var host: String
     var state: State
     var lastAnnounce = Format.none
     var nextAnnounce = Format.none
     var seeds: Int?
     var leechers: Int?
+    /// How often the torrent was downloaded, as told by the tracker.
+    var completed: Int?
     var peers: Int?
     var error = ""
 
@@ -40,14 +44,16 @@ struct TrackerValue: Equatable, Sendable {
     }
 
     /// Never more than the host, which is all the snapshot carries either.
-    static func rows(job: Job, snapshot: TorrentProgress?, dhtEnabled: Bool, exchangeEnabled: Bool)
+    static func rows(job: Job, snapshot: TorrentProgress?, settings: Settings)
         -> [(id: String, value: TrackerValue)] {
         var rows: [(id: String, value: TrackerValue)] = []
         var inTier: [Int: Int] = [:]
         func add(_ value: TrackerValue, tier: Int) {
             let position = inTier[tier, default: 0]
             inTier[tier] = position + 1
-            rows.append(("\(tier)/\(position)/\(value.host)", value))
+            var value = value
+            value.position = position
+            rows.append((rowID(tier: tier, position: position, host: value.host), value))
         }
         if let snapshot {
             for tracker in snapshot.trackers {
@@ -64,14 +70,14 @@ struct TrackerValue: Equatable, Sendable {
                 value.nextAnnounce = tracker.nextAnnounce.map(Format.timeLeft) ?? Format.none
                 value.seeds = tracker.seeds
                 value.leechers = tracker.leechers
+                value.completed = tracker.completed
                 value.peers = tracker.peersReturned
                 add(value, tier: tracker.tier)
             }
         } else {
             for (tier, addresses) in (job.torrent?.trackers ?? []).enumerated() {
                 for address in addresses {
-                    let host = URL(string: address)?.host() ?? String(localized: "Unreadable address")
-                    add(TrackerValue(tier: tier + 1, host: host, state: .inactive), tier: tier)
+                    add(TrackerValue(tier: tier + 1, host: host(of: address), state: .inactive), tier: tier)
                 }
             }
         }
@@ -81,10 +87,21 @@ struct TrackerValue: Equatable, Sendable {
                 TrackerValue(kind: kind, host: name, state: !enabled ? .off : connected == nil ? .inactive : .working,
                              peers: enabled ? connected : nil)
             }
-            rows.append(("dht", source(.dht, String(localized: "DHT"), enabled: dhtEnabled, connected: snapshot?.peersFromDHT)))
-            rows.append(("exchange", source(.exchange, String(localized: "Peer exchange"), enabled: exchangeEnabled,
+            rows.append(("dht", source(.dht, String(localized: "DHT"), enabled: settings.torrentDHTEnabled, connected: snapshot?.peersFromDHT)))
+            rows.append(("exchange", source(.exchange, String(localized: "Peer exchange"), enabled: settings.torrentPEXEnabled,
                                             connected: snapshot?.peersFromExchange)))
+            rows.append(("local", source(.local, String(localized: "Local discovery"), enabled: settings.torrentLSDEnabled,
+                                         connected: snapshot?.peersFromLocalDiscovery)))
         }
         return rows
+    }
+
+    /// `tier` from 0.
+    static func rowID(tier: Int, position: Int, host: String) -> String { "\(tier)/\(position)/\(host)" }
+
+    /// As the torrent client has it, so that a row can be matched with its address.
+    static func host(of address: String) -> String {
+        guard let host = URLComponents(string: address)?.host, !host.isEmpty else { return String(localized: "Unreadable address") }
+        return host
     }
 }

@@ -30,6 +30,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 struct InspectorWindow: View {
     @State private var inspector: InspectorModel
     @AppStorage(InspectorTab.storageKey) private var tab = InspectorTab.general
+    @Environment(\.undoManager) private var undoManager
 
     init(model: AppModel) {
         _inspector = State(initialValue: InspectorModel(app: model))
@@ -45,6 +46,8 @@ struct InspectorWindow: View {
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
+            .onAppear { inspector.undoManager = undoManager }
+            .onChange(of: undoManager) { inspector.undoManager = undoManager }
             .onChange(of: inspector.job) { inspector.jobDidChange() }
             .navigationTitle(inspector.job?.name ?? String(localized: "Torrent Info"))
     }

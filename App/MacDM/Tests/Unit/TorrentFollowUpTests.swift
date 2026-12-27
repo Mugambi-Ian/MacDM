@@ -26,4 +26,42 @@ struct TorrentFollowUpTests {
         await app.quit()
         #expect(app.blocked.isEmpty)
     }
+
+    /// Two trackers on this Mac; one is taken off the list while the torrent runs.
+    @Test func aRunningTorrentTakesAChangedTrackerList() async throws {
+        let first = try await TorrentTracker.start(), second = try await TorrentTracker.start()
+        let fixture = TorrentFixture.single("one.bin", size: 300_000, trackers: [[first.httpURL], [second.httpURL]])
+        let app = try LiveApp()
+        await app.launchForTorrents()
+        let id = try await app.add(JobDraft(url: try app.torrentFile(fixture), origin: .manual))
+        app.model.selection = [id]
+        let inspector = InspectorModel(app: app.model)
+        await app.wait { !first.announces().isEmpty && !second.announces().isEmpty }
+        func row(tier: Int) -> String? { inspector.trackers.rows.first { $0.value.tier == tier && $0.value.state == .working }?.id }
+        for _ in 0..<600 where row(tier: 1) == nil || row(tier: 2) == nil {
+            await inspector.refresh()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let gone = try #require(row(tier: 1))
+        await inspector.showAddresses([gone])
+        #expect(inspector.shownAddresses == [gone: first.httpURL])
+
+        await inspector.removeTrackers([gone])
+        await app.wait { app.job(id)?.torrent?.trackers == [[second.httpURL]] }
+        // The removed one is told goodbye, and only that one.
+        await app.wait { first.announces().contains { $0.event == "stopped" } }
+        #expect(!second.announces().contains { $0.event == "stopped" })
+        await inspector.refresh()
+        #expect(inspector.trackers.rows.count { $0.value.kind == .tracker } == 1)
+
+        app.model.perform(.pause, on: [id])
+        await app.waitFor(.paused, id)
+        #expect(app.job(id)?.torrent?.trackers == [[second.httpURL]])
+        let asked = first.announces().count
+        app.model.perform(.resume, on: [id])
+        await app.wait { second.announces().count { $0.event == "started" } == 2 }
+        #expect(first.announces().count == asked && app.job(id)?.torrent?.trackers == [[second.httpURL]])
+        await app.quit()
+        #expect(app.blocked.isEmpty)
+    }
 }

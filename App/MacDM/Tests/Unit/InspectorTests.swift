@@ -175,7 +175,7 @@ struct InspectorTests {
         let job = torrent()
         let (fixture, inspector) = setUp(job)
         // Not active: the hosts of the job, and never more of an address than that.
-        #expect(inspector.trackers.rows.map(\.value.host) == ["t.example.com", "u.example.com", "DHT", "Peer exchange"])
+        #expect(inspector.trackers.rows.map(\.value.host) == ["t.example.com", "u.example.com", "DHT", "Peer exchange", "Local discovery"])
         #expect(inspector.trackers.rows.allSatisfy { !"\($0.value)".contains("secret") })
         #expect(inspector.trackers.rows.first?.value.state == .inactive)
 

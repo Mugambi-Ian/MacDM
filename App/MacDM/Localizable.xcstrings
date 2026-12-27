@@ -301,6 +301,12 @@
     "A new token could not be made. The old one still works." : {
 
     },
+    "Add Trackers" : {
+
+    },
+    "Add…" : {
+
+    },
     "API key" : {
 
     },
@@ -455,6 +461,12 @@
 
     },
     "Archives after extracting" : {
+
+    },
+    "Ask this tracker earlier" : {
+
+    },
+    "Ask this tracker later" : {
 
     },
     "Ask Trackers for More Peers" : {
@@ -873,6 +885,9 @@
     "Enter an address such as http://proxy.example.com:8080 or socks5://127.0.0.1:1080." : {
 
     },
+    "Enter at least one tracker address." : {
+
+    },
     "Every paired browser stops working until you paste the new token into its extension." : {
 
     },
@@ -1012,6 +1027,9 @@
 
     },
     "Hide" : {
+
+    },
+    "Hide Address" : {
 
     },
     "Hide pairing token" : {
@@ -1192,6 +1210,9 @@
     "Load Sample Data" : {
 
     },
+    "Local discovery" : {
+
+    },
     "Location" : {
 
     },
@@ -1282,6 +1303,9 @@
     "Move %lld files to the Trash and remove them from the list?" : {
 
     },
+    "Move Down" : {
+
+    },
     "Move to Bottom" : {
 
     },
@@ -1292,6 +1316,9 @@
 
     },
     "Move to Trash" : {
+
+    },
+    "Move Up" : {
 
     },
     "Move “%@” to the Trash and remove it from the list?" : {
@@ -1478,6 +1505,9 @@
 
     },
     "On" : {
+
+    },
+    "One address on each line. Trackers on neighbouring lines share a tier; an empty line starts the next one." : {
 
     },
     "Only %@ are free on that disk." : {
@@ -1778,6 +1808,9 @@
     "Remove this window" : {
 
     },
+    "Remove Trackers" : {
+
+    },
     "Remove window %lld" : {
 
     },
@@ -1959,6 +1992,9 @@
 
     },
     "Show %@ in Finder" : {
+
+    },
+    "Show Address" : {
 
     },
     "Show Extension Folder" : {
@@ -2180,6 +2216,9 @@
     "The file matches." : {
 
     },
+    "The full address can contain a key that identifies you to the tracker" : {
+
+    },
     "The import did not finish. Try again." : {
 
     },
@@ -2267,6 +2306,12 @@
     "The torrent file could not be saved." : {
 
     },
+    "The torrent has these trackers already." : {
+
+    },
+    "The trackers of a private torrent can’t be changed." : {
+
+    },
     "The webhook accepted the test message." : {
 
     },
@@ -2343,6 +2388,12 @@
 
     },
     "Tracker" : {
+
+    },
+    "Tracker addresses" : {
+
+    },
+    "Tracker Change" : {
 
     },
     "Trackers" : {

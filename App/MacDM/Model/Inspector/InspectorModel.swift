@@ -44,10 +44,19 @@ final class InspectorModel {
     /// What the job allows, kept here so that a table is not rebuilt with every progress report.
     private(set) var canChooseFiles = false
     private(set) var canReannounce = false
+    private(set) var canEditTrackers = false
     private(set) var isComplete = false
     private(set) var portForwarding: PortForwardingStatus?
     var peerSelection: Set<String> = []
     var trackerSelection: Set<String> = []
+    /// Full addresses by row, only for those that the owner asked to see. They can hold passkeys: never
+    /// logged, and forgotten when the tab or the torrent is left.
+    var shownAddresses: [String: String] = [:]
+    /// Why the tracker list was not changed. Never contains an address.
+    var trackerProblem: String?
+    @ObservationIgnored var isChangingTrackers = false { didSet { allow(job) } }
+    @ObservationIgnored var trackerRowToSelect: String?
+    @ObservationIgnored weak var undoManager: UndoManager?
     var fileSelection: Set<String> = []
     var peerSort = PeerSort(column: .address, ascending: true) {
         didSet {
@@ -102,6 +111,7 @@ final class InspectorModel {
         guard !Task.isCancelled, shown == id, target == .torrent(id) else { return }
         if forwarding != portForwarding { portForwarding = forwarding }
         apply(snapshot)
+        await refreshShownAddresses(id)
     }
 
     /// Leaves everything of the previous torrent behind.
@@ -116,6 +126,9 @@ final class InspectorModel {
         peerSelection = []
         trackerSelection = []
         fileSelection = []
+        hideAddresses()
+        trackerProblem = nil
+        trackerRowToSelect = nil
         if numbers != nil { numbers = nil }
         apply(nil)
     }
@@ -128,11 +141,15 @@ final class InspectorModel {
         var update = Update()
         update.peers = peers.apply((new?.peers ?? []).map { ($0.address, $0) })
         update.trackers = trackers.apply(TrackerValue.rows(
-            job: job, snapshot: new, dhtEnabled: app.settings.torrentDHTEnabled,
-            exchangeEnabled: app.settings.torrentPEXEnabled))
+            job: job, snapshot: new, settings: app.settings))
         update.files = showFiles(job)
         if update.peers.removed > 0 { peerSelection.formIntersection(peers.ids) }
-        if update.trackers.removed > 0 { trackerSelection.formIntersection(trackers.ids) }
+        if update.trackers.removed > 0 {
+            trackerSelection.formIntersection(trackers.ids)
+            let left = shownAddresses.filter { trackers.ids.contains($0.key) }
+            if left.count != shownAddresses.count { shownAddresses = left }
+        }
+        selectMovedTracker()
         let next = new.map {
             Numbers(downloaded: $0.downloadedBytes, uploaded: $0.uploadedBytes, ratio: $0.ratio,
                     availability: $0.availability, uploadSpeed: $0.uploadBytesPerSecond,
@@ -171,7 +188,9 @@ final class InspectorModel {
         let announce = JobAction.reannounce.isEnabled(for: items)
         let complete = job?.status == .completed && job?.finalPath != nil
         if choose != canChooseFiles { canChooseFiles = choose }
+        let edit = job?.torrent?.isPrivate == false && !isChangingTrackers
         if announce != canReannounce { canReannounce = announce }
+        if edit != canEditTrackers { canEditTrackers = edit }
         if complete != isComplete { isComplete = complete }
     }
 
