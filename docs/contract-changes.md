@@ -94,3 +94,25 @@ Additive unless it says otherwise.
 | MacDMModels | `Features.verifiesChecksums` is removed | `Checksum.isActive(settings)` decides |
 | App | `QueueFacade` gains the torrent commands, `portForwarding()`, `keepAnyway(_:)`, `extract(_:)`, all with defaults | |
 | App | `CoreStack.init` takes `torrentAccess:` (this Mac only by default) and `trackerSession:` | Only `QueueFactory.make` can ask for the internet |
+
+## WP33: protocol completeness (spec/13 sections 20.1 to 20.3 and 20.5 to 20.7), granted in its brief
+
+All additive: new values come last in their initialisers and have defaults. Data written before still loads.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `Settings.torrentLSDEnabled: Bool` (`true`) | Local discovery can be turned off |
+| MacDMModels | `TorrentState.hasEditedTrackers`, `comment`, `creator`, `creationDate`; `setTrackers(_:)`, `checkedTrackers(_:)`, `maximumTrackers`, `maximumTrackerLength` | The owner's tracker list survives a restart; what the maker of the torrent says |
+| MacDMModels | `TrackerListError` | Private torrents, bad addresses, too many |
+| MacDMModels | `TorrentDownloading.setTrackers(_:_:)` and `trackerAddresses(_:)`, with defaults (`.notActive`, nil) | Change and show the list of a running torrent. The full addresses are not in the snapshot, because they can hold passkeys and a snapshot may be logged |
+| MacDMModels | `TorrentProgress.TrackerRow.completed`; `seeds` and `leechers` now also come from scrapes | Scrape |
+| MacDMModels | `TorrentProgress.PeerRow.source` | Where a peer comes from |
+| MacDMModels | `TorrentProgress.peersFromLocalDiscovery`, `pieces: PieceMap?`, `webSeeds: [WebSeedRow]` | Exact bitfield, pieces in progress, availability (at most 2,000 groups), web seeds |
+| MacDMModels | `WebSeedFetching`, `WebSeedConnection`, `WebSeedReply`, `WebSeedFailure` | The torrent client does not know the engine |
+| MacDMQueue | `EngineWebSeeds` | Implements them over `DownloadEngine.makeFetchSession` |
+| MacDMTorrent | `TorrentEnvironment.webSeeds`, nil by default: web seeds are then not used | The integrator sets it |
+| MacDMTestSupport | `TorrentFixture.with(_:)`, `.list`, `.text`; `metainfo` can be set; `TorrentTracker.scrapes()` | Torrents with other fields around the same `info` |
+| Tools/bttracker | `--ipv6`, `--scrape-interval`, `--no-scrape`; scrape over HTTP and UDP; `peers6` | Tests |
+| Package.swift | `MacDMTorrentTests` also depends on `MacDMEngine` and `MacDMQueue` | Web seeds are tested with the real engine. No product depends on more than before |
+
+`MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new fields.

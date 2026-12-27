@@ -26,6 +26,13 @@ public final class TorrentTracker: Sendable {
         }
     }
 
+    public struct Scrape: Decodable, Sendable {
+        /// `http` or `udp`.
+        public var scrape: String
+        public var info_hashes: [String]
+        public var path: String?
+    }
+
     public struct Failure: Error {}
 
     public let httpURL: String
@@ -55,12 +62,12 @@ public final class TorrentTracker: Sendable {
             process.terminate()
             throw Failure()
         }
-        return TorrentTracker(http: http, udp: udp, process: process, input: input, folder: folder)
+        return TorrentTracker(host: options.contains("--ipv6") ? "[::1]" : "127.0.0.1", http: http, udp: udp, process: process, input: input, folder: folder)
     }
 
-    private init(http: Int, udp: Int, process: Process, input: Pipe, folder: TemporaryDirectory) {
-        httpURL = "http://127.0.0.1:\(http)/announce"
-        udpURL = "udp://127.0.0.1:\(udp)"
+    private init(host: String, http: Int, udp: Int, process: Process, input: Pipe, folder: TemporaryDirectory) {
+        httpURL = "http://\(host):\(http)/announce"
+        udpURL = "udp://\(host):\(udp)"
         self.process = process
         self.input = input
         self.folder = folder
@@ -69,10 +76,13 @@ public final class TorrentTracker: Sendable {
     deinit { if process.isRunning { process.terminate() } }
 
     /// Every announce so far, oldest first.
-    public func announces() -> [Announce] {
+    public func announces() -> [Announce] { entries() }
+    public func scrapes() -> [Scrape] { entries() }
+
+    private func entries<Entry: Decodable>() -> [Entry] {
         guard let text = try? String(contentsOf: folder.url.appending(path: "log.jsonl"), encoding: .utf8) else { return [] }
         // The last line may still be being written.
-        return text.split(separator: "\n").compactMap { try? JSONDecoder().decode(Announce.self, from: Data($0.utf8)) }
+        return text.split(separator: "\n").compactMap { try? JSONDecoder().decode(Entry.self, from: Data($0.utf8)) }
     }
 }
 
@@ -96,7 +106,7 @@ public struct TorrentFixture: Sendable {
     public let totalLength: Int64
     /// The bencoded `info` dictionary.
     public let info: Data
-    public let metainfo: Data
+    public var metainfo: Data
     /// 20 bytes.
     public let infoHash: Data
     /// Version 2 and hybrid torrents: 32 bytes. `infoHash` of a pure version 2 torrent is the start of it.
@@ -156,6 +166,23 @@ public struct TorrentFixture: Sendable {
         self.metainfo = metainfo
         infoHash = Data(Insecure.SHA1.hash(data: info))
     }
+
+    /// The torrent file with other fields around the same `info`: bencoded values by key. A version 2
+    /// torrent keeps its piece layers, so the keys must come after that one, as `url-list` does.
+    public func with(_ fields: [String: Data]) -> TorrentFixture {
+        var copy = self
+        guard infoHashV2 == nil else {
+            copy.metainfo = fields.reduce(Data(metainfo.dropLast())) { $0 + Self.text($1.key) + $1.value } + Data("e".utf8)
+            return copy
+        }
+        let entries = fields.merging(["info": info]) { first, _ in first }.sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
+        copy.metainfo = entries.reduce(Data("d".utf8)) { $0 + Self.text($1.key) + $1.value } + Data("e".utf8)
+        return copy
+    }
+
+    /// `url-list` for `with`.
+    public static func list(_ values: [String]) -> Data { Data("l".utf8) + values.reduce(Data()) { $0 + text($1) } + Data("e".utf8) }
+    public static func text(_ value: String) -> Data { Data("\(value.utf8.count):\(value)".utf8) }
 
     /// For `TorrentsV2.swift`. `files` includes the padding.
     init(name: String, files: [File], isSingleFile: Bool, pieceLength: Int, info: Data, metainfo: Data, infoHash: Data, infoHashV2: Data) {

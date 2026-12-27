@@ -72,6 +72,16 @@ final class DHTNode {
 
     let family: DHTFamily
     let id: NodeID
+
+    // The node for the other family, if there is one (BEP 32), and the owner of both.
+    /// Whether the other one knows few nodes, so that ours should be asked for some.
+    var needsForeignContacts: () -> Bool = { false }
+    var foundForeignContacts: ([DHTContact], Duration) -> Void = { _, _ in }
+    /// Nodes of the other family for somebody who wants them.
+    var foreignContacts: (_ target: NodeID, _ asker: PeerAddress, Duration) -> [DHTContact] = { _, _, _ in [] }
+    /// Enough nodes agree on how they see us.
+    var foundOwnAddress: (PeerAddress) -> Void = { _ in }
+    private var vote = AddressVote()
     private(set) var table: DHTRoutingTable
     private(set) var store = DHTPeerStore()
     private var tokens: DHTTokens
@@ -214,6 +224,13 @@ final class DHTNode {
     /// A peer runs a node at this address (its `port` message).
     func offer(_ address: PeerAddress, _ now: Duration) { probe(address, nil, now) }
 
+    /// Somebody told our sibling of these. They are pinged before they count.
+    func consider(_ contacts: [DHTContact], _ now: Duration) {
+        guard table.goodCount(now) < Self.enoughNodes else { return }
+        for contact in contacts where family.contains(contact.address) && isAllowed(contact.address) && contact.id != id { table.load(contact) }
+        if !table.isEmpty { nextBootstrap = min(nextBootstrap, now + .seconds(2)) }
+    }
+
     /// Pings a host we have not heard, to find out whether packets reach it and what its id is.
     private func probe(_ address: PeerAddress, _ id: NodeID?, _ now: Duration) {
         guard address.port != 0, family.contains(address), isAllowed(address), !table.hasProven(address, now) else { return }
@@ -231,7 +248,12 @@ final class DHTNode {
         var transaction: Data
         repeat { transaction = Data((0..<4).map { _ in UInt8.random(in: .min ... .max) }) } while pending[transaction] != nil
         pending[transaction] = Pending(address: address, id: id, purpose: purpose, sent: now, isRouter: isRouter)
-        send(DHTMessage.encode(query, from: self.id, transaction: transaction), address)
+        var wanted: Set<DHTFamily> = []
+        switch query {
+        case .findNode, .getPeers: if needsForeignContacts() { wanted = Set(DHTFamily.allCases) }
+        default: break
+        }
+        send(DHTMessage.encode(query, from: self.id, transaction: transaction, wanting: wanted), address)
         return true
     }
 
@@ -288,12 +310,13 @@ final class DHTNode {
         switch message.body {
         case .query(let query, let sender, let isReadOnly):
             guard sender != id, limiter.allows(address, now) else { return }
-            answer(query, message.transaction, DHTContact(id: sender, address: address), packet.count, now)
+            answer(query, message.transaction, DHTContact(id: sender, address: address), packet.count, wanted: message.wanted, now)
             if !isReadOnly, table.asked(DHTContact(id: sender, address: address), now) { probe(address, sender, now) }
         case .response(let response):
             // Only from the address we asked, and only once.
             guard let question = pending[message.transaction], question.address == address else { return }
             pending[message.transaction] = nil
+            if let own = message.ownAddress.flatMap({ vote.add($0, from: address) }) { foundOwnAddress(own) }
             answered(question, response, now)
         case .failure:
             guard let question = pending[message.transaction], question.address == address else { return }
@@ -316,7 +339,9 @@ final class DHTNode {
         }
         if !question.isRouter { heard(DHTContact(id: response.id, address: address), now) }
         guard case .lookup(let key) = question.purpose, let search = searches[key] else { return }
-        let contacts = response.contacts.filter { $0.id != id && isAllowed($0.address) && $0.address.maySpread(with: address) }
+        let usable = response.contacts.filter { $0.id != id && isAllowed($0.address) && $0.address.maySpread(with: address) }
+        let contacts = usable.filter { family.contains($0.address) }
+        if contacts.count < usable.count { foundForeignContacts(usable.filter { !family.contains($0.address) }, now) }
         searches[key]?.lookup.answered(address, token: response.token, contacts)
         if case .torrent(let hash) = search.goal, let torrent = torrents[hash] {
             let peers = response.peers.filter { isAllowed($0) && $0.maySpread(with: address) }
@@ -342,18 +367,23 @@ final class DHTNode {
 
     // MARK: Answering
 
-    private func answer(_ query: DHTMessage.Query, _ transaction: Data, _ asker: DHTContact, _ length: Int, _ now: Duration) {
+    private func answer(_ query: DHTMessage.Query, _ transaction: Data, _ asker: DHTContact, _ length: Int, wanted: Set<DHTFamily>, _ now: Duration) {
         let address = asker.address
+        func contacts(near target: NodeID) -> [DHTContact] {
+            let own = wanted.isEmpty || wanted.contains(family)
+                ? table.shared(for: target, count: DHTRoutingTable.bucketSize, with: address, now) : []
+            return own + (wanted.isEmpty || wanted == [family] ? [] : foreignContacts(target, address, now))
+        }
         var response = DHTMessage.Response(id: id)
         var isProven = table.hasProven(address, now)
         switch query {
         case .ping: break
         case .unknown: return reply(DHTMessage.encode(.unknownMethod, transaction: transaction), to: address, length * Self.amplificationLimit)
         case .findNode(let target):
-            response.contacts = table.shared(for: target, count: DHTRoutingTable.bucketSize, with: address, now)
+            response.contacts = contacts(near: target)
         case .getPeers(let hash):
             response.token = tokens.token(for: address)
-            response.contacts = table.shared(for: hash, count: DHTRoutingTable.bucketSize, with: address, now)
+            response.contacts = contacts(near: hash)
             response.peers = store.peers(for: hash, limit: Self.maximumPeersPerResponse, with: address, now)
         case .announcePeer(let hash, let port, let token):
             guard tokens.isValid(token, for: address), let peer = PeerAddress(ip: address.ip, port: port ?? address.port) else {
@@ -363,23 +393,23 @@ final class DHTNode {
             store.add(peer, to: hash, now)
         }
         let limit = isProven ? Self.maximumResponse : min(length * Self.amplificationLimit, Self.maximumResponse)
-        reply(fit(response, transaction, limit), to: address, limit)
+        reply(fit(response, transaction, address, limit), to: address, limit)
     }
 
     /// Leaves out contacts and peers, whichever takes more room, until the answer fits.
-    private func fit(_ response: DHTMessage.Response, _ transaction: Data, _ limit: Int) -> Data {
+    private func fit(_ response: DHTMessage.Response, _ transaction: Data, _ address: PeerAddress, _ limit: Int) -> Data {
         var response = response
-        var packet = DHTMessage.encode(response, family: family, transaction: transaction)
+        var packet = DHTMessage.encode(response, transaction: transaction, to: address)
         while packet.count > limit, !(response.contacts.isEmpty && response.peers.isEmpty) {
             // Each peer takes two bytes more than its address for its length.
-            let (contacts, peers) = (response.contacts.count * family.contactLength, response.peers.count * (family.peerLength + 2))
+            let (contacts, peers) = (response.contacts.reduce(0) { $0 + NodeID.byteCount + $1.address.ip.count + 2 }, response.peers.count * (family.peerLength + 2))
             let excess = packet.count - limit
             if peers >= contacts {
                 response.peers.removeLast(min(response.peers.count, max(1, min(excess, peers - contacts) / (family.peerLength + 2))))
             } else {
                 response.contacts.removeLast()
             }
-            packet = DHTMessage.encode(response, family: family, transaction: transaction)
+            packet = DHTMessage.encode(response, transaction: transaction, to: address)
         }
         return packet
     }

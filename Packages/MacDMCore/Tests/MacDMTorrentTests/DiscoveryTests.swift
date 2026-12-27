@@ -7,18 +7,18 @@ import Testing
 @testable import MacDMTorrent
 
 /// A DHT node with a real socket on loopback and no torrent client around it.
-private final class LoopbackNode: Sendable {
+final class LoopbackNode: Sendable {
     let service: DHTService
     let udp: UDPPort
     private let folder: TemporaryDirectory
     let anchor = InfoHash(v1: Digest20(sha1: Data(UUID().uuidString.utf8)))
 
-    init(routers: [UInt16], clock: any Clock<Duration> = ContinuousClock()) async throws {
+    init(routers: [UInt16], hosts: [String] = ["127.0.0.1"], clock: any Clock<Duration> = ContinuousClock()) async throws {
         folder = try TemporaryDirectory()
         let policy = NetworkPolicy.loopback { LoopbackGuard.allows(host: $0) }
         udp = UDPPort(policy: policy)
         var configuration = DHTConfiguration()
-        configuration.routers = routers.map { DHTRouter(host: "127.0.0.1", port: $0) }
+        configuration.routers = routers.flatMap { port in hosts.map { DHTRouter(host: $0, port: port) } }
         service = DHTService(configuration: configuration, policy: policy, time: .make(clock), udp: udp,
                              file: folder.url.appending(path: "dht.dat"), isEnabled: true, port: 0)
         // It runs only while something needs it.
@@ -29,23 +29,25 @@ private final class LoopbackNode: Sendable {
     var port: UInt16 { service.nodePort ?? 0 }
 
     /// The first of them knows nobody; the others start from it.
-    static func network(_ count: Int) async throws -> [LoopbackNode] {
+    static func network(_ count: Int, hosts: [String] = ["127.0.0.1"]) async throws -> [LoopbackNode] {
         var nodes: [LoopbackNode] = []
-        for _ in 0..<count { nodes.append(try await LoopbackNode(routers: nodes.first.map { [$0.port] } ?? [])) }
+        for _ in 0..<count { nodes.append(try await LoopbackNode(routers: nodes.first.map { [$0.port] } ?? [], hosts: hosts)) }
         return nodes
     }
 
     func stop() async { await service.shutDown() }
 }
 
-private extension DHTService {
+extension DHTService {
+    var node: DHTNode? { nodes[.ipv4] }
     var goodNodes: Int { node?.table.goodCount(.zero) ?? 0 }
+    var goodIPv6Nodes: Int { nodes[.ipv6]?.table.goodCount(.zero) ?? 0 }
     var nodeID: NodeID? { node?.id }
     var isRunning: Bool { node != nil }
     func holds(_ hash: NodeID) -> Bool { node?.store.peers(for: hash, limit: 1, with: PeerAddress(host: "127.0.0.1", port: 1)!, .zero).isEmpty == false }
 }
 
-private extension TorrentSession {
+extension TorrentSession {
     var strikeCounts: [UInt16: Int] { Dictionary(uniqueKeysWithValues: strikes.map { ($0.key.port, $0.value) }) }
     var bannedPorts: Set<UInt16> { Set(banned.map(\.port)) }
     func origin(ofPort port: UInt16) -> PeerOrigin? { known.first { $0.key.port == port }?.value.origin }
@@ -81,7 +83,7 @@ private struct Metadata {
     var forged: Data { Data(info.map { $0 ^ 0xFF }) }
 }
 
-private func magnetJob(_ client: TestClient, _ hex: String, peers: [UInt16] = [], trackers: [String] = []) async throws -> Job {
+func magnetJob(_ client: TestClient, _ hex: String, peers: [UInt16] = [], trackers: [String] = []) async throws -> Job {
     let extra = peers.map { "&x.pe=127.0.0.1:\($0)" } + trackers.map { "&tr=" + ($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") }
     let preview = try await client.client.inspect(.magnet("magnet:?xt=urn:btih:\(hex)" + extra.joined()))
     var state = preview.state
@@ -90,7 +92,7 @@ private func magnetJob(_ client: TestClient, _ hex: String, peers: [UInt16] = []
                destinationDirectory: client.downloads.path(percentEncoded: false), status: .running, torrent: state)
 }
 
-private let noTracker: @Sendable (inout TorrentEnvironment) -> Void = { $0.tracker = FakeTracker.peers { [] } }
+let noTracker: @Sendable (inout TorrentEnvironment) -> Void = { $0.tracker = FakeTracker.peers { [] } }
 
 private func withDHT(_ routers: [UInt16]) -> (inout TorrentEnvironment) -> Void {
     { environment in

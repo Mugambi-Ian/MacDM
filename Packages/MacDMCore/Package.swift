@@ -42,7 +42,8 @@ let package = Package(
         + modules.map {
             .testTarget(
                 name: "\($0.name)Tests",
-                dependencies: $0.dependencies + [.init(stringLiteral: $0.name), "MacDMTestSupport"],
+                // Web seeds are tested with the real HTTP engine, which only the queue joins to the torrent client.
+                dependencies: $0.dependencies + ($0.name == "MacDMTorrent" ? ["MacDMEngine", "MacDMQueue"] : []) + [.init(stringLiteral: $0.name), "MacDMTestSupport"],
                 swiftSettings: settings)
         }
 )

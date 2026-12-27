@@ -28,6 +28,8 @@ final class Peer {
     /// The hash this connection was made under: its swarm, and with it the version it speaks.
     var swarm: Digest20?
     var capabilities: PeerCapabilities = []
+    /// nil unless both sides speak the fast extension.
+    var fast: FastState?
     var handshake: ExtensionHandshake?
     /// Where others can connect to it: its address for outgoing connections, or what it told us.
     var listenAddress: PeerAddress?
@@ -86,6 +88,10 @@ final class Peer {
 
     var isReady: Bool { state == .ready }
     var isSeed: Bool { have?.isComplete ?? false }
+    /// It wants nothing from anybody (BEP 21): it has all, or all it was told to get.
+    var isUploadOnly = false
+    /// Two of these have nothing to say to each other.
+    var wantsNothing: Bool { isSeed || isUploadOnly }
     var identity: PeerIdentity { PeerIdentity(address: (listenAddress ?? stream.remote).banKey, id: peerID) }
 
     func drop(_ block: BlockRequest) {
@@ -94,7 +100,7 @@ final class Peer {
         dropped.insert(block)
     }
 
-    func row(optimistic: SourceID?) -> TorrentProgress.PeerRow {
+    func row(optimistic: SourceID?, origin: PeerOrigin?) -> TorrentProgress.PeerRow {
         var flags: Set<TorrentProgress.PeerRow.Flag> = []
         if isIncoming { flags.insert(.incoming) }
         if isInterested { flags.insert(.interested) }
@@ -108,7 +114,8 @@ final class Peer {
             client: handshake?.client.flatMap { $0.isEmpty ? nil : $0 } ?? peerID?.clientName ?? "Unknown",
             progress: have.map { $0.count > 0 ? Double($0.setCount) / Double($0.count) : 0 } ?? 0,
             downloadBytesPerSecond: download.bytesPerSecond, uploadBytesPerSecond: upload.bytesPerSecond,
-            downloadedBytes: downloaded, uploadedBytes: uploaded, flags: flags, isEncrypted: stream.isEncrypted)
+            downloadedBytes: downloaded, uploadedBytes: uploaded, flags: flags, isEncrypted: stream.isEncrypted,
+            source: origin?.source ?? (isIncoming ? .incoming : nil))
     }
 }
 
@@ -123,7 +130,7 @@ struct KnownPeer: Sendable {
     var failures = 0
     var nextAttempt = Duration.zero
     var connection: SourceID?
-    /// Has everything: of no use once we are complete.
+    /// Has everything, or wants no more: of no use once we are complete.
     var isSeed = false
     var hasConnected = false
     /// What peer exchange said about it. Unconfirmed.

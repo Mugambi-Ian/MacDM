@@ -1,4 +1,5 @@
 import Foundation
+import MacDMModels
 
 /// The extension handshake (BEP 10), message id 0.
 struct ExtensionHandshake: Sendable, Equatable {
@@ -97,7 +98,21 @@ extension PeerSourcing {
 }
 
 /// How an address became known.
-enum PeerOrigin: Sendable, Hashable { case tracker, magnet, resume, incoming, dht, exchange, local }
+enum PeerOrigin: Sendable, Hashable {
+    case tracker, magnet, resume, incoming, dht, exchange, local
+
+    var source: TorrentProgress.PeerRow.Source {
+        switch self {
+        case .tracker: .tracker
+        case .magnet: .magnet
+        case .resume: .resume
+        case .incoming: .incoming
+        case .dht: .dht
+        case .exchange: .exchange
+        case .local: .local
+        }
+    }
+}
 
 /// What an extension may do with its session. Only valid on the session's queue.
 final class ExtensionHost {
@@ -149,6 +164,6 @@ final class ExtensionHost {
 
     /// Connected peers with the addresses others can reach them at.
     var connectedPeers: [(id: SourceID, address: PeerAddress?, isSeed: Bool, isOutgoing: Bool)] {
-        session.assumeIsolated { $0.peers.values.filter(\.isReady).map { ($0.id, $0.listenAddress, $0.isSeed, !$0.isIncoming) } }
+        session.assumeIsolated { $0.peers.values.filter(\.isReady).map { ($0.id, $0.listenAddress, $0.wantsNothing, !$0.isIncoming) } }
     }
 }

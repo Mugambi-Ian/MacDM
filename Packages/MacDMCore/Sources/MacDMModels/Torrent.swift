@@ -29,12 +29,20 @@ public struct TorrentState: Codable, Sendable, Equatable {
     public var infoHashV2: String?
     /// nil until the metadata is known.
     public var metaVersion: TorrentMetaVersion?
+    /// The owner changed `trackers`: those in the torrent file are not added again.
+    public var hasEditedTrackers: Bool
+    // Said by whoever made the torrent. Cleaned and shortened, but untrusted text.
+    public var comment: String?
+    /// The program it was made with.
+    public var creator: String?
+    public var creationDate: Date?
 
     public init(infoHash: String, magnet: String? = nil, metadataComplete: Bool = true, pieceLength: Int64 = 0,
                 pieceCount: Int = 0, isPrivate: Bool = false, files: [TorrentFile] = [], trackers: [[String]] = [],
                 webSeeds: [String] = [], uploadedBytes: Int64 = 0, downloadedBytes: Int64 = 0,
                 seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil, infoHashV2: String? = nil,
-                metaVersion: TorrentMetaVersion? = nil) {
+                metaVersion: TorrentMetaVersion? = nil, hasEditedTrackers: Bool = false, comment: String? = nil,
+                creator: String? = nil, creationDate: Date? = nil) {
         self.infoHash = infoHash
         self.magnet = magnet
         self.metadataComplete = metadataComplete
@@ -50,6 +58,10 @@ public struct TorrentState: Codable, Sendable, Equatable {
         self.seedPolicy = seedPolicy
         self.infoHashV2 = infoHashV2
         self.metaVersion = metaVersion
+        self.hasEditedTrackers = hasEditedTrackers
+        self.comment = comment
+        self.creator = creator
+        self.creationDate = creationDate
     }
 
     /// Requires `infoHash`; everything else has a default.
@@ -70,6 +82,10 @@ public struct TorrentState: Codable, Sendable, Equatable {
         seedPolicy = try c.decodeIfPresent(SeedPolicy.self, forKey: .seedPolicy)
         infoHashV2 = try c.decodeIfPresent(String.self, forKey: .infoHashV2)
         metaVersion = try c.decodeIfPresent(TorrentMetaVersion.self, forKey: .metaVersion)
+        hasEditedTrackers = try c.value(.hasEditedTrackers, or: false)
+        comment = try c.decodeIfPresent(String.self, forKey: .comment)
+        creator = try c.decodeIfPresent(String.self, forKey: .creator)
+        creationDate = try c.decodeIfPresent(Date.self, forKey: .creationDate)
     }
 
     /// Size of the wanted files.
@@ -252,8 +268,10 @@ public struct TorrentProgress: Sendable, Equatable {
         /// As told by the tracker.
         public var seeds: Int?
         public var leechers: Int?
+        /// How often the torrent has been downloaded completely, as told by the tracker.
+        public var completed: Int?
         public init(host: String, tier: Int, status: Status, nextAnnounce: Duration?, lastAnnounce: Duration? = nil,
-                    peersReturned: Int, seeds: Int? = nil, leechers: Int? = nil) {
+                    peersReturned: Int, seeds: Int? = nil, leechers: Int? = nil, completed: Int? = nil) {
             self.host = host
             self.tier = tier
             self.status = status
@@ -262,6 +280,7 @@ public struct TorrentProgress: Sendable, Equatable {
             self.peersReturned = peersReturned
             self.seeds = seeds
             self.leechers = leechers
+            self.completed = completed
         }
     }
 
@@ -270,6 +289,12 @@ public struct TorrentProgress: Sendable, Equatable {
             case incoming, interested, choking, unchoked, optimistic, snubbed, seed
         }
         public enum Transport: String, Sendable, CaseIterable { case tcp, utp }
+        /// How the client learned of the peer.
+        public enum Source: String, Sendable, CaseIterable {
+            case tracker, magnet, dht, exchange, local, incoming
+            /// Known from the last time the torrent ran.
+            case resume
+        }
         public var address: String
         public var transport: Transport
         /// Obfuscated with RC4. Not a statement about privacy.
@@ -283,9 +308,11 @@ public struct TorrentProgress: Sendable, Equatable {
         public var downloadedBytes: Int64
         public var uploadedBytes: Int64
         public var flags: Set<Flag>
+        /// nil: not known.
+        public var source: Source?
         public init(address: String, transport: Transport = .tcp, client: String, progress: Double,
                     downloadBytesPerSecond: Double, uploadBytesPerSecond: Double, downloadedBytes: Int64 = 0,
-                    uploadedBytes: Int64 = 0, flags: Set<Flag>, isEncrypted: Bool = false) {
+                    uploadedBytes: Int64 = 0, flags: Set<Flag>, isEncrypted: Bool = false, source: Source? = nil) {
             self.address = address
             self.transport = transport
             self.client = client
@@ -296,6 +323,7 @@ public struct TorrentProgress: Sendable, Equatable {
             self.uploadedBytes = uploadedBytes
             self.flags = flags
             self.isEncrypted = isEncrypted
+            self.source = source
         }
     }
 
@@ -316,13 +344,19 @@ public struct TorrentProgress: Sendable, Equatable {
     public var trackers: [TrackerRow]
     public var peersFromDHT: Int
     public var peersFromExchange: Int
+    /// Connected peers that announced themselves on the local network.
+    public var peersFromLocalDiscovery: Int
     /// Every connected peer.
     public var peers: [PeerRow]
+    /// nil until the metadata is known.
+    public var pieces: PieceMap?
+    public var webSeeds: [WebSeedRow]
 
     public init(jobID: Job.ID, phase: Phase, downloadedBytes: Int64 = 0, uploadedBytes: Int64 = 0, ratio: Double = 0,
                 downloadBytesPerSecond: Double = 0, uploadBytesPerSecond: Double = 0, peersConnected: Int = 0,
                 seedsConnected: Int = 0, peersKnown: Int = 0, availability: Double = 0, files: [FileProgress] = [],
-                trackers: [TrackerRow] = [], peersFromDHT: Int = 0, peersFromExchange: Int = 0, peers: [PeerRow] = []) {
+                trackers: [TrackerRow] = [], peersFromDHT: Int = 0, peersFromExchange: Int = 0, peers: [PeerRow] = [],
+                peersFromLocalDiscovery: Int = 0, pieces: PieceMap? = nil, webSeeds: [WebSeedRow] = []) {
         self.jobID = jobID
         self.phase = phase
         self.downloadedBytes = downloadedBytes
@@ -339,6 +373,9 @@ public struct TorrentProgress: Sendable, Equatable {
         self.peersFromDHT = peersFromDHT
         self.peersFromExchange = peersFromExchange
         self.peers = peers
+        self.peersFromLocalDiscovery = peersFromLocalDiscovery
+        self.pieces = pieces
+        self.webSeeds = webSeeds
     }
 }
 
@@ -376,6 +413,15 @@ public protocol TorrentDownloading: Sendable {
     /// Verifies every piece again, now or, if the job is not running, at its next start.
     func recheck(_ id: Job.ID) async
     func reannounce(_ id: Job.ID) async
+    /// Replaces the trackers of a running torrent and returns the list as it is now. Those that were
+    /// removed are told goodbye, new ones are asked at once, the others notice nothing. The change comes
+    /// back as a `.metadata` event too. Fails with `.notActive` when the torrent is not running.
+    @discardableResult
+    func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]]
+    /// The full addresses by tier, in the order of `TorrentProgress.trackers`. nil when the torrent is not
+    /// running. They can contain private passkeys, which is why the snapshot, which may end up in a log,
+    /// does not have them: only for changing the list and for "Show Address".
+    func trackerAddresses(_ id: Job.ID) async -> [[String]]?
     /// nil when the torrent is not active.
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
     func settingsDidChange() async
@@ -392,6 +438,8 @@ extension TorrentDownloading {
     public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async {}
     public func networkDidChange() async {}
     public func checkpoint() async {}
+    public func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]] { throw .notActive }
+    public func trackerAddresses(_ id: Job.ID) async -> [[String]]? { nil }
 }
 
 /// The stored metainfo and resume files of torrents, by info-hash. Implemented by `FileTorrentStore`

@@ -36,6 +36,14 @@ struct Metainfo: Sendable, Equatable {
     let isPrivate: Bool
     let trackers: [[String]]
     let webSeeds: [String]
+    private(set) var origin = Origin()
+
+    /// What the maker of the torrent says about it. Not covered by the info-hash.
+    struct Origin: Sendable, Equatable {
+        var comment: String?
+        var creator: String?
+        var creationDate: Date?
+    }
 
     /// Parses a `.torrent` file. Throws `.invalidTorrent`, `.unsafePath`, or `.hybridMismatch`.
     /// `isStored`: our own copy, in which piece layers can still be missing after a magnet link.
@@ -51,7 +59,23 @@ struct Metainfo: Sendable, Equatable {
         let start = data.startIndex
         let raw = Data(data[(start + range.lowerBound)..<(start + range.upperBound)])
         let values = Bencode.dictionary(top.values)
-        try self.init(info: info, raw: raw, layers: values["piece layers"], needsLayers: !isStored, trackers: Self.trackers(values), webSeeds: Self.webSeeds(values["url-list"]))
+        try self.init(info: info, raw: raw, layers: values["piece layers"], needsLayers: !isStored, trackers: Self.trackers(values),
+                      webSeeds: Self.webSeeds(values["url-list"]))
+        origin = Origin(comment: Self.text(values["comment.utf-8"] ?? values["comment"], limit: 4_096),
+                        creator: Self.text(values["created by"], limit: 256),
+                        // From 1970 to the year 5138; anything else is a mistake.
+                        creationDate: values["creation date"]?.integerValue.flatMap {
+                            (1..<100_000_000_000).contains($0) ? Date(timeIntervalSince1970: TimeInterval($0)) : nil
+                        })
+    }
+
+    /// Text for display: without control characters except line breaks, and cut to `limit` characters.
+    private static func text(_ value: Bencode?, limit: Int) -> String? {
+        guard let bytes = value?.bytesValue else { return nil }
+        let text = String(decoding: bytes.prefix(limit * 4), as: UTF8.self).unicodeScalars
+            .filter { $0 == "\n" || $0.properties.generalCategory != .control }.prefix(limit)
+        let clean = String(String.UnicodeScalarView(text)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
     }
 
     /// For metadata fetched from peers (BEP 9). The caller compares `infoHash` with the one it wanted.
@@ -174,7 +198,8 @@ struct Metainfo: Sendable, Equatable {
         TorrentState(infoHash: infoHash.hex, magnet: magnet, metadataComplete: true, pieceLength: pieceLength,
                      pieceCount: pieceCount, isPrivate: isPrivate,
                      files: visibleFiles.map { TorrentFile(path: files[$0].path, length: files[$0].length) },
-                     trackers: trackers, webSeeds: webSeeds, infoHashV2: infoHash.v2Hex, metaVersion: metaVersion)
+                     trackers: trackers, webSeeds: webSeeds, infoHashV2: infoHash.v2Hex, metaVersion: metaVersion,
+                     comment: origin.comment, creator: origin.creator, creationDate: origin.creationDate)
     }
 
     // MARK: Paths

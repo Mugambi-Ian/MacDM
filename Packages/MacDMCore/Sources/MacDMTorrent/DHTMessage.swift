@@ -23,6 +23,7 @@ struct DHTMessage: Sendable, Equatable {
 
     struct Response: Sendable, Equatable {
         var id: NodeID
+        /// Of either family (BEP 32).
         var contacts: [DHTContact] = []
         var peers: [PeerAddress] = []
         var token: Data?
@@ -43,6 +44,10 @@ struct DHTMessage: Sendable, Equatable {
 
     var transaction: Data
     var body: Body
+    /// Which contacts the sender of a query asks for (`want`, BEP 32). Empty: those of the family it uses.
+    var wanted: Set<DHTFamily> = []
+    /// Where the sender of a response sees us (`ip`, BEP 42).
+    var ownAddress: PeerAddress?
 
     /// nil for anything that is not a well-formed message; there is no answer to those.
     init?(_ packet: Data, family: DHTFamily) {
@@ -55,15 +60,19 @@ struct DHTMessage: Sendable, Equatable {
             guard let arguments = value["a"], let id = Self.id(arguments["id"]), let query = Self.query(value["q"]?.bytesValue, arguments)
             else { return nil }
             body = .query(query, from: id, isReadOnly: value["ro"]?.integerValue == 1)
+            wanted = Set((arguments["want"]?.listValue ?? []).prefix(8).compactMap { item in DHTFamily.allCases.first { $0.wantName == item.stringValue } })
         case "r":
             guard let fields = value["r"], let id = Self.id(fields["id"]) else { return nil }
             var response = Response(id: id)
-            response.contacts = fields[family.contactsKey]?.bytesValue.map { family.contacts($0, limit: Self.maximumContacts) } ?? []
+            response.contacts = DHTFamily.allCases.flatMap { family in
+                fields[family.contactsKey]?.bytesValue.map { family.contacts($0, limit: Self.maximumContacts) } ?? []
+            }
             response.peers = (fields["values"]?.listValue ?? []).prefix(Self.maximumPeers).compactMap { item in
                 item.bytesValue.flatMap { $0.count == family.peerLength ? PeerAddress(compact: $0) : nil }
             }.filter(family.contains)
             response.token = fields["token"]?.bytesValue.flatMap { $0.isEmpty || $0.count > Self.maximumToken ? nil : $0 }
             body = .response(response)
+            ownAddress = value["ip"]?.bytesValue.flatMap { PeerAddress(compact: $0) }
         case "e":
             guard value["e"]?.listValue != nil else { return nil }
             body = .failure
@@ -90,7 +99,7 @@ struct DHTMessage: Sendable, Equatable {
 
     // MARK: Encoding
 
-    static func encode(_ query: Query, from id: NodeID, transaction: Data) -> Data {
+    static func encode(_ query: Query, from id: NodeID, transaction: Data, wanting families: Set<DHTFamily> = []) -> Data {
         var arguments: [String: Bencode] = ["id": .bytes(id.bytes)]
         let method: String
         switch query {
@@ -108,16 +117,23 @@ struct DHTMessage: Sendable, Equatable {
             arguments["port"] = .integer(Int64(port ?? 1))
             arguments["token"] = .bytes(token)
         }
+        if !families.isEmpty { arguments["want"] = .list(families.map(\.wantName).sorted().map(Bencode.string)) }
         return Bencode.object(["t": .bytes(transaction), "y": .string("q"), "q": .string(method), "a": .object(arguments),
                                "v": .bytes(Data(ClientIdentity.nodeVersion))]).encoded()
     }
 
-    static func encode(_ response: Response, family: DHTFamily, transaction: Data) -> Data {
+    /// `asker` is told how we see it.
+    static func encode(_ response: Response, transaction: Data, to asker: PeerAddress? = nil) -> Data {
         var fields: [String: Bencode] = ["id": .bytes(response.id.bytes)]
-        if !response.contacts.isEmpty { fields[family.contactsKey] = .bytes(family.encode(response.contacts)) }
+        for family in DHTFamily.allCases {
+            let contacts = response.contacts.filter { family.contains($0.address) }
+            if !contacts.isEmpty { fields[family.contactsKey] = .bytes(family.encode(contacts)) }
+        }
         if !response.peers.isEmpty { fields["values"] = .list(response.peers.map { .bytes($0.compactForm) }) }
         if let token = response.token { fields["token"] = .bytes(token) }
-        return Bencode.object(["t": .bytes(transaction), "y": .string("r"), "r": .object(fields)]).encoded()
+        var message: [String: Bencode] = ["t": .bytes(transaction), "y": .string("r"), "r": .object(fields)]
+        if let asker { message["ip"] = .bytes(asker.compactForm) }
+        return Bencode.object(message).encoded()
     }
 
     static func encode(_ error: ErrorCode, transaction: Data) -> Data {

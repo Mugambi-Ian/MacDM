@@ -3,8 +3,13 @@ import Foundation
 import MacDMModels
 
 /// A block of a piece that failed its check, and who sent it.
+enum BlockSource: Sendable, Hashable {
+    case peer(PeerIdentity)
+    case webSeed(SourceID)
+}
+
 struct Suspect: Sendable {
-    var source: PeerIdentity
+    var source: BlockSource
     var block: Int
     var digest: Data
 }
@@ -36,13 +41,20 @@ extension TorrentSession {
     private static let uploadWindow = 512 * 1024
     private static let maximumUnsent = 4 * 1024 * 1024
     private static let maximumUploadQueue = 1_000
-    private static let maximumUnsolicited = 500
+    static let maximumUnsolicited = 500
 
     // MARK: Addresses
 
     /// `swarm`: the hash under which they were found, where that is known.
     func addPeers(_ addresses: [PeerAddress], _ origin: PeerOrigin, swarm: Digest20? = nil) {
         let maximum = [.dht, .exchange].contains(origin) ? KnownPeer.maximumFromStrangers : KnownPeer.maximum
+        if origin == .local {
+            // Tried first from now on, also when it was known already.
+            for address in addresses where known[address] != nil {
+                known[address]?.origin = .local
+                if known[address]?.failures ?? 0 > 0 { known[address]?.nextAttempt = .zero }
+            }
+        }
         for address in addresses where known.count < maximum {
             if let swarm, known[address] != nil, known[address]?.swarm == nil { known[address]?.swarm = swarm }
             guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !banned.contains(address.banKey) else { continue }
@@ -55,11 +67,20 @@ extension TorrentSession {
         let ready = known.filter { address, peer in
             peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !banned.contains(address.banKey)
         }
-        // Those that worked before come first.
-        for (address, _) in ready.shuffled().sorted(by: { $0.value.hasConnected && !$1.value.hasConnected }) {
+        for address in order(ready) {
             guard peers.count < limits.maximumPeers, services.budget.beginOutgoing() else { return }
             connect(to: address, by: known[address]?.hints.contains(.supportsUTP) == true ? .utpFirst : .together)
         }
+    }
+
+    /// Neighbours on the local network first, then those that worked before, and then by the priority on
+    /// which both sides agree (BEP 40), or at random where that is unknown.
+    func order(_ ready: [PeerAddress: KnownPeer]) -> [PeerAddress] {
+        let port = services.port().announced
+        return ready.map { address, peer in
+            (address: address, group: peer.origin == .local ? 2 : peer.hasConnected ? 1 : 0,
+             priority: services.external.priority(of: address, port: port) ?? UInt32.random(in: .min ... .max))
+        }.sorted { ($0.group, $0.priority) > ($1.group, $1.priority) }.map(\.address)
     }
 
     /// The caller has taken a place in the budget.
@@ -142,6 +163,7 @@ extension TorrentSession {
         peer.peerID = handshake.peerID
         peer.swarm = handshake.infoHash
         peer.capabilities = handshake.capabilities
+        if capabilities.contains(.fast), peer.capabilities.contains(.fast) { peer.fast = FastState() }
         peer.state = .ready
         peer.lastReceived = now
         if let address = peer.listenAddress {
@@ -152,10 +174,8 @@ extension TorrentSession {
         identities[peer.id] = peer.identity
         if identities.count > 4_000, let oldest = identities.keys.min() { identities[oldest] = nil }
 
-        if let content {
-            peer.have = Bitfield(count: content.geometry.pieceCount)
-            if content.picker.verified.setCount > 0 { send(.bitfield(content.picker.verified.data), to: peer) }
-        }
+        if let content { peer.have = Bitfield(count: content.geometry.pieceCount) }
+        sendPieces(to: peer)
         if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
         if peer.capabilities.contains(.dht), content?.metainfo.isPrivate != true, let port = nodePort {
             send(.port(services.port().mapped ?? port), to: peer)
@@ -180,7 +200,9 @@ extension TorrentSession {
     func adoptEarlyState(of peer: Peer) {
         guard peer.have == nil, let content else { return }
         let count = content.geometry.pieceCount
-        var have = Bitfield(count: count)
+        var have = Bitfield(count: count, filled: peer.fast?.earlyAll ?? false)
+        if let allowed = peer.fast?.allowed { peer.fast?.allowed = allowed.filter(content.geometry.isValid) }
+        if let suggested = peer.fast?.suggested { peer.fast?.suggested = suggested.filter(content.geometry.isValid) }
         if let bits = peer.earlyBitfield {
             guard let field = Bitfield(count: count, wire: bits) else { return disconnect(peer, .violation) }
             have = field
@@ -192,9 +214,7 @@ extension TorrentSession {
         peer.earlyBitfield = nil
         peer.earlyHaves = []
         peer.have = have
-        self.content?.picker.addSource(have)
-        haveChanged(peer)
-        updateInterest(peer)
+        gainedPieces(peer)
         // Says that we have the metadata too now, for others who still look for it.
         if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
     }
@@ -235,10 +255,13 @@ extension TorrentSession {
         }
     }
 
-    func disconnectAll() { for peer in Array(peers.values) { disconnect(peer, .useless) } }
+    func disconnectAll() {
+        for peer in Array(peers.values) { disconnect(peer, .useless) }
+        stopWebSeeds()
+    }
 
     /// The peer sent wrong data. Counted by address, so that reconnecting does not clear it.
-    func strike(_ source: PeerIdentity) {
+    private func strike(_ source: PeerIdentity) {
         let key = source.address.banKey
         strikes[key, default: 0] += 1
         guard strikes[key, default: 0] >= Self.maximumStrikes else { return }
@@ -247,7 +270,17 @@ extension TorrentSession {
         for address in known.keys where address.banKey == key { known[address] = nil }
     }
 
-    func strike(_ id: SourceID) { if let source = peers[id]?.identity ?? identities[id] { strike(source) } }
+    func strike(_ source: BlockSource) {
+        switch source {
+        case .peer(let peer): strike(peer)
+        case .webSeed(let id): strikeWebSeed(id)
+        }
+    }
+
+    /// Also after it has left.
+    private func blockSource(_ id: SourceID) -> BlockSource? { id < 0 ? .webSeed(id) : (peers[id]?.identity ?? identities[id]).map { .peer($0) } }
+
+    func strike(_ id: SourceID) { if let source = blockSource(id) { strike(source) } }
 
     /// Timeouts and rates, four times a second.
     func maintainPeers(_ now: Duration) {
@@ -310,6 +343,10 @@ extension TorrentSession {
         }
         guard !isAtEnd else { return disconnect(peer, .failed) }
         requestMore(peer)
+        if hasReleasedBlocks {
+            hasReleasedBlocks = false
+            for other in peers.values where other.id != id { requestMore(other) }
+        }
 
         let delay = payload > 0 ? SessionLimits.delay(limits.download, payload) : .zero
         guard delay > .zero else { return read(peer) }
@@ -330,9 +367,11 @@ extension TorrentSession {
         case .keepAlive, .unknown: return true
         case .choke:
             peer.isChoking = true
-            releaseRequests(of: peer)
+            // With the fast extension it answers each request, also those it will not serve.
+            if peer.fast == nil { releaseRequests(of: peer) }
         case .unchoke:
             peer.isChoking = false
+            peer.fast?.refused = [:]
             peer.lastBlock = now
         case .interested:
             peer.isInterested = true
@@ -342,7 +381,15 @@ extension TorrentSession {
         case .have(let piece): return receivedHave(piece, from: peer)
         case .bitfield(let bits): return receivedBitfield(bits, from: peer)
         case .request(let block): return receivedRequest(block, from: peer)
-        case .cancel(let block): peer.uploads.removeAll { $0 == block }
+        case .cancel(let block):
+            guard peer.uploads.contains(block) else { break }
+            peer.uploads.removeAll { $0 == block }
+            reject(block, of: peer)
+        case .suggest(let piece): return receivedSuggestion(piece, from: peer)
+        case .haveAll: return receivedHaveAll(true, from: peer)
+        case .haveNone: return receivedHaveAll(false, from: peer)
+        case .reject(let block): return receivedReject(block, from: peer)
+        case .allowedFast(let piece): return receivedAllowedFast(piece, from: peer)
         case .piece(let index, let offset, let data):
             return receivedBlock(BlockRequest(piece: index, offset: offset, length: data.count), data, from: peer)
         case .port(let port):
@@ -382,14 +429,21 @@ extension TorrentSession {
         }
         guard peer.have?.setCount == 0, let have = Bitfield(count: content.geometry.pieceCount, wire: bits) else { return false }
         peer.have = have
-        self.content?.picker.addSource(have)
-        haveChanged(peer)
-        updateInterest(peer)
+        gainedPieces(peer)
         return true
     }
 
+    /// The peer has said what it has.
+    func gainedPieces(_ peer: Peer) {
+        guard let have = peer.have else { return }
+        content?.picker.addSource(have)
+        grantFastPieces(to: peer)
+        haveChanged(peer)
+        updateInterest(peer)
+    }
+
     private func haveChanged(_ peer: Peer) {
-        guard peer.isSeed else { return }
+        guard peer.wantsNothing else { return }
         if let address = peer.listenAddress { known[address]?.isSeed = true }
         if phase == .seeding { disconnect(peer, .useless) }
     }
@@ -408,12 +462,12 @@ extension TorrentSession {
     // MARK: Downloading
 
     func requestMore(_ peer: Peer) {
-        guard phase == .downloading, peer.isReady, !peer.isChoking, peer.amInterested, let have = peer.have else { return }
+        guard phase == .downloading, peer.isReady, peer.amInterested, let have = requestable(of: peer) else { return }
         // About one second of data on its way.
         let target = peer.isSnubbed ? 1 : max(Peer.initialPipeline, Int(min(peer.download.bytesPerSecond, 1e9)) / PieceGeometry.blockSize + Peer.initialPipeline)
         peer.pipeline = min(target, Peer.maximumPipeline, peer.handshake?.requestQueue ?? Peer.maximumPipeline)
         let count = peer.pipeline - peer.requests.count
-        guard count > 0, let blocks = content?.picker.pick(for: peer.id, have: have, count: count) else { return }
+        guard count > 0, let blocks = content?.picker.pick(for: peer.id, have: have, count: count, preferring: peer.fast?.suggested ?? []) else { return }
         for block in blocks {
             peer.requests[block] = now
             peer.dropped.remove(block)
@@ -433,8 +487,14 @@ extension TorrentSession {
         peer.downloaded += Int64(data.count)
         downloadMeter.add(data.count)
         sessionDownloaded += Int64(data.count)
-        guard phase == .downloading, case .accepted(let others, let completed)? = self.content?.picker.receive(block, data, from: peer.id)
-        else { return true }
+        accept(block, data, from: peer.id)
+        return true
+    }
+
+    /// Takes a block that a peer or a web seed was asked for.
+    func accept(_ block: BlockRequest, _ data: Data, from source: SourceID) {
+        guard phase == .downloading, case .accepted(let others, let completed)? = content?.picker.receive(block, data, from: source)
+        else { return }
         for id in others {
             guard let other = peers[id], other.requests[block] != nil else { continue }
             other.drop(block)
@@ -442,7 +502,6 @@ extension TorrentSession {
             requestMore(other)
         }
         if let completed { verify(completed) }
-        return true
     }
 
     /// Hashes a complete piece, writes it if it is right, and comes back with the result.
@@ -499,7 +558,10 @@ extension TorrentSession {
             let guilty = Set(accused.filter { $0.block < digests.count && $0.digest != digests[$0.block] }.map(\.source))
             for source in guilty { strike(source) }
         }
-        for peer in peers.values where peer.isReady { send(.have(piece), to: peer) }
+        for peer in peers.values where peer.isReady {
+            send(.have(piece), to: peer)
+            grantFastPieces(to: peer, new: piece)
+        }
         if self.content?.picker.isComplete == true {
             for peer in peers.values where peer.isReady { updateInterest(peer) }
             finishDownload()
@@ -516,7 +578,7 @@ extension TorrentSession {
             // Any of them may have lied. The piece now comes from one source, which settles it.
             content?.picker.pieceFailed(completed.piece, excluding: nil)
             suspects[completed.piece] = zip(completed.suppliers, digests).enumerated().compactMap { block, entry in
-                identities[entry.0].map { Suspect(source: $0, block: block, digest: entry.1) }
+                blockSource(entry.0).map { Suspect(source: $0, block: block, digest: entry.1) }
             }
         }
     }
@@ -533,21 +595,23 @@ extension TorrentSession {
             let choke = !chosen.contains(peer.id)
             guard peer.amChoking != choke else { continue }
             peer.amChoking = choke
-            if choke { peer.uploads = [] } else { peer.ignoredRequests = 0 }
             send(choke ? .choke : .unchoke, to: peer)
+            if choke { rejectQueued(of: peer) } else { peer.ignoredRequests = 0 }
         }
     }
 
     private func receivedRequest(_ block: BlockRequest, from peer: Peer) -> Bool {
         guard let content, content.geometry.containsServable(block), block.length <= Self.largestServedBlock else { return false }
-        guard !peer.amChoking else {
+        let isServable = content.picker.verified[block.piece] && peer.uploads.count < Self.maximumUploadQueue
+        // Choking, or something only a peer with the fast extension may ask for.
+        guard isServable || peer.amChoking || peer.fast != nil else { return false }
+        guard !peer.uploads.contains(block) else { return true }
+        guard isServable, !peer.amChoking || spendGrant(block, of: peer) else {
             // Normal for a moment after a choke; a flood is not.
+            reject(block, of: peer)
             peer.ignoredRequests += 1
             return peer.ignoredRequests <= Self.maximumUploadQueue
         }
-        guard content.picker.verified[block.piece] else { return false }
-        guard peer.uploads.count < Self.maximumUploadQueue else { return false }
-        guard !peer.uploads.contains(block) else { return true }
         peer.uploads.append(block)
         upload(to: peer)
         return true
@@ -579,6 +643,7 @@ extension TorrentSession {
         guard let peer = peers[id] else { return }
         guard case .success(let data) = result else {
             peer.uploading -= block.length
+            reject(block, of: peer)
             if case .failure(let error) = result { uploadFailed(error) }
             return
         }
@@ -604,7 +669,7 @@ extension TorrentSession {
 
     // MARK: Extensions
 
-    private func sendExtensionHandshake(_ peer: Peer) {
+    func sendExtensionHandshake(_ peer: Peer) {
         guard let host else { return }
         var messages: [String: UInt8] = [:]
         var fields: [String: Bencode] = [:]
@@ -613,6 +678,7 @@ extension TorrentSession {
             messages[handler.name] = UInt8(index + 1)
             fields.merge(handler.handshakeFields(host)) { first, _ in first }
         }
+        if isComplete { fields["upload_only"] = .integer(1) }
         send(.extended(id: 0, payload: ExtensionHandshake.encode(messages: messages, port: services.port().listening.map { _ in services.port().announced },
                                                                  extra: fields)), to: peer)
     }
@@ -626,6 +692,7 @@ extension TorrentSession {
         }
         guard let handshake = ExtensionHandshake(payload) else { return false }
         peer.handshake = handshake
+        if let value = handshake.fields["upload_only"]?.integerValue { peer.isUploadOnly = value != 0 }
         if peer.isIncoming, peer.listenAddress == nil, let port = handshake.port, let address = PeerAddress(ip: peer.stream.remote.ip, port: port) {
             peer.listenAddress = address
             identities[peer.id] = peer.identity
@@ -636,8 +703,9 @@ extension TorrentSession {
             addPeers([address], .incoming, swarm: peer.swarm)
             if known[address]?.connection == nil { known[address]?.connection = peer.id }
             known[address]?.hasConnected = true
-            if peer.isSeed { known[address]?.isSeed = true }
         }
+        haveChanged(peer)
+        guard peers[peer.id] != nil else { return true }
         for handler in handlers where handshake.messages[handler.name] != nil { handler.peerReady(peer.id, handshake, host) }
         return true
     }

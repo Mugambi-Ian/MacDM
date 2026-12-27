@@ -1,7 +1,7 @@
 import Foundation
+import MacDMModels
 
-/// Whoever supplies blocks: a connected peer, or later a web seed, which has every piece and is
-/// never choked. The picker knows sources only by this number.
+/// Whoever supplies blocks: a connected peer, or a web seed, which has every piece and is never choked. The picker knows sources only by this number.
 typealias SourceID = Int
 
 /// What a selection strategy may know about a piece.
@@ -93,6 +93,8 @@ struct PiecePicker {
     private var availability: [Int]
     /// Sources that have everything are counted once instead of in every piece.
     private var completeSources = 0
+    /// They have everything too, but are no copies among peers.
+    var webSeeds = 0
     private var partials: [Int: Partial] = [:]
     /// Complete and being checked or written.
     private var settling: Set<Int> = []
@@ -144,6 +146,20 @@ struct PiecePicker {
         partials[piece]?.blocks.reduce(0) { $0 + ($1.data?.count ?? 0) } ?? 0
     }
 
+    /// Started pieces, oldest first, and what has arrived of each. The number counts all of them.
+    func startedPieces(limit: Int) -> [TorrentProgress.PieceMap.Started] {
+        partials.sorted { $0.value.order < $1.value.order }.prefix(limit).map {
+            .init(piece: $0.key, received: receivedBytes(of: $0.key), size: $0.value.size)
+        }
+    }
+
+    /// How many sources have the piece; the lowest in each group of `group` pieces.
+    func availability(group: Int) -> [Int] {
+        stride(from: 0, to: availability.count, by: group).map { start in
+            completeSources + (availability[start..<min(start + group, availability.count)].min() ?? 0)
+        }
+    }
+
     // MARK: Sources
 
     mutating func addSource(_ have: Bitfield) {
@@ -165,14 +181,15 @@ struct PiecePicker {
         releaseAll(of: source)
         for piece in Array(excluded.keys) { excluded[piece]?.remove(source) }
         // A started piece that nobody can finish must not hold memory that others need.
-        guard cachedBytes >= cacheLimit / 2, completeSources == 0 else { return }
+        guard cachedBytes >= cacheLimit / 2, completeSources + webSeeds == 0 else { return }
         for piece in Array(partials.keys) where availability[piece] == 0 { restart(piece) }
     }
 
     // MARK: Requests
 
     /// Up to `count` blocks for this source to fetch.
-    mutating func pick(for source: SourceID, have: Bitfield, count: Int) -> [BlockRequest] {
+    /// Of the pieces that could be started, one of `preferred` is, unless another has a higher priority.
+    mutating func pick(for source: SourceID, have: Bitfield, count: Int, preferring preferred: [Int] = []) -> [BlockRequest] {
         var result: [BlockRequest] = []
         guard count > 0 else { return result }
         if openBlocks > 0 {
@@ -187,7 +204,7 @@ struct PiecePicker {
                 if result.count >= count { return result }
             }
         }
-        while result.count < count, let piece = startPiece(for: source, have) { take(from: piece, source, count, &result) }
+        while result.count < count, let piece = startPiece(for: source, have, preferred) { take(from: piece, source, count, &result) }
         if result.count < count, openBlocks == 0, waiting.isEmpty { endGame(source, have, count, &result) }
         return result
     }
@@ -195,7 +212,7 @@ struct PiecePicker {
     /// When everybody who has the piece failed at it, any of them may try again.
     private func isExcluded(_ piece: Int, _ source: SourceID) -> Bool {
         guard let failed = excluded[piece], failed.contains(source) else { return false }
-        return failed.count < completeSources + availability[piece]
+        return failed.count < completeSources + webSeeds + availability[piece]
     }
 
     private func mayUse(_ piece: Int, _ source: SourceID) -> Bool {
@@ -204,7 +221,7 @@ struct PiecePicker {
         return owner == source
     }
 
-    private mutating func startPiece(for source: SourceID, _ have: Bitfield) -> Int? {
+    private mutating func startPiece(for source: SourceID, _ have: Bitfield, _ preferred: [Int]) -> Int? {
         guard !waiting.isEmpty else { return nil }
         var candidates: [PieceCandidate] = []
         for piece in waiting where have[piece] && !isExcluded(piece, source) {
@@ -212,6 +229,11 @@ struct PiecePicker {
             candidates.append(PieceCandidate(piece: piece, priority: priorities[piece] ?? 0, availability: availability[piece]))
         }
         guard !candidates.isEmpty else { return nil }
+        if !preferred.isEmpty {
+            let highest = candidates.reduce(-1) { max($0, $1.priority) }
+            let suggested = candidates.filter { $0.priority == highest && preferred.contains($0.piece) }
+            if !suggested.isEmpty { candidates = suggested }
+        }
         let piece = strategy.select(from: candidates, verifiedCount: verified.setCount)
         guard waiting.remove(piece) != nil else { return nil }
         let count = geometry.blockCount(of: piece)
@@ -249,6 +271,45 @@ struct PiecePicker {
         }
     }
 
+    // MARK: Web seeds
+
+    /// Whether there is anything a web seed could be asked for.
+    var hasUnassigned: Bool { !waiting.isEmpty || !partials.isEmpty }
+
+    /// A web seed takes whole pieces: first started ones that nobody works on or that no peer has, then a
+    /// new one, best one that no peer has. Only then does it help with the pieces of others.
+    mutating func claimPiece(for source: SourceID) -> [BlockRequest] {
+        let whole = Bitfield(count: geometry.pieceCount, filled: true)
+        let started = partials.filter { $0.value.open > 0 && mayUse($0.key, source) }.sorted {
+            let (first, second) = (priorities[$0.key] ?? -1, priorities[$1.key] ?? -1)
+            return first != second ? first > second : $0.value.order < $1.value.order
+        }
+        var result: [BlockRequest] = []
+        if let orphan = started.first(where: { piece, partial in !hasPeer(piece) || partial.blocks.allSatisfy { $0.data != nil || $0.requested.isEmpty } }) {
+            take(from: orphan.key, source, .max, &result)
+        } else if let piece = startPiece(for: source, whole, waiting.filter { !hasPeer($0) }) {
+            take(from: piece, source, .max, &result)
+        } else if let shared = started.first {
+            take(from: shared.key, source, .max, &result)
+        } else if waiting.isEmpty, openBlocks == 0 {
+            endGame(source, whole, .max, &result)
+            // One piece at a time.
+            let (first, all) = (result.first?.piece, result)
+            for request in all where request.piece != first { release(request, of: source) }
+            result.removeAll { $0.piece != first }
+        }
+        return result
+    }
+
+    private func hasPeer(_ piece: Int) -> Bool { completeSources + availability[piece] > 0 }
+
+    /// Whether this source is still expected to send the block.
+    func isAwaited(_ block: BlockRequest, from source: SourceID) -> Bool {
+        guard let blocks = partials[block.piece]?.blocks, blocks.indices.contains(block.offset / PieceGeometry.blockSize) else { return false }
+        let entry = blocks[block.offset / PieceGeometry.blockSize]
+        return entry.data == nil && entry.requested.contains(source)
+    }
+
     private func request(_ piece: Int, _ block: Int) -> BlockRequest {
         BlockRequest(piece: piece, offset: block * PieceGeometry.blockSize, length: geometry.blockSize(of: piece, block))
     }
@@ -264,6 +325,16 @@ struct PiecePicker {
             partial.open += 1
             openBlocks += 1
         }
+    }
+
+    /// The source refuses this block. True: the whole piece goes to others.
+    mutating func reject(_ request: BlockRequest, of source: SourceID) -> Bool {
+        guard let partial = partials[request.piece], partial.isExclusive, partial.owner == source else {
+            release(request, of: source)
+            return false
+        }
+        restart(request.piece)
+        return true
     }
 
     /// The source is choking, stalled, or gone: everything it was asked for goes to others.

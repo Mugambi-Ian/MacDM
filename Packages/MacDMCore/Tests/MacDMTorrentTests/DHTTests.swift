@@ -140,7 +140,7 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
         for family in [DHTFamily.ipv4, .ipv6] {
             let address = PeerAddress(ip: Array(repeating: UInt8(9), count: family == .ipv4 ? 4 : 16), port: 77)!
             let full = DHTMessage.Response(id: a, contacts: [DHTContact(id: b, address: address)], peers: [address], token: Data([5]))
-            #expect(DHTMessage(DHTMessage.encode(full, family: family, transaction: Data([1])), family: family)?.body == .response(full))
+            #expect(DHTMessage(DHTMessage.encode(full, transaction: Data([1])), family: family)?.body == .response(full))
         }
     }
 
@@ -213,6 +213,45 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
         table.answered(contacts[1], late + .seconds(1))
         #expect(table.node(contacts[1])?.quality(late + .seconds(2)) == .good)
         check(!table.answered(DHTContact(id: own, address: host(77)), late))
+    }
+
+    /// BEP 42: whoever chose an id to sit near a torrent gives way to those whose id fits their address.
+    @Test func fullBucketsPreferIDsThatFitTheAddress() throws {
+        let place = 2
+        func secure(_ index: Int) -> DHTContact {
+            while true {
+                let contact = DHTContact(id: .secure(for: host(index)), address: host(index))
+                if own.sharedBits(with: contact.id) == place { return contact }
+            }
+        }
+        var table = DHTRoutingTable(ownID: own, now: .zero)
+        let chosen = (0..<8).map { DHTContact(id: own.random(sharing: place), address: host($0)) }
+        #expect(chosen.allSatisfy { !$0.isSecure })
+        for contact in chosen { check(table.answered(contact, .zero)) }
+        // Ids are made from three random bits and the address, so not every address reaches this bucket.
+        let candidates = (100..<400).filter { index in
+            (0..<8).contains { own.sharedBits(with: .secure(for: host(index), random: $0)) == place }
+        }
+        try #require(candidates.count >= 9)
+        let fitting = candidates.prefix(9).map(secure)
+        for contact in fitting.prefix(8) { check(table.answered(contact, .seconds(1))) }
+        #expect(table.nodes.allSatisfy(\.contact.isSecure) && table.nodes.count == 8 && table.brokenInvariant == nil)
+        // Not at the cost of each other, and never the other way round.
+        check(!table.answered(fitting[8], .seconds(2)))
+        check(!table.answered(DHTContact(id: own.random(sharing: place), address: host(50)), .seconds(2)))
+        #expect(table.brokenInvariant == nil)
+    }
+
+    /// The nodes say in every answer how they see the one who asked.
+    @Test func aNodeLearnsItsAddressFromOthers() {
+        let network = Network()
+        for index in 1...12 { network.add(host(index), known: index == 1 ? [] : [DHTContact(id: network.nodes[host(1)]!.id, address: host(1))]) }
+        network.run(.seconds(60))
+        let node = network.add(host(500), known: [DHTContact(id: network.nodes[host(1)]!.id, address: host(1))])
+        var seen: [PeerAddress] = []
+        node.foundOwnAddress = { seen.append($0) }
+        network.run(.seconds(120))
+        #expect(!seen.isEmpty && seen.allSatisfy { $0.ip == host(500).ip })
     }
 
     @Test func oneHostHasOnePlace() {
@@ -548,7 +587,7 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
         guard case .query(.ping, let sender, _)? = DHTMessage(ping.data, family: .ipv4)?.body, let transaction = DHTMessage(ping.data, family: .ipv4)?.transaction
         else { return #expect(Bool(false)) }
         #expect(sender == node.id && transaction.count == 4)
-        func answer(_ id: NodeID, _ transaction: Data) -> Data { DHTMessage.encode(.init(id: id), family: .ipv4, transaction: transaction) }
+        func answer(_ id: NodeID, _ transaction: Data) -> Data { DHTMessage.encode(.init(id: id), transaction: transaction) }
         _ = network.ask(host(1), answer(id(7), transaction), from: host(3))
         _ = network.ask(host(1), answer(id(7), transaction), from: host(2, port: 1))
         _ = network.ask(host(1), answer(id(7), Data([1, 2, 3, 4])), from: host(2))
@@ -587,7 +626,7 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
                 #expect(packet.to != router)
                 guard let transaction = DHTMessage(packet.data, family: .ipv4)?.transaction else { continue }
                 let lies = DHTMessage.Response(id: id(9), contacts: [DHTContact(id: id(1, 1), address: router)], peers: [router, host(8)], token: Data([1]))
-                let next = network.ask(host(1), DHTMessage.encode(lies, family: .ipv4, transaction: transaction), from: host(2))
+                let next = network.ask(host(1), DHTMessage.encode(lies, transaction: transaction), from: host(2))
                 #expect(!next.contains { $0.to == router })
             }
             network.now += .milliseconds(500)
@@ -610,7 +649,7 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
         let contacts = (0..<8).map { DHTContact(id: id(UInt8($0) + 1), address: host(3_000 + $0)) }
         let valid = [
             query(.ping), query(.findNode(target: hash)), query(.getPeers(infoHash: hash)), query(.announcePeer(infoHash: hash, port: 5, token: Data(count: 8))),
-            DHTMessage.encode(.init(id: id(6), contacts: contacts, peers: contacts.map(\.address), token: Data([1, 2])), family: .ipv4, transaction: Data([0, 0, 0, 0])),
+            DHTMessage.encode(.init(id: id(6), contacts: contacts, peers: contacts.map(\.address), token: Data([1, 2])), transaction: Data([0, 0, 0, 0])),
             DHTMessage.encode(.protocolError, transaction: Data([1])), Data("d1:rd6:valuesl6:abcdefli1eee2:id20:abcdefghij0123456789e1:t2:aa1:y1:re".utf8),
         ]
         var outstanding: [(Data, PeerAddress)] = []
@@ -626,7 +665,7 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
                 // A mangled answer to a real question.
                 let lies = contacts.map { DHTContact(id: $0.id.random(sharing: Int.random(in: 0..<160, using: &random)), address: host(Int.random(in: 0..<70_000, using: &random))) }
                 data = DHTMessage.encode(.init(id: round % 2 == 0 ? node.id.random(sharing: Int.random(in: 0..<160, using: &random)) : id(6), contacts: lies,
-                                               peers: lies.map(\.address), token: Data([9])), family: .ipv4, transaction: transaction)
+                                               peers: lies.map(\.address), token: Data([9])), transaction: transaction)
                 from = address
             }
             if round % 4 != 0 {

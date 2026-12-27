@@ -89,8 +89,6 @@ extension TorrentFixture {
     /// Without padding.
     public var contentLength: Int64 { files.reduce(0) { $0 + ($1.isPadding ? 0 : $1.content.size) } }
 
-    private static func text(_ value: String) -> Data { "\(value.utf8.count):\(value)".data }
-
     private final class Folder {
         private var folders: [String: Folder] = [:]
         private var files: [String: Data] = [:]

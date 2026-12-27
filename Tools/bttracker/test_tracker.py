@@ -86,6 +86,35 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">I", self.udp_announce(5, b"a", 1)[:4]), (3,))
         self.assertEqual(self.http("a", 0)[1], b"d14:failure reason15:invalid requeste")
 
+    def scrape(self, *hashes, host="127.0.0.1"):
+        connection = http.client.HTTPConnection(host, self.ports["http"], timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/scrape?" + "&".join("info_hash=" + quote(value, safe="") for value in hashes))
+        response = connection.getresponse()
+        return response.status, response.read()
+
+    def test_scrape(self):
+        self.start("--scrape-interval", "99")
+        self.http("a", 1000, left=0)
+        self.http("b", 1001, event="completed", left=0)
+        self.http("c", 1002)
+        other = bytes(20)
+        entry = b"d8:completei2e10:downloadedi1e10:incompletei1ee"
+        self.assertEqual(self.scrape(HASH, other),
+                         (200, b"d5:filesd20:" + HASH + entry + b"e5:flagsd20:min_request_intervali99eee"))
+        answer = self.udp(struct.pack(">QII", self.connect(), 2, 5) + HASH + other)
+        self.assertEqual(struct.unpack(">IIIIIIII", answer), (2, 5, 2, 1, 1, 0, 0, 0))
+        with open(self.log) as file:
+            entries = [json.loads(line) for line in file]
+        self.assertEqual([entry["scrape"] for entry in entries if "scrape" in entry], ["http", "udp"])
+        self.assertEqual(sum("event" in entry for entry in entries), 3)
+
+    def test_ipv6(self):
+        self.start("--extra-peer", "[::1]:7")
+        self.assertIn(b"6:peers618:" + bytes(15) + b"\x01\0\x07e", self.http("a", 1000)[1])
+        self.start("--ipv6")
+        self.assertEqual(self.scrape(HASH, host="::1"), (200, b"d5:filesdee"))
+
     def test_status(self):
         self.start("--status", "503")
         self.assertEqual(self.http("a", 1)[0], 503)
