@@ -118,6 +118,9 @@ public struct Settings: Codable, Sendable, Equatable {
     /// Unchoked peers per torrent.
     public var torrentUploadSlots: Int = 4
     public var torrentSeedPolicy: SeedPolicy = .default
+    public var torrentEncryption: TorrentEncryption = .prefer
+    /// Ask the router to forward `torrentPort`. Only while `torrentListenEnabled` is on.
+    public var torrentPortForwarding: Bool = true
 
     public var schemaVersion: Int = Settings.currentSchemaVersion
 
@@ -143,7 +146,8 @@ public struct Settings: Codable, Sendable, Equatable {
             playSound, verifyChecksums, autoExtract, afterExtract, afterEachDownload, afterAllDownloads,
             postCommand, webhook, ffmpegPath, preferredVideoHeight, mediaContainer, feeds, torrentPort,
             torrentListenEnabled, torrentMaxPeersPerTorrent, torrentMaxPeersTotal, torrentDHTEnabled,
-            torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, schemaVersion
+            torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, torrentEncryption,
+            torrentPortForwarding, schemaVersion
     }
 
     private struct AnyKey: CodingKey {
@@ -216,6 +220,8 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&torrentUploadLimit, .torrentUploadLimit)
         try c.read(&torrentUploadSlots, .torrentUploadSlots)
         try c.read(&torrentSeedPolicy, .torrentSeedPolicy)
+        try c.read(&torrentEncryption, .torrentEncryption)
+        try c.read(&torrentPortForwarding, .torrentPortForwarding)
         try c.read(&schemaVersion, .schemaVersion)
 
         let all = try decoder.container(keyedBy: AnyKey.self)
@@ -287,6 +293,8 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(torrentUploadLimit, forKey: .torrentUploadLimit)
         try c.encode(torrentUploadSlots, forKey: .torrentUploadSlots)
         try c.encode(torrentSeedPolicy, forKey: .torrentSeedPolicy)
+        try c.encode(torrentEncryption, forKey: .torrentEncryption)
+        try c.encode(torrentPortForwarding, forKey: .torrentPortForwarding)
         try c.encode(schemaVersion, forKey: .schemaVersion)
 
         var all = encoder.container(keyedBy: AnyKey.self)

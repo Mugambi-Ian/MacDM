@@ -24,6 +24,8 @@ public struct TorrentEnvironment: Sendable {
     var connector: (any StreamConnecting)?
     /// nil: HTTP and UDP.
     var tracker: (any TrackerAnnouncing)?
+    /// Where the router is. nil: the real one, or none at all when `network` knows only this Mac.
+    var forwarding: ForwardingNetwork?
 
     public init(paths: AppPaths, settings: @escaping @Sendable () -> Settings, network: NetworkPolicy,
                 clock: any Clock<Duration> = ContinuousClock(),
@@ -62,10 +64,11 @@ public final class TorrentClient: TorrentDownloading {
     private let budget: ConnectionBudget
     private let globalDownload: TokenBucket
     private let globalUpload: TokenBucket
-    private let connector: any StreamConnecting
+    private let dialer: PeerDialer
     private let tracker: any TrackerAnnouncing
     private let state: Mutex<State>
     private let listener: PeerListener
+    private let forwarder: PortForwarder
     /// The UDP side of the torrent port. Closed until a handler registers.
     let udp: UDPPort
 
@@ -79,14 +82,21 @@ public final class TorrentClient: TorrentDownloading {
         globalDownload = TokenBucket(time: time)
         globalUpload = TokenBucket(rate: settings.torrentUploadLimit, time: time)
         let networkQueue = DispatchQueue(label: "local.macdm.torrent.network")
-        connector = environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue)
+        let encryption: @Sendable () -> TorrentEncryption = { environment.settings().torrentEncryption }
+        dialer = PeerDialer(connector: environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue), time: time,
+                            encryption: encryption)
         tracker = environment.tracker ?? TrackerClient(session: environment.configureSession, policy: environment.network, time: time,
                                                        userAgent: settings.userAgent)
         state = Mutex(State(port: PortStatus(configured: Self.port(settings))))
         udp = UDPPort(policy: environment.network)
         let route = RouteBox()
-        listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue) { hash, stream, handshake in
+        listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue, encryption: encryption, torrents: {
+            route.client.withLock { $0.value }?.wireHashes ?? []
+        }) { hash, stream, handshake in
             route.client.withLock { $0.value }?.route(hash, stream, handshake) ?? false
+        }
+        forwarder = PortForwarder(network: environment.forwarding ?? (environment.network.loopbackOnly ? nil : .live), time: time) { external in
+            route.client.withLock { $0.value }?.routerMapped(external)
         }
         route.client.withLock { $0.value = self }
     }
@@ -204,12 +214,16 @@ public final class TorrentClient: TorrentDownloading {
         let settings = environment.settings()
         budget.setMaximum(settings.torrentMaxPeersTotal)
         globalUpload.setRate(settings.torrentUploadLimit)
-        let entries = state.withLock { state in
+        let (entries, before) = state.withLock { state in
+            let before = state.port
             state.port.configured = Self.port(settings)
-            return Array(state.entries.values)
+            return (Array(state.entries.values), before)
         }
         for entry in entries { await entry.session.apply(limits(settings, entry.download), seedPolicy: settings.torrentSeedPolicy) }
-        if !entries.isEmpty { _ = await preparePort() }
+        // The listener and the router's mapping outlive the last torrent.
+        guard !entries.isEmpty || before.listening != nil else { return }
+        let now = await preparePort()
+        if now.announced != before.announced { for entry in entries { entry.session.post { $0.announcedPortChanged() } } }
     }
 
     public func shutDown() async {
@@ -217,13 +231,22 @@ public final class TorrentClient: TorrentDownloading {
             state.isShutDown = true
             return state.entries.values.map(\.session) + state.ending.values
         }
+        // At the same time as the goodbyes: each may take 3 seconds.
+        async let removal: Void = forwarder.stop()
         await withTaskGroup(of: Void.self) { group in
             for session in sessions { group.addTask { await session.end(.pause) } }
         }
         await listener.stop()
+        await removal
     }
 
     // MARK: Beyond the protocol
+
+    /// Whether the router forwards the torrent port, for Settings.
+    public var portForwardingStatus: PortForwardingStatus { forwarder.status }
+
+    /// Call when the network path has changed and after the Mac wakes: the router is asked again.
+    public func networkDidChange() async { await forwarder.networkChanged() }
 
     /// Bytes per second; nil means none. Like `Downloading.setLimits`. `global` has no effect when
     /// the environment brings a shared limiter.
@@ -249,7 +272,7 @@ public final class TorrentClient: TorrentDownloading {
     private func makeSession(_ job: Job, _ hash: InfoHash, _ resume: Bool, _ settings: Settings, _ limits: SessionLimits,
                              _ output: AsyncStream<JobEvent>.Continuation) -> TorrentSession {
         let services = TorrentServices(
-            time: time, files: files, budget: budget, connector: connector, tracker: tracker,
+            time: time, files: files, budget: budget, dialer: dialer, tracker: tracker,
             preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
@@ -277,13 +300,26 @@ public final class TorrentClient: TorrentDownloading {
         }
     }
 
+    /// Every torrent a peer may ask for.
+    private var wireHashes: [Digest20] { state.withLock { $0.entries.values.flatMap(\.session.infoHash.wireHashes) } }
+
     private func route(_ hash: Digest20, _ stream: any ByteStream, _ handshake: PeerHandshake) -> Bool {
         guard let session = state.withLock({ $0.entries.values.first { $0.session.infoHash.wireHashes.contains(hash) }?.session }) else { return false }
         session.post { $0.adopt(stream, handshake) }
         return true
     }
 
-    /// Opens or closes the listener as the settings say.
+    /// Another external port than before, or none.
+    private func routerMapped(_ external: UInt16?) {
+        let sessions = state.withLock { state in
+            let before = state.port.announced
+            state.port.mapped = external
+            return state.port.announced == before ? [] : state.entries.values.map(\.session)
+        }
+        for session in sessions { session.post { $0.announcedPortChanged() } }
+    }
+
+    /// Opens or closes the listener as the settings say, and has the router forward its port.
     private func preparePort() async -> PortStatus {
         let settings = environment.settings()
         var listening: UInt16?
@@ -303,6 +339,9 @@ public final class TorrentClient: TorrentDownloading {
             return (state.port, isNew ? state.entries.values.map(\.session) : [])
         }
         for session in sessions { await session.warn(.portInUse(Int(status.configured))) }
-        return status
+        // As the settings are now: they may have changed while the listener opened.
+        let latest = environment.settings()
+        await forwarder.forward(latest.torrentPortForwarding && latest.torrentListenEnabled ? await listener.port : nil)
+        return portStatus
     }
 }

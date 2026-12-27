@@ -6,7 +6,7 @@ struct TorrentServices: Sendable {
     let time: TimeSource
     let files: TorrentFiles
     let budget: ConnectionBudget
-    let connector: any StreamConnecting
+    let dialer: PeerDialer
     let tracker: any TrackerAnnouncing
     /// Opens the listener if needed.
     let preparePort: @Sendable () async -> PortStatus
@@ -610,6 +610,15 @@ actor TorrentSession: QueueActor {
         guard isNetworking else { return }
         schedule.announceSoon(now)
         for address in known.keys where known[address]?.connection == nil { known[address]?.nextAttempt = .zero }
+    }
+
+    /// Trackers and other sources hear of the new one.
+    func announcedPortChanged() {
+        guard isNetworking else { return }
+        schedule.portChanged(now)
+        for source in activeSources { source.stop(infoHash) }
+        activeSources = []
+        startPeerSources()
     }
 
     /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds.

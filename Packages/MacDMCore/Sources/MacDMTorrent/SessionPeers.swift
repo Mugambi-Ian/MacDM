@@ -24,6 +24,8 @@ enum DisconnectReason {
 // Connections and messages (spec/13 section 6). Everything a peer sends is checked before use.
 extension TorrentSession {
     static let handshakeTimeout = Duration.seconds(10)
+    /// Only a backstop: `PeerDialer` limits each of its steps, and there can be four of 10 seconds.
+    static let connectTimeout = Duration.seconds(45)
     static let keepAliveInterval = Duration.seconds(120)
     static let silenceLimit = Duration.seconds(240)
     static let blockTimeout = Duration.seconds(60)
@@ -52,7 +54,7 @@ extension TorrentSession {
         // Those that worked before come first.
         for (address, _) in ready.shuffled().sorted(by: { $0.value.hasConnected && !$1.value.hasConnected }) {
             guard peers.count < limits.maximumPeers, services.budget.beginOutgoing() else { return }
-            guard let stream = services.connector.stream(to: address) else {
+            guard let stream = services.dialer.stream(to: address, torrent: infoHash.wire, greeting: greeting(infoHash.wire)) else {
                 services.budget.outgoingSettled()
                 services.budget.end()
                 known[address] = nil
@@ -76,8 +78,10 @@ extension TorrentSession {
         guard let peer = peers[id], peer.state == .connecting else { return }
         guard isOpen else { return disconnect(peer, .failed) }
         services.budget.outgoingSettled()
+        // Our handshake went out with the encryption handshake.
         peer.state = .handshaking
-        write(PeerHandshake(capabilities: capabilities, infoHash: infoHash.wire, peerID: peerID).encoded, to: peer)
+        peer.since = now
+        peer.lastSent = now
         peer.stream.read(minimum: PeerHandshake.length, maximum: PeerHandshake.length) { [weak self] data, _ in
             self?.post { session in
                 guard let peer = session.peers[id] else { return }
@@ -94,9 +98,11 @@ extension TorrentSession {
         guard isNetworking, peers.count < limits.maximumPeers, !banned.contains(stream.remote.banKey), services.budget.beginIncoming()
         else { return stream.close() }
         let peer = addPeer(stream, isIncoming: true)
-        write(PeerHandshake(capabilities: capabilities, infoHash: handshake.infoHash, peerID: peerID).encoded, to: peer)
+        write(greeting(handshake.infoHash), to: peer)
         shookHands(peer, handshake)
     }
+
+    private func greeting(_ hash: Digest20) -> Data { PeerHandshake(capabilities: capabilities, infoHash: hash, peerID: peerID).encoded }
 
     private func shookHands(_ peer: Peer, _ handshake: PeerHandshake) {
         guard handshake.peerID != peerID else { return disconnect(peer, .myself) }
@@ -195,7 +201,7 @@ extension TorrentSession {
             peer.download.update(now: now)
             peer.upload.update(now: now)
             guard peer.isReady else {
-                if now - peer.since >= Self.handshakeTimeout { disconnect(peer, .failed) }
+                if now - peer.since >= (peer.state == .connecting ? Self.connectTimeout : Self.handshakeTimeout) { disconnect(peer, .failed) }
                 continue
             }
             // While we do not read, silence is our own doing.

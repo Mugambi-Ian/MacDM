@@ -36,6 +36,8 @@ struct TrackerSchedule: Sendable {
         var triedThisRound = 0
         var failedRounds = 0
         var isAnnouncing = false
+        /// The port changed while an announce was on its way.
+        var mustRepeat = false
         var next = Duration.zero
         /// Not before this, even when the owner asks.
         var earliest = Duration.zero
@@ -96,6 +98,10 @@ struct TrackerSchedule: Sendable {
         let minimum = clamp(response.minimumInterval ?? 0)
         tier.next = now + max(clamp(response.interval), minimum)
         tier.earliest = now + minimum
+        if tier.mustRepeat {
+            tier.mustRepeat = false
+            tier.next = tier.earliest
+        }
         // Completed while `started` was on its way.
         if completedIsDue, !entry.completedSent { tier.next = now }
     }
@@ -104,6 +110,8 @@ struct TrackerSchedule: Sendable {
         guard tiers.indices.contains(announce.tier) else { return }
         var tier = tiers[announce.tier]
         tier.isAnnouncing = false
+        // The next attempt says the new port anyway.
+        tier.mustRepeat = false
         tier.entries[tier.current].lastError = message
         tier.triedThisRound += 1
         tier.current = (tier.current + 1) % tier.entries.count
@@ -122,6 +130,14 @@ struct TrackerSchedule: Sendable {
     /// The owner asks for more peers: as soon as the trackers allow, and at once where they fail.
     mutating func announceSoon(_ now: Duration) {
         for index in tiers.indices { tiers[index].next = max(now, tiers[index].failedRounds > 0 ? now : tiers[index].earliest) }
+    }
+
+    /// Tells those that know the old port, as soon as they allow.
+    mutating func portChanged(_ now: Duration) {
+        for index in tiers.indices {
+            if tiers[index].isAnnouncing { tiers[index].mustRepeat = true }
+            else if tiers[index].failedRounds == 0 { tiers[index].next = max(now, tiers[index].earliest) }
+        }
     }
 
     mutating func downloadCompleted(_ now: Duration) {

@@ -33,6 +33,7 @@ struct PeerCapabilities: OptionSet, Sendable {
 
 struct PeerHandshake: Sendable, Equatable {
     static let length = 68
+    static let prefixLength = 20
     private static let prefix = Data([19]) + Data("BitTorrent protocol".utf8)
 
     var capabilities: PeerCapabilities
