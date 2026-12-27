@@ -163,11 +163,13 @@ private final class JumpingClock: Clock, Sendable {
 
         // In the middle.
         request.jobID = UUID()
-        request.sources = [Source(url: server.url("d.bin", size: content.size, ["loginafter": "3", "dropafter": "\(MiB)"]))]
+        request.sources = [Source(url: server.url("d.bin", size: content.size, ["loginafter": "3", "dropafter": "\(MiB)", "throttle": "\(4 * MiB)"]))]
         request.connectionPolicy = .fixed(1)
         outcome = await harness.run(request)
         #expect(outcome.failure == .linkExpired(host: "127.0.0.1"))
-        // What was fetched before the page appeared is kept. On failure, say what the server was asked.
+        // What was fetched before the page appeared is kept. The server sends slowly: bytes that arrive in
+        // the same instant as the end of a cut-off response are not handed on by URLSession.
+        // On failure, say what the server was asked.
         let asked = (try? server.requests().filter { $0.path.hasSuffix("d.bin") }.map { "\($0.method) \($0.range ?? "-")" }) ?? []
         #expect(try #require(outcome.failedState).receivedBytes > 0, "requests: \(asked)")
 

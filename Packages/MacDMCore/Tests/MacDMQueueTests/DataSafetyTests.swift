@@ -142,8 +142,9 @@ private func pausedWithProgress(_ h: Harness, etag: String?, lastModified: Strin
     try await first.updateLink(id, newURL: new.url("a.bin", size: size, ["throttle": "1048576"]))
     await first.shutDown()
 
-    let second = try await queue()
+    // Counted before the queue starts: a job that was running goes on by itself.
     let checked = try new.requests().count
+    let second = try await queue()
     await second.resume([id])
     await eventually { try! new.requests().count > checked + 1 }
     await second.shutDown()
