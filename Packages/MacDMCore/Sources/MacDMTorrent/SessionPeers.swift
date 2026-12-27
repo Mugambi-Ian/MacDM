@@ -141,6 +141,8 @@ extension TorrentSession {
         if peer.capabilities.contains(.dht), content?.metainfo.isPrivate != true, let port = nodePort {
             send(.port(services.port().mapped ?? port), to: peer)
         }
+        // Before the first block: a peer whose data contradicts the hashes is soon gone.
+        maintainHashes(now)
         read(peer)
     }
 
@@ -433,6 +435,13 @@ extension TorrentSession {
             case .valid(let found): node = found
             case .disagreement:
                 self?.post { $0.hashSetsDisagree(epoch) }
+                return
+            case .unmatched(let node):
+                let wrong = digests()
+                self?.post {
+                    $0.remember(unmatched: node, piece: completed.piece, epoch)
+                    $0.pieceFailed(completed, wrong, epoch)
+                }
                 return
             case .wrong(let leaves):
                 let wrong = digests()

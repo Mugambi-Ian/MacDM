@@ -7,6 +7,9 @@ enum PieceCheck: Sendable, Equatable {
     case valid(node: Hash32?)
     /// The hashes of its blocks, when each of them can be proven right or wrong.
     case wrong(leaves: [Hash32]?)
+    /// The SHA-1 value of a hybrid torrent does not fit, and its tree is not known yet: the root of what
+    /// arrived, which may still turn out to be what the tree wants.
+    case unmatched(node: Hash32)
     /// Right by one of the two hash sets of a hybrid torrent and wrong by the other.
     case disagreement
 }
@@ -67,7 +70,7 @@ struct MerklePieceVerifier: PieceVerifying {
         let isRight = expected == node
         guard let v1 else { return isRight ? .valid(node: nil) : .wrong(leaves: expected == nil ? nil : leaves) }
         let isRightByV1 = v1.matches(piece, parts, padding: geometry.fullSize(of: piece) - geometry.size(of: piece))
-        guard expected != nil else { return isRightByV1 ? .valid(node: node) : .wrong(leaves: nil) }
+        guard expected != nil else { return isRightByV1 ? .valid(node: node) : .unmatched(node: node) }
         return switch (isRight, isRightByV1) {
         case (true, true): .valid(node: nil)
         case (false, false): .wrong(leaves: leaves)

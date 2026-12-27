@@ -226,6 +226,7 @@ actor TorrentSession: QueueActor {
             schedule.merge(link.trackers, now: now)
             addPeers(link.peers, .magnet)
         }
+        if let pending { schedule.merge(pending.trackers, now: now) }
         _ = await services.preparePort()
         guard !isStopping else { return }
         phase = .metadata
@@ -489,7 +490,7 @@ actor TorrentSession: QueueActor {
                 case .valid(let node):
                     verified[piece] = true
                     if let node { confirmLater(piece, node) }
-                case .wrong: break
+                case .wrong, .unmatched: break
                 case .disagreement: throw EngineError.hybridMismatch
                 }
                 done += 1

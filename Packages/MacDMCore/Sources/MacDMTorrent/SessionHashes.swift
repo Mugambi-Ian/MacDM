@@ -29,6 +29,8 @@ struct HashWork {
     /// Pieces of a hybrid torrent that so far only their SHA-1 value vouches for, with the root of their
     /// tree where it is known.
     var unconfirmed: [Int: Hash32?] = [:]
+    /// Roots of pieces that SHA-1 refused while their tree was unknown.
+    var unmatched: [Int: Set<Hash32>] = [:]
     /// Files whose two hash sets are being compared.
     var comparing: Set<Hash32> = []
 
@@ -43,6 +45,7 @@ extension TorrentSession {
     static let doubtLimit = Duration.seconds(20)
     private static let maximumQueuedHashRequests = 16
     private static let maximumRefusedHashRequests = 1_000
+    private static let maximumUnmatched = 8
 
     /// Peers on a connection of the version 2 swarm.
     private var version2Peers: [SourceID] {
@@ -168,7 +171,14 @@ extension TorrentSession {
         } else {
             // From now on every piece of the file is checked against both.
             content?.addLayer(layer, root: root)
+            for (piece, nodes) in hashWork.unmatched {
+                guard let expected = (content?.verifier as? MerklePieceVerifier)?.expected(piece) else { continue }
+                // Version 2 wants exactly what version 1 refused.
+                if nodes.contains(expected) { return hashSetsDisagree(epoch) }
+                hashWork.unmatched[piece] = nil
+            }
             compareHashSets()
+            saveLayers()
         }
     }
 
@@ -182,6 +192,14 @@ extension TorrentSession {
     func confirmLater(_ piece: Int, _ node: Hash32?) {
         guard content?.metainfo.isHybrid == true else { return }
         hashWork.unconfirmed[piece] = .some(node)
+    }
+
+    func remember(unmatched node: Hash32, piece: Int, _ epoch: Int) {
+        guard epoch == self.epoch, phase == .downloading else { return }
+        // The layer may have arrived while the piece was being checked.
+        if (content?.verifier as? MerklePieceVerifier)?.expected(piece) == node { return hashSetsDisagree(epoch) }
+        guard hashWork.unmatched[piece, default: []].count < Self.maximumUnmatched else { return }
+        hashWork.unmatched[piece, default: []].insert(node)
     }
 
     /// Pieces from an earlier run, whose files still have no piece hashes.
@@ -306,6 +324,7 @@ extension TorrentSession {
         hashWork.doubts = [:]
         hashWork.proven = [:]
         hashWork.unconfirmed = [:]
+        hashWork.unmatched = [:]
         Task { [server = hashWork.server] in await server.forget() }
     }
 
