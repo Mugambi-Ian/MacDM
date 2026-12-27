@@ -238,14 +238,13 @@ final class JobRunner: @unchecked Sendable {
             let known = saved.validators(for: sources[probe.sourceIndex].url, isPrimary: probe.sourceIndex == 0)
             let comparison = known.compare(probe.validators)
             guard comparison != .different else { throw EngineError.resourceChanged }
-            if saved.source(sources[probe.sourceIndex].url) != nil || saved.state.sources.isEmpty {
-                // Requests must carry the validator the saved bytes came with. The one just received
-                // would always match, even if the file has changed.
-                if known.ifRange != nil { validators = known }
-            } else if comparison == .unknown {
-                // A new link that offers nothing to compare: look at the bytes themselves.
-                guard try await matchesSavedBytes(probe.finalURL, saved, requests: requests) else { throw EngineError.resourceChanged }
+            // Nothing to compare: look at the bytes themselves.
+            if comparison == .unknown, try await !matchesSavedBytes(probe.finalURL, saved, requests: requests) {
+                throw EngineError.resourceChanged
             }
+            // Requests must carry the validator the saved bytes came with. The one just received would
+            // always match, even if the file has changed.
+            if saved.source(sources[probe.sourceIndex].url) != nil || saved.state.sources.isEmpty, known.ifRange != nil { validators = known }
         }
 
         let remaining = (probe.total ?? 0) - (saved?.state.receivedBytes ?? 0)
