@@ -243,5 +243,5 @@ private func torrent(_ info: String, _ extra: String = "") -> Data { Data("d\(ex
     #expect(PeerID(Data("-TR4000-abcdefghijkl".utf8))?.clientName == "Transmission 4.0")
     #expect(PeerID(Data("M7-9-2--abcdefghijkl".utf8))?.clientName == "Unknown")
     #expect(PeerID(Data(repeating: 0xFF, count: 20))?.clientName == "Unknown")
-    #expect(PeerID.random().clientName == "MacDM 0.1" && PeerID.random() != PeerID.random())
+    #expect(PeerID.random().clientName == "MacDM 1.0" && PeerID.random() != PeerID.random())
 }

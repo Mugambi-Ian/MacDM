@@ -78,7 +78,7 @@ struct InfoHash: Hashable, Sendable {
     var hex: String { wire.hex }
 }
 
-/// 20 bytes, `-MD0100-` and 12 random bytes for this app.
+/// 20 bytes, `-MD1000-` (`ClientIdentity`) and 12 random bytes for this app.
 struct PeerID: Hashable, Sendable {
     let bytes: Data
 
@@ -88,7 +88,7 @@ struct PeerID: Hashable, Sendable {
     }
 
     static func random() -> PeerID {
-        PeerID(Array("-MD0100-".utf8) + (0..<12).map { _ in UInt8.random(in: .min ... .max) })!
+        PeerID(Array(ClientIdentity.peerIDPrefix.utf8) + (0..<12).map { _ in UInt8.random(in: .min ... .max) })!
     }
 
     /// Name and version of the client, for display.

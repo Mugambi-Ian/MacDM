@@ -40,7 +40,8 @@ extension TorrentSession {
     // MARK: Addresses
 
     func addPeers(_ addresses: [PeerAddress], _ origin: PeerOrigin) {
-        for address in addresses where known.count < KnownPeer.maximum {
+        let maximum = [.dht, .exchange].contains(origin) ? KnownPeer.maximumFromStrangers : KnownPeer.maximum
+        for address in addresses where known.count < maximum {
             guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !banned.contains(address.banKey) else { continue }
             known[address] = KnownPeer(origin: origin)
         }
@@ -49,7 +50,7 @@ extension TorrentSession {
     func connectMore(_ now: Duration) {
         guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers else { return }
         let ready = known.filter { address, peer in
-            peer.connection == nil && peer.nextAttempt <= now && !(peer.isSeed && isComplete) && !banned.contains(address.banKey)
+            peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !banned.contains(address.banKey)
         }
         // Those that worked before come first.
         for (address, _) in ready.shuffled().sorted(by: { $0.value.hasConnected && !$1.value.hasConnected }) {
@@ -102,7 +103,7 @@ extension TorrentSession {
         shookHands(peer, handshake)
     }
 
-    private func greeting(_ hash: Digest20) -> Data { PeerHandshake(capabilities: capabilities, infoHash: hash, peerID: peerID).encoded }
+    private func greeting(_ hash: Digest20) -> Data { PeerHandshake(capabilities: offeredCapabilities, infoHash: hash, peerID: peerID).encoded }
 
     private func shookHands(_ peer: Peer, _ handshake: PeerHandshake) {
         guard handshake.peerID != peerID else { return disconnect(peer, .myself) }
@@ -130,10 +131,18 @@ extension TorrentSession {
             if content.picker.verified.setCount > 0 { send(.bitfield(content.picker.verified.data), to: peer) }
         }
         if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
-        if peer.capabilities.contains(.dht), content?.metainfo.isPrivate == false, services.peerSources.contains(where: { $0.kind == .dht }) {
-            send(.port(services.port().announced), to: peer)
+        if peer.capabilities.contains(.dht), content?.metainfo.isPrivate != true, let port = nodePort {
+            send(.port(services.port().mapped ?? port), to: peer)
         }
         read(peer)
+    }
+
+    /// The port of our DHT node while it runs.
+    private var nodePort: UInt16? { services.peerSources.lazy.compactMap(\.nodePort).first }
+
+    /// The DHT bit only where the DHT is used.
+    private var offeredCapabilities: PeerCapabilities {
+        content?.metainfo.isPrivate == true || nodePort == nil ? capabilities.subtracting(.dht) : capabilities
     }
 
     /// The metadata has arrived: what the peer said before can be understood now.
@@ -155,6 +164,8 @@ extension TorrentSession {
         self.content?.picker.addSource(have)
         haveChanged(peer)
         updateInterest(peer)
+        // Says that we have the metadata too now, for others who still look for it.
+        if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
     }
 
     // MARK: Leaving
@@ -292,7 +303,7 @@ extension TorrentSession {
         case .piece(let index, let offset, let data):
             return receivedBlock(BlockRequest(piece: index, offset: offset, length: data.count), data, from: peer)
         case .port(let port):
-            if port != 0, content?.metainfo.isPrivate == false, let node = PeerAddress(ip: peer.stream.remote.ip, port: port) {
+            if port != 0, content?.metainfo.isPrivate != true, let node = PeerAddress(ip: peer.stream.remote.ip, port: port) {
                 for source in services.peerSources { source.nodeOffered(node) }
             }
         case .extended(let id, let payload): return receivedExtended(id, payload, from: peer)
@@ -534,6 +545,7 @@ extension TorrentSession {
         var messages: [String: UInt8] = [:]
         var fields: [String: Bencode] = [:]
         for (index, handler) in handlers.enumerated() {
+            guard handler.isOffered(host) else { continue }
             messages[handler.name] = UInt8(index + 1)
             fields.merge(handler.handshakeFields(host)) { first, _ in first }
         }

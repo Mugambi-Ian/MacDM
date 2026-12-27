@@ -30,7 +30,7 @@ struct ExtensionHandshake: Sendable, Equatable {
     static func encode(messages: [String: UInt8], port: UInt16?, extra: [String: Bencode]) -> Data {
         var fields = extra
         fields["m"] = .object(messages.mapValues { .integer(Int64($0)) })
-        fields["v"] = .string("MacDM 1.0")
+        fields["v"] = .string(ClientIdentity.name)
         fields["reqq"] = .integer(Int64(TorrentSession.advertisedQueue))
         if let port { fields["p"] = .integer(Int64(port)) }
         return Bencode.object(fields).encoded()
@@ -45,6 +45,8 @@ protocol PeerExtension: AnyObject {
     var name: String { get }
     /// True: never announced or used for private torrents (peer exchange).
     var isForbiddenForPrivateTorrents: Bool { get }
+    /// Whether to list it in the handshake for a new peer.
+    func isOffered(_ host: ExtensionHost) -> Bool
     /// Extra fields for our handshake, such as `metadata_size`.
     func handshakeFields(_ host: ExtensionHost) -> [String: Bencode]
     /// The peer supports this extension. May be called again when it sends another handshake.
@@ -58,6 +60,7 @@ protocol PeerExtension: AnyObject {
 
 extension PeerExtension {
     var isForbiddenForPrivateTorrents: Bool { false }
+    func isOffered(_ host: ExtensionHost) -> Bool { true }
     func handshakeFields(_ host: ExtensionHost) -> [String: Bencode] { [:] }
     func peerGone(_ peer: SourceID, _ host: ExtensionHost) {}
     func tick(_ now: Duration, _ host: ExtensionHost) {}
@@ -74,11 +77,20 @@ protocol MetadataFetching: PeerExtension {
 /// Never asked about private torrents.
 protocol PeerSourcing: Sendable {
     var kind: PeerOrigin { get }
-    /// `found` may be called any number of times, on any queue, until `stop`.
-    func start(_ infoHash: InfoHash, port: UInt16?, found: @escaping @Sendable ([PeerAddress]) -> Void)
+    /// The UDP port of our own node, for `port` messages. nil: not running, or not the DHT.
+    var nodePort: UInt16? { get }
+    /// `port` is asked before each announcement; nil when nobody could connect to us. `found` may be called any number of times, on any queue, until `stop`.
+    func start(_ infoHash: InfoHash, port: @escaping @Sendable () -> UInt16?, found: @escaping @Sendable ([PeerAddress]) -> Void)
     func stop(_ infoHash: InfoHash)
+    /// The owner asks for more peers.
+    func refresh(_ infoHash: InfoHash)
     /// The peer sent a `port` message: it runs a DHT node there.
     func nodeOffered(_ address: PeerAddress)
+}
+
+extension PeerSourcing {
+    var nodePort: UInt16? { nil }
+    func refresh(_ infoHash: InfoHash) {}
 }
 
 /// How an address became known.
@@ -104,15 +116,30 @@ final class ExtensionHost {
     /// takes over, and fails the job if the torrent is not acceptable.
     func metadataArrived(_ rawInfo: Data) -> Bool { session.assumeIsolated { $0.metadataArrived(rawInfo) } }
 
-    func addPeers(_ addresses: [PeerAddress], origin: PeerOrigin) {
-        session.assumeIsolated { $0.addPeers(addresses, origin) }
+    /// The metadata is coming in: the session waits longer for the rest.
+    func metadataProgressed() { session.assumeIsolated { $0.metadataProgressed() } }
+
+    /// Peers learned through peer exchange.
+    func addPeers(_ entries: [PeerExchangeMessage.Entry]) {
+        session.assumeIsolated { session in
+            session.addPeers(entries.map(\.address), .exchange)
+            for entry in entries where session.known[entry.address]?.origin == .exchange { session.known[entry.address]?.hints = entry.flags }
+        }
     }
+
+    var now: Duration { session.assumeIsolated { $0.now } }
+
+    /// Where the peer's connection comes from.
+    func remote(of peer: SourceID) -> PeerAddress? { session.assumeIsolated { $0.peers[peer]?.stream.remote } }
+
+    /// Counts bytes against the upload limit. Returns how long to wait before sending more.
+    func chargeUpload(_ bytes: Int) -> Duration { session.assumeIsolated { SessionLimits.delay($0.limits.upload, bytes) } }
 
     /// The peer lied. Three strikes ban it.
     func strike(_ peer: SourceID) { session.assumeIsolated { $0.strike(peer) } }
 
     /// Connected peers with the addresses others can reach them at.
-    var connectedPeers: [(id: SourceID, address: PeerAddress?)] {
-        session.assumeIsolated { $0.peers.values.filter(\.isReady).map { ($0.id, $0.listenAddress) } }
+    var connectedPeers: [(id: SourceID, address: PeerAddress?, isSeed: Bool, isOutgoing: Bool)] {
+        session.assumeIsolated { $0.peers.values.filter(\.isReady).map { ($0.id, $0.listenAddress, $0.isSeed, !$0.isIncoming) } }
     }
 }

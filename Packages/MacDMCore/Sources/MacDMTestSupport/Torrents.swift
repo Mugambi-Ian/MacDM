@@ -208,7 +208,7 @@ public final class ScriptedPeer: Sendable {
     private let connection: NWConnection
     private static let queue = DispatchQueue(label: "local.macdm.tests.scripted-peer")
 
-    fileprivate init(_ connection: NWConnection) {
+    init(_ connection: NWConnection) {
         self.connection = connection
         connection.start(queue: Self.queue)
     }
@@ -239,6 +239,13 @@ public final class ScriptedPeer: Sendable {
         }
     }
 
+    /// Reads and discards what is there. False at the end of the stream.
+    private func receiveAny() async -> Bool {
+        await withCheckedContinuation { continuation in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, _, _ in continuation.resume(returning: data?.isEmpty == false) }
+        }
+    }
+
     /// Reads and discards until the other side closes. False if it has not after `limit` of real time.
     public func waitForClose(within limit: Duration) async -> Bool {
         let didTimeOut = Atomic(false)
@@ -248,7 +255,7 @@ public final class ScriptedPeer: Sendable {
             connection.cancel()
         }
         defer { timer.cancel() }
-        while (try? await receive(exactly: 1)) != nil {}
+        while await receiveAny() {}
         return !didTimeOut.load(ordering: .relaxed)
     }
 

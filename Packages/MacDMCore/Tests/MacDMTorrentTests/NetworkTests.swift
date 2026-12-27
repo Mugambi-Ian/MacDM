@@ -422,9 +422,10 @@ private func footprint() -> Int64 {
     private final class FakeSource: PeerSourcing {
         let kind = PeerOrigin.dht
         let port: UInt16
+        var nodePort: UInt16? { port }
         let log = Mutex<[String]>([])
         init(_ port: UInt16) { self.port = port }
-        func start(_ infoHash: InfoHash, port: UInt16?, found: @escaping @Sendable ([PeerAddress]) -> Void) {
+        func start(_ infoHash: InfoHash, port: @escaping @Sendable () -> UInt16?, found: @escaping @Sendable ([PeerAddress]) -> Void) {
             log.withLock { $0.append("start \(infoHash.hex)") }
             found([PeerAddress(host: "127.0.0.1", port: self.port)!])
         }
@@ -468,7 +469,7 @@ private func footprint() -> Int64 {
     }
 
     @Test func magnetWithoutAFetcherSaysSo() async throws {
-        let client = try TestClient()
+        let client = try TestClient { _ in } environment: { $0.metadataFetcher = nil }
         let log = EventLog(client.client.start(try await magnetJob(client, .single("m", size: 10)), resume: false))
         await eventually { log.isOver }
         #expect(log.failure == .metadataTimeout)
