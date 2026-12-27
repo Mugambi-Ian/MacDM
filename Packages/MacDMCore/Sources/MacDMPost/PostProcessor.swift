@@ -1,0 +1,68 @@
+import Foundation
+import MacDMModels
+
+/// Verifies, finalises, sorts, extracts, and runs actions (spec/09).
+public actor PostProcessor: PostProcessing {
+    public init(environment: PostEnvironment) { fatalError("WP5") }
+
+    public nonisolated func run(_ job: Job, partPath: String) -> AsyncStream<PostEvent> { fatalError("WP5") }
+    public func cancel(_ id: Job.ID) async { fatalError("WP5") }
+
+    /// "Extract" on a completed archive, whatever `autoExtract` says. The job's status does not change.
+    public nonisolated func extract(_ job: Job) -> AsyncStream<PostEvent> { fatalError("WP22") }
+
+    /// "Test" buttons in settings. The first returns the command's output.
+    public func testCommand(_ command: PostCommand) async throws -> String { fatalError("WP23") }
+    public func testWebhook() async throws { fatalError("WP23") }
+}
+
+public struct PostEnvironment: Sendable {
+    public var paths: AppPaths
+    public var settings: @Sendable () -> Settings
+    public var resumeStore: any ResumeStoring
+    public var secrets: any SecretStoring
+    /// The whole list, to find the other members of an archive set.
+    public var allJobs: @Sendable () async -> [Job]
+    public var system: any SystemActions
+    public var prompt: any OwnerPrompting
+    public var tools: any ToolLocating
+    public var clock: any Clock<Duration>
+
+    public init(paths: AppPaths, settings: @escaping @Sendable () -> Settings, resumeStore: any ResumeStoring,
+                secrets: any SecretStoring, allJobs: @escaping @Sendable () async -> [Job], system: any SystemActions,
+                prompt: any OwnerPrompting, tools: any ToolLocating, clock: any Clock<Duration> = ContinuousClock()) {
+        self.paths = paths
+        self.settings = settings
+        self.resumeStore = resumeStore
+        self.secrets = secrets
+        self.allJobs = allJobs
+        self.system = system
+        self.prompt = prompt
+        self.tools = tools
+        self.clock = clock
+    }
+}
+
+public enum Checksum {
+    /// Lowercase hex SHA-256 of a file, read in 1 MiB steps. `progress` receives 0...1.
+    public static func sha256(of file: URL, progress: @Sendable (Double) -> Void = { _ in }) async throws -> String { fatalError("WP21") }
+}
+
+/// Sleep, shut down, or quit once everything is done, after a countdown the owner can cancel
+/// (spec/09 section 7).
+public actor AfterAllController {
+    public enum Event: Sendable, Equatable {
+        case countdown(AfterAll, secondsLeft: Int)
+        case cancelled
+        /// The setting must now go back to `.none`.
+        case fired(AfterAll)
+        /// macOS refused permission to shut down.
+        case denied
+    }
+
+    public init(settings: any SettingsStoring, system: any SystemActions, clock: any Clock<Duration>) { fatalError("WP23") }
+    public func events() -> AsyncStream<Event> { fatalError("WP23") }
+    /// Feed it the queue's events.
+    public func handle(_ event: QueueEvent) async { fatalError("WP23") }
+    public func cancel() async { fatalError("WP23") }
+}

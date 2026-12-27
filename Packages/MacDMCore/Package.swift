@@ -1,0 +1,43 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+// Dependency order (SPEC.md section 4.2 rule 3), no cycles:
+// Models < Store < Engine < Media, Post, Feeds, Import, Capture < Queue
+let base: [Target.Dependency] = ["MacDMModels"]
+let throughStore = base + ["MacDMStore"]
+let throughEngine = throughStore + ["MacDMEngine"]
+let middle: [Target.Dependency] = ["MacDMMedia", "MacDMPost", "MacDMFeeds", "MacDMImport", "MacDMCapture"]
+let everything = throughEngine + middle + ["MacDMQueue"]
+
+let modules: [(name: String, dependencies: [Target.Dependency])] = [
+    ("MacDMModels", []),
+    ("MacDMStore", base),
+    ("MacDMEngine", throughStore),
+    ("MacDMMedia", throughEngine),
+    ("MacDMPost", throughEngine),
+    ("MacDMFeeds", throughEngine),
+    ("MacDMImport", throughEngine),
+    ("MacDMCapture", throughEngine),
+    ("MacDMQueue", throughEngine + middle),
+]
+
+let settings: [SwiftSetting] = [.swiftLanguageMode(.v6), .treatAllWarnings(as: .error)]
+
+let package = Package(
+    name: "MacDMCore",
+    platforms: [.macOS(.v26)],
+    products: modules.map { .library(name: $0.name, targets: [$0.name]) }
+        + [.executable(name: "macdm-cli", targets: ["macdm-cli"])],
+    targets: modules.map { .target(name: $0.name, dependencies: $0.dependencies, swiftSettings: settings) }
+        + [
+            .executableTarget(name: "macdm-cli", dependencies: everything, swiftSettings: settings),
+            // Shared by test targets only; not a product.
+            .target(name: "MacDMTestSupport", dependencies: base, swiftSettings: settings),
+        ]
+        + modules.map {
+            .testTarget(
+                name: "\($0.name)Tests",
+                dependencies: $0.dependencies + [.init(stringLiteral: $0.name), "MacDMTestSupport"],
+                swiftSettings: settings)
+        }
+)
