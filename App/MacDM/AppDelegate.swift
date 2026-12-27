@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let model = Self.model else { return }
+        // Refreshes the unpacked extension folder; a failure is retried from Settings.
+        let extensionInstaller = ExtensionInstaller.bundled(into: model.support.paths)
+        Task.detached { _ = try? extensionInstaller?.installIfNewer() }
         Task {
             await model.start()
             #if DEBUG
