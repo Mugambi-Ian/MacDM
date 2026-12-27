@@ -115,22 +115,23 @@ private let simpleJob = #"{"url":"https://example.com/file.zip"}"#
         #expect(await h.handler.submitted.isEmpty)
     }
 
-    @Test(.tags(.slow)) func C6_slowLorisIsClosedWithinFiveSeconds() async throws {
-        let h = try await Harness(realTime: true)
+    /// One byte a second: always busy, never finished. The seconds are those of the server's clock.
+    @Test func C6_slowLorisIsClosedWithinFiveSeconds() async throws {
+        let h = try await Harness()
         let request = h.request("GET", "/v1/ping"), port = h.port
-        let elapsed = try await blocking {
-            let started = ContinuousClock.now
-            let socket = try RawSocket(port: port)
-            // One byte a second: always busy, never finished.
-            for byte in request.prefix(12) {
-                guard socket.write(Data([byte])) else { break }
-                Thread.sleep(forTimeInterval: 1)
-            }
-            #expect(try socket.readToEnd().isEmpty)
-            return ContinuousClock.now - started
+        let socket = try await blocking { try RawSocket(port: port) }
+        #expect(await eventually { h.clock.sleeperCount == 1 })
+        for (second, byte) in request.prefix(5).enumerated() {
+            #expect(await h.server.openConnections == 1, "closed after \(second) seconds")
+            #expect(socket.write(Data([byte])))
+            // Time for the server to read it, which must not buy the client more. If the Mac is too busy
+            // for that, the test proves less but does not fail.
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(h.clock.sleeperCount == 1)
+            await h.clock.advance(by: .seconds(1))
         }
-        // The client only notices at its next write or two.
-        #expect(elapsed > .seconds(4) && elapsed < .seconds(8.5))
+        #expect(await eventually { await h.server.openConnections == 0 })
+        #expect(try await blocking { try socket.readToEnd() }.isEmpty)
     }
 
     @Test func C6_silentAndHalfSentBodiesTimeOut() async throws {

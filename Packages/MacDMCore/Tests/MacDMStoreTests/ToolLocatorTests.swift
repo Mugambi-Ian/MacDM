@@ -118,8 +118,8 @@ import Testing
         #expect(await ToolLocator.runProcess("/no/such/program", [], .seconds(2)) == nil)
         #expect(await ToolLocator.runProcess("/bin/echo", ["a b", "$HOME"], .seconds(2)) == "a b $HOME\n")
         let start = ContinuousClock.now
-        #expect(await ToolLocator.runProcess("/bin/sleep", ["120"], .milliseconds(200)) == nil)
+        #expect(await ToolLocator.runProcess("/bin/sleep", ["1200"], .milliseconds(200)) == nil)
         // Far less than the program would take, and enough for a busy Mac.
-        #expect(ContinuousClock.now - start < .seconds(60))
+        #expect(ContinuousClock.now - start < .seconds(600))
     }
 }

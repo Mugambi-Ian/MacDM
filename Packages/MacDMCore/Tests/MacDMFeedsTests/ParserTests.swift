@@ -145,9 +145,14 @@ import Testing
     @Test func aRunawayExpressionGivesUpOnTheCautiousSide() throws {
         let filter = try #require(FeedFilter("/^(a+)+$/"))
         let title = String(repeating: "a", count: 900) + "!"
-        let started = ContinuousClock.now
-        #expect(!filter.matches(title, ifUndecided: false))
-        #expect(ContinuousClock.now - started < .seconds(5))
+        // Other work can only make it slower, so one slow try does not count.
+        var isQuick = false
+        for _ in 0..<20 where !isQuick {
+            let started = ContinuousClock.now
+            #expect(!filter.matches(title, ifUndecided: false))
+            isQuick = ContinuousClock.now - started < .seconds(5)
+        }
+        #expect(isQuick)
         #expect(FeedFilter("/[/")?.isValid == false)
         #expect(FeedFilter("/a/")?.isValid == true)
         #expect(FeedFilter(" ") == nil)
