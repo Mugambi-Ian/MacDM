@@ -140,6 +140,7 @@ enum SettingsRange {
     static let torrentPeers = 1...500
     static let torrentPeersTotal = 1...2_000
     static let torrentUploadSlots = 1...50
+    static let torrentQueue = 0...1_000
     /// Below are ports that need privileges.
     static let torrentPort = 1_024...65_535
     /// The range that no service is registered in.

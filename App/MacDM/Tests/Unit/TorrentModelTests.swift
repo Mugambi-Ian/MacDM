@@ -120,7 +120,7 @@ struct TorrentModelTests {
         }
         let done = enabled(torrent())
         #expect(done.isSuperset(of: [.stopSeeding, .copyMagnet, .copyInfoHash, .recheck, .reannounce, .removeAndDelete]))
-        #expect(done.isDisjoint(with: [.startSeeding, .chooseFiles, .verify, .extract, .updateLink, .addMirror]))
+        #expect(done.isDisjoint(with: [.startSeeding, .verify, .extract, .updateLink, .addMirror]))
         #expect(enabled(torrent(seeding: .stopped(.byOwner))).contains(.startSeeding))
         #expect(enabled(torrent(.running)).isSuperset(of: [.chooseFiles, .reannounce, .pause]))
         #expect(enabled(torrent(.running)).isDisjoint(with: [.connections, .updateLink]))
@@ -137,7 +137,7 @@ struct TorrentModelTests {
         #expect(note(.running, TorrentActivity(phase: .downloading)) == "No peers")
         #expect(note(.running, TorrentActivity(phase: .downloading, peersConnected: 2)) == nil)
         #expect(note(.completed, TorrentActivity(phase: .seeding, ratio: 0.64)) == "Seeding — ratio \(0.64.formatted())")
-        #expect(note(.completed, TorrentActivity(phase: .seeding, isQueuedForSeeding: true)) == "Waiting to seed")
+        #expect(note(.completed, TorrentActivity(phase: .seeding, isQueuedForSeeding: true)) == "Queued for seeding")
         #expect(Format.peers(TorrentActivity(phase: .seeding, peersConnected: 12, peersKnown: 87)) == "12 of 87")
     }
 

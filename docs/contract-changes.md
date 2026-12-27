@@ -167,3 +167,18 @@ Additive unless it says otherwise.
 | App | `QueueFacade.setTrackers`, `trackerAddresses`, `setExtraction`, with defaults | |
 | App | `PathControl` is replaced by `FolderLabel`; `InspectorModel.copyInfoHash()` by `copyHash(_:)`; `Format.added(_:)` takes `now:` | |
 | App | Progress is shown with the summary that counts it, instead of at once and then every 250 ms | Rows and status bar agree |
+
+### Second pass
+
+Additive.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `TorrentActivity.availability: Double?` (nil until the pieces are known) | Column Availability |
+| MacDMModels | `BlocklistStatus.refusesEverybody` (false). **The client does not set it yet** | Settings says so once a damaged list keeps every peer out |
+| MacDMModels | `SeedPolicy` is `Hashable` | Menu of policies |
+| App | `TorrentFacade`, which `QueueFacade` inherits: the client's file, creation, watch folder, blocklist, ban and statistics calls, with defaults | |
+| App | `SystemActing.choose(_:)`, `chooseOutput(_:)` | Panels that tests can answer |
+| App | Removing a torrent with its data goes through `removeWithData`, not the Trash directly | Files of others in its folder stay |
+| App | "Choose Files…" is offered for finished torrents too | The queue takes it now |
+| MacDMQueue | Behaviour: a finished torrent that Check Files calls damaged, with nothing at its place, becomes `stopped(.filesMissing)` | "Locate" instead of a repair that cannot work |

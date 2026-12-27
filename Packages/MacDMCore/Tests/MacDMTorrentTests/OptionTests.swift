@@ -138,20 +138,26 @@ private let nowhere = [["http://127.0.0.1:9/a"]]
     // MARK: T58
 
     /// Moves a clock on in small steps, shorter than the burst of a limiter, and waits each time until
-    /// what the limits allow has arrived, but for three blocks and one step: a wait may begin only after
-    /// the clock has moved, and then ends a step later. If more were left over, the next step could
-    /// fill the limiter beyond its burst, and what does not fit is lost. How fast this Mac is has no influence on the outcome.
+    /// what the limits allow has arrived, but for three blocks. A wait that began only after the clock had
+    /// moved ends a step later, so when nothing moves any more the clock goes on: the limiter makes up for
+    /// it. How fast this Mac is has no influence on the outcome.
     private func measure(_ clock: ManualClock, _ rates: [Double], _ moved: @Sendable () async -> [Int64]) async {
         let start = await moved()
-        var passed = 0.0
+        var (passed, stops) = (0.0, 0)
         while passed < 10 {
             await clock.advance(by: .milliseconds(50))
             passed += 0.05
-            let reached = await eventually(within: .seconds(60)) {
-                zip(zip(await moved(), start), rates).allSatisfy { Double($0.0 - $0.1) >= (passed - 0.05) * $1 - 49_152 }
+            var (last, since) = (await moved(), ContinuousClock.now)
+            while !zip(zip(last, start), rates).allSatisfy({ Double($0.0 - $0.1) >= passed * $1 - 49_152 }) {
+                try? await Task.sleep(for: .milliseconds(5))
+                let new = await moved()
+                if new != last { (last, since) = (new, .now) }
+                guard ContinuousClock.now - since > .seconds(3) else { continue }
+                stops += 1
+                break
             }
-            guard reached else {
-                Issue.record("after \(passed) s: \(zip(await moved(), start).map { $0 - $1 }) of \(rates.map { $0 * passed }), asleep: \(clock.sleeperCount)")
+            guard stops <= 20 else {
+                Issue.record("after \(passed) s: \(zip(last, start).map { $0 - $1 }) of \(rates.map { $0 * passed })")
                 return
             }
         }

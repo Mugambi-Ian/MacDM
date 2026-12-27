@@ -41,6 +41,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var torrent: TorrentActivity? { activity.torrent }
     /// Of the first tracker. Only the host: an address can hold a passkey.
     var trackerHost: String? { job.torrent?.trackers.lazy.compactMap(\.first).first.map(TrackerValue.host) }
+    var availability: Double? { torrent?.availability }
+    var uploadLimit: Int64? { job.torrent?.options.uploadLimit }
     var uploadSpeed: Double? { torrent?.uploadBytesPerSecond }
     var uploaded: Int64? { job.torrent.map { torrent?.uploadedBytes ?? $0.uploadedBytes } }
     var ratio: Double? {
@@ -78,10 +80,10 @@ struct JobRow: Identifiable, Equatable, Sendable {
             case nil: String(localized: "Waiting")
             }
         case .processing: activity.stage?.label ?? String(localized: "Processing…")
-        case .failed: job.lastError?.message
-        case .completed: extractionNote ?? torrentNote
+        case .failed: movingNote ?? job.torrentFilesProblem?.message ?? job.lastError?.message
+        case .completed: movingNote ?? job.torrentFilesProblem?.message ?? extractionNote ?? torrentNote
         case .running: torrentNote
-        case .queued, .paused: nil
+        case .queued, .paused: movingNote
         }
     }
 
@@ -92,16 +94,31 @@ struct JobRow: Identifiable, Equatable, Sendable {
         return result.problem.map { "\(place). \($0)" } ?? place
     }
 
+    private static func share(_ fraction: Double) -> Double { fraction.isFinite ? min(max(fraction, 0), 1) : 0 }
+
+    private var movingNote: String? { if case .moving = torrent?.phase { torrentNote } else { nil } }
+
+    /// The files are being moved or checked, which can be stopped.
+    var isWorkingOnFiles: Bool { fileWork != nil }
+
+    var fileWork: (title: String, fraction: Double)? {
+        switch torrent?.phase {
+        case .moving(let fraction): (String(localized: "Moving files…"), Self.share(fraction))
+        case .checking(let fraction): (String(localized: "Checking files…"), Self.share(fraction))
+        default: nil
+        }
+    }
+
     private var torrentNote: String? {
         guard let torrent else { return nil }
         switch torrent.phase {
         case .gettingMetadata: return String(localized: "Getting torrent information…")
-        case .checking(let fraction): return String(localized: "Checking files… \(Format.percent(min(max(fraction, 0), 1)))")
-        case .moving(let fraction): return String(localized: "Moving files… \(Int(fraction * 100))%")
+        case .checking(let fraction): return String(localized: "Checking files… \(Format.percent(Self.share(fraction)))")
+        case .moving(let fraction): return String(localized: "Moving files… \(Format.percent(Self.share(fraction)))")
         case .stopping: return String(localized: "Stopping…")
         case .downloading: return torrent.peersConnected == 0 ? String(localized: "No peers") : nil
         case .seeding:
-            if torrent.isQueuedForSeeding { return String(localized: "Waiting to seed") }
+            if torrent.isQueuedForSeeding { return String(localized: "Queued for seeding") }
             return String(localized: "Seeding — ratio \(Format.ratio(torrent.ratio))")
         }
     }

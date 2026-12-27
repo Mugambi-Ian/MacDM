@@ -2,6 +2,7 @@ import SwiftUI
 
 struct InspectorFilesTab: View {
     @Bindable var inspector: InspectorModel
+    @FocusState private var isRenaming: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,6 +27,8 @@ struct InspectorFilesTab: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button("Rename…") { inspector.beginRenaming(inspector.fileSelection) }
+                    .disabled(!inspector.canRename(inspector.fileSelection))
                 Button("Open") { inspector.openFiles(inspector.fileSelection) }
                     .disabled(!inspector.canReveal(inspector.fileSelection))
                 Button("Reveal in Finder") { inspector.revealFiles(inspector.fileSelection) }
@@ -52,11 +55,22 @@ struct InspectorFilesTab: View {
                     Image(systemName: node.children == nil ? "doc" : "folder")
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text(node.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(inspector.files.path(node))
-                        .foregroundStyle(node.mark == .none ? .secondary : .primary)
+                    if inspector.renamedFile == node.id {
+                        TextField("Name", text: $inspector.newFileName)
+                            .labelsHidden()
+                            .accessibilityLabel("New name of \(node.name)")
+                            .focused($isRenaming)
+                            .onAppear { isRenaming = true }
+                            .onSubmit { Task { await inspector.commitFileName() } }
+                            .onExitCommand { inspector.renamedFile = nil }
+                            .onChange(of: isRenaming) { if !isRenaming { inspector.renamedFile = nil } }
+                    } else {
+                        Text(node.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(inspector.files.path(node))
+                            .foregroundStyle(node.mark == .none ? .secondary : .primary)
+                    }
                 }
             }
             .width(min: 200, ideal: 320)
@@ -85,6 +99,8 @@ struct InspectorFilesTab: View {
                 .disabled(!editable || ids.isEmpty)
             Menu("Priority") { priorityChoices(ids, current: nil) }
                 .disabled(!editable || ids.isEmpty)
+            Button("Rename…") { inspector.beginRenaming(ids) }
+                .disabled(!inspector.canRename(ids))
             Divider()
             Button("Open") { inspector.openFiles(ids) }
                 .disabled(!inspector.canReveal(ids))
@@ -94,7 +110,7 @@ struct InspectorFilesTab: View {
             inspector.openFiles(ids)
         }
         .onKeyPress(.space) {
-            guard editable, !inspector.fileSelection.isEmpty else { return .ignored }
+            guard editable, inspector.renamedFile == nil, !inspector.fileSelection.isEmpty else { return .ignored }
             inspector.toggleWanted(inspector.fileSelection)
             return .handled
         }

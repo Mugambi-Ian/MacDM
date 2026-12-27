@@ -25,6 +25,7 @@ struct MainWindow: View {
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .sheet(item: $model.addRequest) { request in AddSheet(model: model, request: request) }
         .sheet(item: $model.prompt) { prompt in PromptSheet(model: model, prompt: prompt) }
+        .sheet(item: $model.creation) { form in CreateTorrentSheet(model: model, form: form) }
         .fileImporter(isPresented: $model.isChoosingTorrent, allowedContentTypes: [.torrent], allowsMultipleSelection: true) { result in
             if case .success(let files) = result { model.receive(LinkInput.urls(opened: files), origin: .manual) }
         }
