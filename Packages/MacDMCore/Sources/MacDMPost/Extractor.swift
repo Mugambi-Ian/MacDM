@@ -258,10 +258,10 @@ struct Extractor: Sendable {
 
     /// Extracts into `destination`, which is inside `staging`, the only folder the tool can write
     /// to. Returns false when the tool finished with warnings. It is stopped once it has written more
-    /// than `limit` bytes.
+    /// than `limit` bytes, or, with `watchesFolder`, once `staging` holds more than that.
     func extract(
         _ source: ArchiveSource, password: String, into destination: String, staging: String, limit: Int64,
-        progress: @escaping @Sendable (Double) -> Void
+        watchesFolder: Bool = false, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Bool {
         let file = source.first.path(percentEncoded: false)
         let arguments: [String]
@@ -280,6 +280,10 @@ struct Extractor: Sendable {
         }
         var watch = watch ?? ProcessRunner.Watch().patient
         watch.writeLimit = min(watch.writeLimit, limit)
+        if watchesFolder {
+            watch.folder = staging
+            watch.tick = min(watch.tick, .seconds(1))
+        }
         let result = try await run(
             path, arguments, password: kind == .sevenZip ? password : "", writable: staging, directory: destination,
             watch: watch, onOutput: kind == .sevenZip ? Self.percentages(progress) : nil)

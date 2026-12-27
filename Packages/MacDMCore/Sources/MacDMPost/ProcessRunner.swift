@@ -35,6 +35,8 @@ enum ProcessRunner {
         var blocked = Duration.seconds(600)
         /// Bytes it may write to files, or print, before it is stopped.
         var writeLimit = Int64.max
+        /// Where it writes. What is found there counts as well, whichever program put it there.
+        var folder: String?
         /// Printing counts as progress. Otherwise it does not: a program going in circles may
         /// complain each time round.
         var printsData = false
@@ -109,6 +111,7 @@ enum ProcessRunner {
             do { try await clock.sleep(for: limits.tick) } catch { return }
             guard let now = child.usage() else { return }
             if max(now.written, now.printed) > limits.writeLimit { break }
+            if let folder = limits.folder, ExtractedTree.size(folder) > limits.writeLimit { break }
             let hasMoved = now.written != last.written || now.read != last.read || now.taken != last.taken
                 || (limits.printsData && now.printed != last.printed)
             if !hasMoved {

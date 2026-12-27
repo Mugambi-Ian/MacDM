@@ -534,6 +534,34 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(world.listing() == ["bomb.7z"])
     }
 
+    /// An unar without its lsar beside it lists nothing, so only the free space can be the limit.
+    @Test func withoutAListingTheFreeSpaceIsTheLimit() async throws {
+        var world = try ArchiveWorld()
+        world.tools = FixedTools()
+        // Writes 200 MB, then goes on for a while.
+        let unar = try world.write("tools/unar", Data("""
+        #!/bin/bash
+        n=0
+        while [ $SECONDS -lt 30 ]; do
+          if [ $n -lt 200 ]; then printf '%01000000d' 0; n=$((n + 1)); fi
+        done > big
+        """.utf8))
+        chmod(unar.path(percentEncoded: false), 0o755)
+        world.tools.paths[.unar] = unar.path(percentEncoded: false)
+        world.space = 100_000_000
+        try Data("x".utf8).write(to: world.downloads.appending(path: "r.rar"))
+        let started = ContinuousClock.now
+        let outcome = await Outcome(world.processor().run(world.job("r.rar"), partPath: ""))
+        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("Not enough space") == true, "\(outcome.warnings)")
+        #expect(world.listing() == ["r.rar"])
+
+        // Nor is it started when not even the archive itself would fit again.
+        world.space = 0
+        let full = await Outcome(world.processor().run(world.job("r.rar"), partPath: ""))
+        #expect(full.warnings.first?.contains("Not enough space") == true)
+    }
+
     @Test func cancellingStopsTheToolAndRemovesWhatItMade() async throws {
         var world = try ArchiveWorld()
         let slow = try world.write("slow.sh", Data("""
