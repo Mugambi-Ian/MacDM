@@ -58,7 +58,8 @@ sources of two other clients.
 - IPv6: only the packet layouts are tested.
 - Routers that map the UDP port to another one: the relay passes on the port it sees, but only a shim that
   keeps ports was tried.
-- The app does not use the torrent client yet, so nothing was checked by running it.
+- The app runs the torrent client since WP28, with uTP on by default. The app was built, not used by hand.
+- **The settings screen has no switch for `torrentUTPEnabled`**; those for the DHT and peer exchange exist.
 
 ## The full parallel run starves
 
@@ -68,7 +69,11 @@ tests). Samples show tests that block or fill the shared thread pool, `VolumeTes
 among them. The longer limit hides this from the torrent tests and does not cure it. `C6_slowLoris...`
 measures real time and still fails under load. One run of this branch hung and had to be stopped, with
 `V7_byteRanges`, `E15_diskFillsUpMidway` and `T36_routersThatRejectLeasesAndPortsInUse` unfinished; the
-cause was not found and it did not happen in the next run.
+cause was not found and it did not happen in the next runs.
+
+`T27_resetsInBothDirections` hung once in a full run. The fault was in `utp.py`: it did not take a RESET with
+the id of the packet it answers, which is what a host sends that has forgotten the connection, here after the
+first RESET got lost. Fixed, with a test in `test_utp.py` that timed out before.
 
 ## Measured
 

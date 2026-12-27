@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import unittest
@@ -37,6 +38,31 @@ class UTPTests(unittest.TestCase):
             self.assertTrue(near["matches"] and near["ended"] and far["ended"])
             self.assertEqual(far["received"], 150000)
             self.assertEqual(near["selective_acks_seen"] > 0, bool(caller))
+
+
+class LostReset(unittest.TestCase):
+    def test_a_reset_may_carry_the_id_of_the_packet_it_answers(self):
+        """From a host that has forgotten the connection, after its first reset was lost."""
+        process = subprocess.Popen([sys.executable, SCRIPT, "listen"], stdout=subprocess.PIPE)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            try:
+                sock.settimeout(10)
+                sock.connect(("127.0.0.1", json.loads(process.stdout.readline())["port"]))
+                sock.send(utp.pack(utp.SYN, 500, 0, 0, 1 << 20, 1, 0, b"", b""))
+                answer = utp.unpack(sock.recv(4096))
+                sock.send(utp.pack(utp.DATA, 501, 0, 0, 1 << 20, 2, (answer["seq"] - 1) % 65536, b"", b"abc"))
+                packet = answer
+                while packet["type"] != utp.DATA:
+                    packet = utp.unpack(sock.recv(4096))
+                sock.send(utp.pack(utp.RESET, packet["id"], 0, 0, 0, 9, packet["seq"], b"", b""))
+                output, _ = process.communicate(timeout=10)
+                facts = json.loads(output)
+                self.assertTrue(facts["reset"])
+                self.assertEqual(facts["violations"], [])
+            finally:
+                process.kill()
+                process.wait()
+                process.stdout.close()
 
 
 if __name__ == "__main__":

@@ -177,6 +177,9 @@ class Connection:
         self.heard = time.time()
         self.facts["largest_packet"] = max(self.facts["largest_packet"], len(packet["payload"]))
         expected = self.receive_id if packet["type"] != SYN else self.send_id
+        # A host that has forgotten the connection resets it with the id of the packet it answers.
+        if packet["type"] == RESET and packet["id"] == self.send_id:
+            expected = self.send_id
         if packet["id"] != expected:
             return self.violation("id %d instead of %d in type %d" % (packet["id"], expected, packet["type"]))
         if packet["type"] == SYN:
