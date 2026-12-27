@@ -85,8 +85,15 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
     return response
 }
 
-/// One at a time: the simulated networks need the processor, and other tests measure real time.
-@Suite(.serialized) struct DHTTests {
+/// The simulated networks compute for seconds without a pause. On a queue of their own, at low
+/// priority, they do not hold up the tests that measure real time.
+@globalActor actor Simulation {
+    static let shared = Simulation()
+    private let queue = DispatchSerialQueue(label: "simulation", qos: .utility)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+}
+
+@Suite(.serialized) @Simulation struct DHTTests {
     // MARK: Parts
 
     @Test func nodeIDsAndDistance() {
