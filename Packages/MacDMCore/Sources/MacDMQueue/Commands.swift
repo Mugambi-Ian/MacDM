@@ -208,12 +208,8 @@ extension QueueController {
         let state = try resumeStore.load(id)
         let knownSize = if let state { state.total } else { current.totalBytes }
         if let knownSize, probe.total != knownSize { throw EngineError.sourceMismatch }
-        if var state {
-            if let saved = state.etag, let new = probe.etag {
-                if !saved.hasPrefix("W/"), !new.hasPrefix("W/"), saved != new { throw EngineError.sourceMismatch }
-            } else if let saved = state.lastModified, let new = probe.lastModified, saved != new {
-                throw EngineError.sourceMismatch
-            }
+        if var state, let isSame = Self.isSameFile(state, probe) {
+            guard isSame else { throw EngineError.sourceMismatch }
             state.etag = probe.etag ?? state.etag
             state.lastModified = probe.lastModified ?? state.lastModified
             let source = SourceResume(originalURL: url, finalURL: probe.finalURL, etag: probe.etag,
@@ -223,9 +219,20 @@ extension QueueController {
             try storeAuthorization(authorization, for: id)
             try resumeStore.save(state)
         } else {
+            // Nothing to compare: the sidecar must not vouch for the link, so that the engine compares
+            // the bytes themselves when the download goes on.
             try storeAuthorization(authorization, for: id)
         }
         setPrimary(url, of: id, authorization: authorization)
+    }
+
+    /// nil when the server offers nothing to compare. The same rules as the engine's: strong tags
+    /// decide when both sides have one, otherwise the dates do.
+    private static func isSameFile(_ state: ResumeState, _ probe: ProbeResult) -> Bool? {
+        func strong(_ tag: String?) -> String? { tag.flatMap { $0.hasPrefix("W/") || $0.isEmpty ? nil : $0 } }
+        if let saved = strong(state.etag), let new = strong(probe.etag) { return saved == new }
+        if let saved = state.lastModified, let new = probe.lastModified { return saved == new }
+        return nil
     }
 
     private func storeAuthorization(_ value: String?, for id: Job.ID) throws {

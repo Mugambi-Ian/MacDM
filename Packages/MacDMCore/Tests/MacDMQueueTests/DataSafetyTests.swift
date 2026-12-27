@@ -82,3 +82,35 @@ private func processed(_ name: String, in folder: URL, bytes: Int64, startedAt: 
     await rig.advance(31)
     await rig.expectActive([id])
 }
+
+@Test func updateLinkComparesDatesWhenTheTagsAreWeak() async throws {
+    let h = try await Harness.started()
+    let id = await pausedWithProgress(h, etag: "W/\"1\"", lastModified: "Thu, 01 Jan 2026 00:00:00 GMT")
+    await h.engine.setProbeResult(ProbeResult(fileName: "a.bin", total: 100, isRanged: true, etag: "W/\"2\"",
+                                              lastModified: "Fri, 02 Jan 2026 00:00:00 GMT", finalURL: link("new")))
+    await #expect(throws: EngineError.sourceMismatch) { try await h.queue.updateLink(id, newURL: link("new")) }
+}
+
+/// With nothing to compare, the engine compares the bytes, but only for a link the sidecar does not know.
+@Test func updateLinkLeavesAnUnprovenLinkToTheEngine() async throws {
+    for (saved, new) in [("W/\"1\"", "W/\"2\""), (nil, "\"2\""), ("\"1\"", nil)] as [(String?, String?)] {
+        let h = try await Harness.started()
+        let id = await pausedWithProgress(h, etag: saved, lastModified: nil)
+        let before = try h.resume.load(id)
+        await h.engine.setProbeResult(ProbeResult(fileName: "a.bin", total: 100, isRanged: true, etag: new, finalURL: link("new")))
+        try await h.queue.updateLink(id, newURL: link("new"))
+        #expect(await h.job(id)?.primaryURL == link("new"))
+        #expect(try h.resume.load(id) == before)
+    }
+}
+
+private func pausedWithProgress(_ h: Harness, etag: String?, lastModified: String?) async -> Job.ID {
+    let id = await h.add(1)[0]
+    await h.expectActive([id])
+    await h.queue.pause([id])
+    try? h.resume.save(ResumeState(
+        jobID: id, partPath: "/nowhere/a.bin.macdmpart", total: 100, etag: etag, lastModified: lastModified,
+        segments: [Segment(start: 0, end: 100, cursor: 40)],
+        sources: [SourceResume(originalURL: link("file1.bin"), etag: etag, lastModified: lastModified)]))
+    return id
+}
