@@ -122,6 +122,7 @@ import Testing
         for client in good { await client.client.shutDown() }
     }
 
+    #if DEBUG
     @Test func T9_killedLeecherKeepsItsPieces() async throws {
         let fixture = TorrentFixture.single("t9.bin", size: 16 * mebibyte, trackers: [["http://127.0.0.1:9/a"]])
         let seeder = try TestClient()
@@ -152,6 +153,7 @@ import Testing
         await second.client.shutDown()
         await seeder.client.shutDown()
     }
+    #endif
 
     @Test func T10_missingResumeFileMeansChecking() async throws {
         let fixture = TorrentFixture.single("t10.bin", size: 32 * mebibyte, trackers: [["http://127.0.0.1:9/a"]])
