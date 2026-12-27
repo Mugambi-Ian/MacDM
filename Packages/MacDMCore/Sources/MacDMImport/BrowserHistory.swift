@@ -120,11 +120,12 @@ public enum BrowserLeftOutReason: String, CaseIterable, Sendable, Codable {
     case tooMany
 }
 
+/// An entry that can be imported. Its job is made only when it is, so that counting stays quick.
 struct HistoryItem {
     var kind: BrowserDownloadKind
-    var job: Job
     /// Only for unfinished downloads that have a partial file.
     var partial: Result<BrowserPartial.Candidate, AdoptionRefusal>?
+    let makeJob: () -> Job
 }
 
 /// Turns rows into downloads, and keeps out what is already there.
@@ -157,9 +158,14 @@ struct HistorySorter {
     }
 
     private struct Seen {
+        struct Link: Hashable {
+            var address: Fingerprint
+            var size: Int64
+        }
+
         var paths: Set<Fingerprint> = []
         /// By kind, so that what is found does not depend on which kinds are wanted.
-        var links: [BrowserDownloadKind: Set<Fingerprint>] = [:]
+        var links: [BrowserDownloadKind: Set<Link>] = [:]
     }
 
     mutating func sort(_ row: HistoryRow) -> Verdict {
@@ -188,12 +194,13 @@ struct HistorySorter {
         }
 
         // The same download, by the size the browser recorded or the one the file has now.
-        if known.contains(path: target?.path, url: url, sizes: [size, row.total]) { return .leftOut(.alreadyInMacDM) }
+        let address = Fingerprint(url.absoluteString)
+        if known.contains(path: target?.path, link: address, sizes: [size, row.total]) { return .leftOut(.alreadyInMacDM) }
         if kind == .finished || kind == .missingFile, let path = target?.path {
             guard seen.paths.insert(Fingerprint(path)).inserted else { return .leftOut(.repeated) }
         }
         // Two files from one link are both there, but nothing is fetched or listed as gone twice.
-        let mark = Fingerprint("\(row.total ?? 0) \(url.absoluteString)")
+        let mark = Seen.Link(address: address, size: row.total ?? 0)
         if kind == .finished {
             seen.links[.finished, default: []].insert(mark)
         } else {
@@ -201,34 +208,42 @@ struct HistorySorter {
             else { return .leftOut(.repeated) }
         }
 
-        return .item(makeItem(row, kind: kind, url: url, size: size, target: target))
+        // A cancelled download has no partial file: the browser deleted it.
+        let partial = kind == .unfinished ? BrowserPartial.find(row, size: size, now: now) : nil
+        let maker = maker
+        return .item(HistoryItem(kind: kind, partial: partial) { maker.job(for: row, kind: kind, url: url, size: size, target: target) })
     }
 
-    private func makeItem(_ row: HistoryRow, kind: BrowserDownloadKind, url: URL, size: Int64?, target: Target?) -> HistoryItem {
-        let isComplete = kind == .finished || kind == .missingFile
-        var directory = target?.directory ?? downloadDirectory
-        if !isComplete, forbidden.contains(directory) { directory = downloadDirectory }
-        let addressName = url.lastPathComponent == "/" ? "" : url.lastPathComponent
-        let created = row.started ?? row.ended ?? now
-        var job = Job(
-            name: FileName.sanitise(target?.name ?? addressName), explicitName: target != nil, sources: [Source(url: url)],
-            destinationDirectory: directory, finalPath: isComplete ? target?.path : nil, totalBytes: size,
-            receivedBytes: isComplete ? size ?? 0 : 0, status: isComplete ? .completed : .paused,
-            request: RequestContext(referer: Self.referrer(of: row, for: url)),
-            origin: .browserHistory(name: browser.name, adopted: false), createdAt: created,
-            startedAt: isComplete ? created : nil, completedAt: isComplete ? row.ended ?? created : nil)
-        job.autoCategory = true
-        // A cancelled download has no partial file: the browser deleted it.
-        let partial = kind == .unfinished ? BrowserPartial.find(row, size: size, forbidden: forbidden, now: now) : nil
-        return HistoryItem(kind: kind, job: job, partial: partial)
+    private var maker: JobMaker { JobMaker(browser: browser, downloadDirectory: downloadDirectory, forbidden: forbidden, now: now) }
+
+    private struct JobMaker {
+        var browser: ChromiumBrowser
+        var downloadDirectory: String
+        var forbidden: ForbiddenPlaces
+        var now: Date
+
+        func job(for row: HistoryRow, kind: BrowserDownloadKind, url: URL, size: Int64?, target: Target?) -> Job {
+            let isComplete = kind == .finished || kind == .missingFile
+            var directory = target?.directory ?? downloadDirectory
+            if !isComplete, forbidden.contains(directory) { directory = downloadDirectory }
+            let addressName = url.lastPathComponent == "/" ? "" : url.lastPathComponent
+            let created = row.started ?? row.ended ?? now
+            return Job(
+                name: FileName.sanitise(target?.name ?? addressName), explicitName: target != nil, sources: [Source(url: url)],
+                destinationDirectory: directory, finalPath: isComplete ? target?.path : nil, totalBytes: size,
+                receivedBytes: isComplete ? size ?? 0 : 0, status: isComplete ? .completed : .paused,
+                request: RequestContext(referer: HistorySorter.referrer(of: row, for: url)),
+                origin: .browserHistory(name: browser.name, adopted: false), createdAt: created,
+                startedAt: isComplete ? created : nil, completedAt: isComplete ? row.ended ?? created : nil)
+        }
     }
 
     /// `http` or `https`, without a user name and password, which are not carried over.
     private static func webAddress(_ text: String) -> URL? {
         guard let url = URL(string: text), url.isWebURL else { return nil }
-        let (clean, credentials) = url.separatingUserInfo()
-        // Unchanged although there was something to take out.
-        return credentials == nil && url.user() != nil ? nil : clean
+        guard url.user() != nil || url.password() != nil else { return url }
+        let clean = url.separatingUserInfo().url
+        return clean.user() == nil && clean.password() == nil ? clean : nil
     }
 
     /// The page the download came from, cut down as browsers do: whole for the same site, the site
@@ -299,9 +314,9 @@ struct KnownDownloads {
         if let url = job.primaryURL { links[Fingerprint(url.absoluteString), default: []].insert(job.totalBytes ?? 0) }
     }
 
-    func contains(path: String?, url: URL, sizes: [Int64?]) -> Bool {
+    func contains(path: String?, link: Fingerprint, sizes: [Int64?]) -> Bool {
         if let path, paths.contains(Fingerprint(path)) { return true }
-        guard let known = links[Fingerprint(url.absoluteString)] else { return false }
+        guard let known = links[link] else { return false }
         // Without a size on either side the link alone has to do.
         return known.contains(0) || sizes.contains { $0 == nil || known.contains($0 ?? 0) }
     }

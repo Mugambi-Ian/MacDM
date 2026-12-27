@@ -171,6 +171,13 @@ public actor BrowserImporter {
 
     // MARK: Import
 
+    private struct Entry {
+        var kind: BrowserDownloadKind
+        var job: Job
+        var partial: Result<BrowserPartial.Candidate, AdoptionRefusal>?
+        var browser: ChromiumBrowser
+    }
+
     /// Adds what was selected. When it is cancelled, or fails, nothing has been added and no copy of a
     /// partial file is left. Unfinished downloads arrive paused.
     public func importDownloads(_ selection: BrowserImportSelection,
@@ -178,18 +185,22 @@ public actor BrowserImporter {
         let existing = await environment.existingJobs()
         var known = KnownDownloads(existing)
         var summary = BrowserImportSummary()
-        var items: [(item: HistoryItem, browser: ChromiumBrowser)] = []
+        var items: [Entry] = []
 
         let profiles = finder.browsers().flatMap(\.profiles).filter { selection.profiles.contains($0.id) }
         for (index, profile) in profiles.enumerated() {
             progress(.reading(profile, number: index + 1, of: profiles.count))
-            var found: [HistoryItem] = []
+            var found: [Entry] = []
             var tooMany = 0
             do {
                 let room = importLimit - items.count
                 var leftOut = try await read(profile, known: known) { item in
                     guard selection.kinds.contains(item.kind) else { return }
-                    if found.count < room { found.append(item) } else { tooMany += 1 }
+                    if found.count < room {
+                        found.append(Entry(kind: item.kind, job: item.makeJob(), partial: item.partial, browser: profile.browser))
+                    } else {
+                        tooMany += 1
+                    }
                 }
                 if tooMany > 0 { leftOut[.tooMany, default: 0] += tooMany }
                 summary.leftOut.merge(leftOut, uniquingKeysWith: +)
@@ -199,27 +210,27 @@ public actor BrowserImporter {
             }
             // The next profile may list the same downloads.
             for item in found { known.add(item.job) }
-            items += found.map { ($0, profile.browser) }
+            items += found
         }
 
         // In the order they were started.
-        items.sort { $0.item.job.createdAt < $1.item.job.createdAt }
+        items.sort { $0.job.createdAt < $1.job.createdAt }
         var made: [(id: Job.ID, path: String)] = []
         do {
             let adopter = BrowserPartial(hooks: hooks, resumeStore: environment.resumeStore)
             for index in items.indices {
                 try Task.checkCancellation()
-                guard let partial = items[index].item.partial else { continue }
+                guard let partial = items[index].partial else { continue }
                 do throws(AdoptionRefusal) {
                     let candidate = try partial.get()
                     guard selection.continuesPartialFiles else { throw .notRequested }
-                    let name = items[index].item.job.name
+                    let name = items[index].job.name
                     progress(.continuing(name: name, fraction: 0))
-                    let (job, path) = try await adopter.adopt(items[index].item.job, candidate, browser: items[index].browser) {
+                    let (job, path) = try await adopter.adopt(items[index].job, candidate, browser: items[index].browser) {
                         progress(.continuing(name: name, fraction: $0))
                     }
                     made.append((job.id, path))
-                    items[index].item.job = job
+                    items[index].job = job
                     summary.continued += 1
                     summary.continuedBytes += job.receivedBytes
                 } catch {
@@ -237,12 +248,12 @@ public actor BrowserImporter {
 
         var queueIndex = existing.map(\.queueIndex).max() ?? -1
         let jobs = items.map { entry in
-            var job = entry.item.job
+            var job = entry.job
             queueIndex = queueIndex == .max ? .max : queueIndex + 1
             job.queueIndex = queueIndex
             return job
         }
-        for entry in items { summary.imported[entry.item.kind, default: 0] += 1 }
+        for entry in items { summary.imported[entry.kind, default: 0] += 1 }
         if !jobs.isEmpty { await environment.inserter.insert(jobs) }
         return summary
     }

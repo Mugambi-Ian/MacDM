@@ -17,7 +17,7 @@ struct BrowserPartial {
     }
 
     /// nil when there is no partial file at all.
-    static func find(_ row: HistoryRow, size: Int64?, forbidden: ForbiddenPlaces, now: Date) -> Result<Candidate, AdoptionRefusal>? {
+    static func find(_ row: HistoryRow, size: Int64?, now: Date) -> Result<Candidate, AdoptionRefusal>? {
         guard let path = row.currentPath, path.isAbsolutePath, path.hasSuffix(suffix), let file = try? ReadOnlyFile(path: path) else { return nil }
         do throws(AdoptionRefusal) {
             guard let identity = try? file.identity() else { throw .unreadable }
