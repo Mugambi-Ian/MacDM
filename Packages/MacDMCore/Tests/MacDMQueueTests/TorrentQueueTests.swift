@@ -28,6 +28,9 @@ final class FakeTorrents: TorrentDownloading {
         var rechecked: [Job.ID] = []
         var isShutDown = false
         var options: [(Job.ID, TorrentOptions)] = []
+        var cancelledChecks: [Job.ID] = []
+        /// What a call that works on files does. nil: it is not possible.
+        var fileWork: (@Sendable (String, Job, @Sendable (Double) -> Void) async throws -> TorrentState)?
     }
     let state = Mutex(State())
 
@@ -77,6 +80,19 @@ final class FakeTorrents: TorrentDownloading {
     func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async { state.withLock { $0.limits.append((global, perJob)) } }
     func networkDidChange() async { state.withLock { $0.networkChanges += 1 } }
     func checkpoint() async { state.withLock { $0.checkpoints += 1 } }
+
+    func cancelRecheck(_ id: Job.ID) async { state.withLock { $0.cancelledChecks.append(id) } }
+    private func work(_ what: String, _ job: Job, _ progress: @Sendable (Double) -> Void = { _ in }) async throws -> TorrentState {
+        guard let body = state.withLock({ $0.fileWork }) else { throw TorrentFilesError.notAvailable }
+        return try await body(what, job, progress)
+    }
+    func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState {
+        try await work("move \(directory) \(name ?? "-")", job, progress)
+    }
+    func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState { try await work("rename \(file) \(name)", job) }
+    func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { try await work("locate \(path)", job) }
+    func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { try await work("reopen \(files.map(\.wanted))", job) }
+    func filesOnDisk(_ job: Job) async -> [URL] { [URL(filePath: job.finalPath ?? "/nowhere/part", directoryHint: .notDirectory)] }
 
     // MARK: Script
 

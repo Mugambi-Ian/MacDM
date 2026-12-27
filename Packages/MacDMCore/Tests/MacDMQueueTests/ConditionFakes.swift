@@ -120,6 +120,7 @@ struct Rig {
     let clock = ManualClock()
     let conditions: FakeConditions
     let sleep = FakeSleep()
+    let trash = FakeTrash()
     let resume = MemoryResumeStore()
     let torrents = FakeTorrents()
     let torrentFiles = FakeTorrentFiles()
@@ -141,7 +142,7 @@ struct Rig {
         queue = QueueController(
             engine: engine, media: media, post: post, jobs: jobs, resume: resume,
             secrets: MemorySecretStore(), settings: settings, system: conditions, clock: clock,
-            environment: QueueEnvironment(now: { time.now }, calendar: { time.calendar }, sleep: sleep),
+            environment: QueueEnvironment(now: { time.now }, calendar: { time.calendar }, sleep: sleep, trash: { [trash] in try trash.take($0) }),
             torrents: torrents, torrentFiles: torrentFiles)
         try await queue.start()
     }
@@ -195,5 +196,14 @@ struct Rig {
         await engine.end(id, with: .paused(ResumeState(
             jobID: id, partPath: "/nowhere/file.macdmpart", total: 500_000_000,
             segments: [Segment(start: 0, end: 500_000_000, cursor: 100_000_000)])))
+    }
+}
+
+final class FakeTrash: Sendable {
+    let items = Mutex<[String]>([])
+    let isFull = Mutex(false)
+    func take(_ url: URL) throws {
+        guard !isFull.withLock({ $0 }) else { throw CocoaError(.fileWriteNoPermission) }
+        items.withLock { $0.append(url.path(percentEncoded: false)) }
     }
 }
