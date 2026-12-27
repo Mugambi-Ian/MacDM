@@ -47,6 +47,8 @@ The build never requires a paid developer account, notarization, or network acce
 
 Install location: `scripts/build.sh --install` copies the built app to `/Applications/MacDM.app` (asking first if one exists). Launch-at-login requires this location.
 
+Signing record (WP0, 2026-12-27): this Mac has one valid Apple Development identity, so option 1 is the default. `scripts/build.sh` finds the identity and reads the team id from its certificate at build time, and hands both to `project.yml` through `MACDM_SIGN_IDENTITY` and `MACDM_TEAM_ID`; no name, hash, or team id is in a tracked file. Signing style is manual with no provisioning profile, so the build needs no account sign-in and no network. `MACDM_ADHOC=1`, or a Mac without such an identity, falls back to option 2. Both were built and passed `codesign --verify --strict`. The app has one entitlement, `com.apple.security.automation.apple-events`, which the hardened runtime requires for the shut-down action (spec/09 section 7).
+
 Record of R1 outcome (filled in by the Safari work package):
 
 ```
