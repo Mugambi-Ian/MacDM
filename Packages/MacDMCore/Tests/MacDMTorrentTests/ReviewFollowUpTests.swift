@@ -264,4 +264,17 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         #expect(await session.readyPorts.contains(victim.port))
         await client.client.shutDown()
     }
+
+    /// With one slot nobody new ever got a first piece.
+    @Test func oneUploadSlotGoesRound() {
+        var choker = Choker()
+        let peers = [5.0, 1, 0].enumerated().map { Choker.Candidate(id: $0.offset, rate: $0.element, isSnubbed: false) }
+        var turns: [SourceID: Int] = [:]
+        for round in 0..<180 {
+            let chosen = choker.choose(peers, slots: 1, now: .seconds(10 * round))
+            #expect(chosen.count == 1)
+            for id in chosen { turns[id, default: 0] += 1 }
+        }
+        #expect(turns[0] ?? 0 >= 100 && turns[1] ?? 0 > 0 && turns[2] ?? 0 > 0)
+    }
 }
