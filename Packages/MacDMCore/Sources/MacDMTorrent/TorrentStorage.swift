@@ -35,7 +35,7 @@ actor TorrentStorage: QueueActor {
 
     private static let maximumOpenFiles = 64
     private static let cacheChunk = 256 * 1024
-    private static let maximumCachedChunks = 64
+    static let maximumCachedChunks = 64
 
     private let geometry: PieceGeometry
     private let preallocation: TorrentPreallocation
@@ -307,6 +307,10 @@ actor TorrentStorage: QueueActor {
     // MARK: Reading and writing
 
     /// Writes one verified piece, with one `pwrite` for each file it touches.
+    /// `pwrite` calls so far.
+    private(set) var writeCalls = 0
+    var cachedChunks: Int { cache.count }
+
     func write(_ data: Data, piece: Int) throws(StorageError) {
         guard isWritable, geometry.isValid(piece), data.count == geometry.size(of: piece) else { throw StorageError(code: EINVAL, path: "") }
         var position = data.startIndex
@@ -317,6 +321,7 @@ actor TorrentStorage: QueueActor {
             file.isDirty = true
             var done = 0
             while done < span.length {
+                writeCalls += 1
                 let written = part.withUnsafeBytes { buffer in
                     pwrite(file.descriptor, buffer.baseAddress! + done, buffer.count - done, off_t(span.fileOffset) + off_t(done))
                 }

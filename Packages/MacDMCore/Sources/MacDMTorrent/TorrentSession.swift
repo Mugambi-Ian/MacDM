@@ -26,6 +26,7 @@ struct TorrentServices: Sendable {
     let settings: @Sendable () -> Settings
     let bans: BanList
     let statistics: StatisticsKeeper
+    let writeCache: WriteCache
     /// Tests make single steps of a move fail.
     let moveFault: @Sendable (TorrentMover.Step) throws(StorageError) -> Void
 }
@@ -613,8 +614,8 @@ actor TorrentSession: QueueActor {
         forgetDoubts()
         let candidates = Self.dropMissing(Bitfield(count: geometry.pieceCount, filled: true), geometry, present).indexes
         var verified = Bitfield(count: geometry.pieceCount)
-        // Several at once, but not more than 32 MiB in memory.
-        let width = min(8, max(1, Int(32 * 1024 * 1024 / geometry.pieceLength)))
+        // One for each fast core at least, but not more than 64 MiB in memory.
+        let width = max(1, min(max(8, TorrentCreator.fastCores), Int(64 * 1024 * 1024 / geometry.pieceLength)))
         var done = 0
 
         try await withThrowingTaskGroup(of: (Int, PieceCheck).self) { group in
@@ -726,6 +727,7 @@ actor TorrentSession: QueueActor {
         let now = now
         let elapsed = lastTick.map { (now - $0).seconds } ?? 0
         lastTick = now
+        services.writeCache.report(job.id, content?.picker.bufferedBytes ?? 0)
         downloadMeter.update(now: now)
         uploadMeter.update(now: now)
         if phase == .draining {
@@ -1314,6 +1316,7 @@ actor TorrentSession: QueueActor {
             emit(.metadata(state()))
         }
         // Before the stream ends: whoever reads it may start the job again at once.
+        services.writeCache.report(job.id, 0)
         onStop()
         output?.finish()
         output = nil
@@ -1347,6 +1350,7 @@ actor TorrentSession: QueueActor {
         for task in announces.values { task.cancel() }
         disconnectAll()
         await content?.storage.closeFiles()
+        services.writeCache.report(job.id, 0)
         onStop()
         output?.finish()
         output = nil

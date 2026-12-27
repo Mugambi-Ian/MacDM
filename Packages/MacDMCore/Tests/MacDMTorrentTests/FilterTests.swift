@@ -282,6 +282,8 @@ private struct SplitMix: RandomNumberGenerator {
         await session.addPeers([PeerAddress(host: "127.0.0.1", port: peer.port)!], .tracker)
         #expect(await session.known.isEmpty)
         lies.store(false, ordering: .relaxed)
+        // What it sent before is still being found out.
+        await eventually { await session.content?.picker.isSettling == false }
         await leecher.client.unban("127.0.0.1:\(peer.port)")
         #expect(await leecher.client.bannedPeers().isEmpty)
         await session.addPeers([PeerAddress(host: "127.0.0.1", port: peer.port)!], .tracker)

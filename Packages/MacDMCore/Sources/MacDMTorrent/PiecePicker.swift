@@ -84,7 +84,7 @@ struct PiecePicker {
     private let geometry: PieceGeometry
     var strategy: any PieceSelecting
     /// Bytes of started pieces that may be in memory, including those being checked and written.
-    let cacheLimit: Int
+    var cacheLimit: Int
 
     /// On disk and right.
     private(set) var verified: Bitfield
@@ -109,7 +109,7 @@ struct PiecePicker {
     private var openBlocks = 0
 
     init(geometry: PieceGeometry, verified: Bitfield, priorities: [Int?], strategy: any PieceSelecting = RarestFirst(),
-         cacheLimit: Int = 128 * 1024 * 1024) {
+         cacheLimit: Int = WriteCache.limit) {
         self.geometry = geometry
         self.verified = verified
         self.priorities = priorities
@@ -126,6 +126,8 @@ struct PiecePicker {
     var startedPieces: [Int] { Array(partials.keys) }
     /// Bytes received for pieces that are not complete.
     var bufferedBytes: Int { cachedBytes }
+    /// Pieces are being checked or written.
+    var isSettling: Bool { !settling.isEmpty }
 
     /// Whether a source with these pieces has something this torrent still needs.
     func needsAny(of have: Bitfield) -> Bool {
@@ -181,7 +183,7 @@ struct PiecePicker {
         releaseAll(of: source)
         for piece in Array(excluded.keys) { excluded[piece]?.remove(source) }
         // A started piece that nobody can finish must not hold memory that others need.
-        guard cachedBytes >= cacheLimit / 2, completeSources + webSeeds == 0 else { return }
+        guard cachedBytes > 0, cachedBytes >= cacheLimit / 2, completeSources + webSeeds == 0 else { return }
         for piece in Array(partials.keys) where availability[piece] == 0 { restart(piece) }
     }
 

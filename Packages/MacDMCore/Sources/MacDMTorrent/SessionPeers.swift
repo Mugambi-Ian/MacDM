@@ -486,13 +486,23 @@ extension TorrentSession {
 
     // MARK: Downloading
 
+    /// Lets the picker start pieces as far as all torrents together have room for them.
+    func withinWriteCache(_ pick: (inout PiecePicker) -> [BlockRequest]?) -> [BlockRequest]? {
+        guard content != nil else { return nil }
+        return services.writeCache.take(job.id) { limit in
+            content?.picker.cacheLimit = limit
+            return (content?.picker.run(pick) ?? nil, content?.picker.bufferedBytes ?? 0)
+        }
+    }
+
     func requestMore(_ peer: Peer) {
         guard phase == .downloading, peer.isReady, peer.amInterested, let have = requestable(of: peer) else { return }
         // About one second of data on its way.
         let target = peer.isSnubbed ? 1 : max(Peer.initialPipeline, Int(min(peer.download.bytesPerSecond, 1e9)) / PieceGeometry.blockSize + Peer.initialPipeline)
         peer.pipeline = min(target, Peer.maximumPipeline, peer.handshake?.requestQueue ?? Peer.maximumPipeline)
         let count = peer.pipeline - peer.requests.count
-        guard count > 0, let blocks = content?.picker.pick(for: peer.id, have: have, count: count, preferring: peer.fast?.suggested ?? []) else { return }
+        guard count > 0 else { return }
+        let blocks = withinWriteCache { $0.pick(for: peer.id, have: have, count: count, preferring: peer.fast?.suggested ?? []) } ?? []
         for block in blocks {
             peer.requests[block] = now
             peer.dropped.remove(block)

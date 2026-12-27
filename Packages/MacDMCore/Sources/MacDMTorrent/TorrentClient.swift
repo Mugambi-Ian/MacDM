@@ -24,6 +24,7 @@ public struct TorrentEnvironment: Sendable {
 
     // Where later features plug in.
     var date: @Sendable () -> Date = { .now }
+    var writeCacheLimit = WriteCache.limit
     var extensions: [@Sendable () -> any PeerExtension]
     var metadataFetcher: (@Sendable () -> any MetadataFetching)? = { MetadataExchange() }
     /// nil: no DHT, whatever the settings say.
@@ -97,6 +98,7 @@ public final class TorrentClient: TorrentDownloading {
     let blocklist: BlocklistKeeper
     private let bans: BanList
     private let statistics: StatisticsKeeper
+    let writeCache: WriteCache
     private let state: Mutex<State>
     private let listener: PeerListener
     private let forwarder: PortForwarder
@@ -120,6 +122,7 @@ public final class TorrentClient: TorrentDownloading {
                                         isEnabled: settings.torrentBlocklistEnabled) { route.client.withLock { $0.value }?.blocklistChanged() }
         self.blocklist = blocklist
         bans = BanList(now: environment.date)
+        writeCache = WriteCache(limit: environment.writeCacheLimit)
         statistics = StatisticsKeeper(paths: environment.paths, time: time, now: environment.date)
         environment.network.allowsPeer = { [allowsPeer = environment.network.allowsPeer] in allowsPeer($0) && !blocklist.blocks($0) }
         environment.network.allowsDatagrams = { [allows = environment.network.allowsDatagrams] in allows() && proxy.current.allowsDirectPeers }
@@ -452,7 +455,7 @@ public final class TorrentClient: TorrentDownloading {
             external: external, ipv6: ipv6, webSeeds: environment.webSeeds,
             allowsWebSeed: { [policy = environment.network, proxy] in proxy.current != .unusable && policy.allowsWebSeed($0) },
             claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false }, settings: environment.settings,
-            bans: bans, statistics: statistics, moveFault: environment.moveFault)
+            bans: bans, statistics: statistics, writeCache: writeCache, moveFault: environment.moveFault)
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,
                               seedPolicy: settings.torrentSeedPolicy, capabilities: environment.capabilities,
