@@ -219,6 +219,7 @@ struct BrowserImportSessionTests {
         #expect(session.count(.finished) == 1_241 && session.continuable == 2)
         #expect(session.leftOut == [.dangerous: 3, .unsupportedLink: 48, .alreadyInMacDM: 9, .repeated: 2])
         #expect(!session.kinds.contains(.missingFile), "history without a file is off")
+        #expect(!session.kinds.contains(.cancelled), "what the owner cancelled is off")
         #expect(importer[\.imported].isEmpty)
     }
 
@@ -228,7 +229,7 @@ struct BrowserImportSessionTests {
         session.selected = [BrowserSamples.work.id, "chrome/Gone"]
         session.continuesPartialFiles = false
         await session.startImport()
-        #expect(importer[\.imported] == [BrowserImportSelection(profiles: [BrowserSamples.work.id], continuesPartialFiles: false)])
+        #expect(importer[\.imported] == [BrowserImportSelection(profiles: [BrowserSamples.work.id], kinds: [.finished, .unfinished], continuesPartialFiles: false)])
         guard case .finished = session.phase else { Issue.record("not finished"); return }
         await session.startImport()
         #expect(importer[\.imported].count == 1)

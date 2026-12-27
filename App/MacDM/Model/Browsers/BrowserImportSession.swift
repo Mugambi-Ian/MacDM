@@ -34,7 +34,9 @@ final class BrowserImportSession: Identifiable {
     private(set) var progressFraction: Double?
 
     var selected: Set<BrowserProfile.ID> = []
-    var kinds: Set<BrowserDownloadKind> = [.finished, .unfinished, .cancelled]
+    /// What the owner cancelled in the browser is off until they ask for it: they stopped it for a
+    /// reason, and "Resume All" would start every one of them.
+    var kinds: Set<BrowserDownloadKind> = [.finished, .unfinished]
     var continuesPartialFiles = true
 
     @ObservationIgnored private let importer: any BrowserImporting
