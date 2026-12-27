@@ -31,6 +31,11 @@ Two rows added within a second can still differ by one step ("now" and "10 sec a
 
 Per-torrent limits and "Limit"; download order; super-seeding; Set Location and Rename; Force Start; queue limits; Create Torrent; watch folder, pre-allocation, `.part`; blocklist and banned peers; proxy; statistics; skip hash check and top of the queue in the Add sheet; columns Availability and Upload Limit; Ban Peer and Add Peer, for which no public call exists.
 
+## Ran
+
+- `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,007 package tests in 74 suites, then the app unit tests. The run before it failed in `FetchSessionTests.limitsAreHonoured` (two wall-clock limits, load average above 50) and stopped before the app tests; the test passed by itself and in the second run.
+- `scripts/build.sh --release`: passed, before the last interface commit and the merge.
+
 ## Not verified
 
 - **Nobody has seen these views.** They were laid out and drawn off screen, which shows only that doing so does not fail.
