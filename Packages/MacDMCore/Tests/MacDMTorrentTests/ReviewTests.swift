@@ -275,6 +275,30 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
 }
 
 /// A device on the local network could end the app with one answer.
+/// A peer that says it has what nobody else has, sends one block of each piece and chokes, filled the
+/// memory for started pieces: nothing else was ever fetched while it stayed.
+@Test func piecesNobodyCanFinishMakeRoom() throws {
+    let length = 4 * PieceGeometry.blockSize
+    let geometry = PieceGeometry(try Metainfo(torrentFile: TorrentFixture.single("g", size: Int64(10 * length), pieceLength: length).metainfo))
+    var rare = Bitfield(count: 10), common = Bitfield(count: 10)
+    for piece in 0..<4 { rare[piece] = true }
+    for piece in 4..<10 { common[piece] = true }
+    var picker = PiecePicker(geometry: geometry, verified: Bitfield(count: 10), priorities: Array(repeating: 0, count: 10), cacheLimit: 2 * length)
+    picker.addSource(rare)
+    picker.addSource(common)
+    for request in picker.pick(for: 1, have: rare, count: 8) where request.offset == 0 {
+        _ = picker.receive(request, Data(count: request.length), from: 1)
+    }
+    // As long as they are on their way, they are kept.
+    #expect(picker.pick(for: 2, have: common, count: 8).isEmpty)
+    picker.releaseAll(of: 1)
+    let blocks = picker.pick(for: 2, have: common, count: 8)
+    #expect(blocks.count == 8 && blocks.allSatisfy { common[$0.piece] } && picker.bufferedBytes == 2 * length)
+    // What was given up is fetched from the beginning once there is room again.
+    picker.releaseAll(of: 2)
+    #expect(picker.pick(for: 1, have: rare, count: 8).count == 8)
+}
+
 @Test func manyInterimAnswersOfARouterAreRead() async {
     let interim = Data("HTTP/1.1 100 \r\n\r\n".utf8)
     var data = Data(capacity: HTTPReply.limit)

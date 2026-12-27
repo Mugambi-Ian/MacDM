@@ -225,7 +225,7 @@ struct PiecePicker {
         guard !waiting.isEmpty else { return nil }
         var candidates: [PieceCandidate] = []
         for piece in waiting where have[piece] && !isExcluded(piece, source) {
-            guard cachedBytes == 0 || cachedBytes + geometry.size(of: piece) <= cacheLimit else { return nil }
+            guard makeRoom(geometry.size(of: piece), for: source, have) else { return nil }
             candidates.append(PieceCandidate(piece: piece, priority: priorities[piece] ?? 0, availability: availability[piece]))
         }
         guard !candidates.isEmpty else { return nil }
@@ -243,6 +243,22 @@ struct PiecePicker {
         openBlocks += count
         cachedBytes += geometry.size(of: piece)
         return piece
+    }
+
+    /// Whether a piece of this size may be started. If the memory is full, started pieces that nobody
+    /// works on and this source cannot continue are given up, those with the least in them first.
+    /// Otherwise whoever sends a block of each piece and then chokes would stop the others for good.
+    private mutating func makeRoom(_ size: Int, for source: SourceID, _ have: Bitfield) -> Bool {
+        func fits() -> Bool { cachedBytes == 0 || cachedBytes + size <= cacheLimit }
+        if fits() { return true }
+        let idle = partials.filter { piece, partial in
+            !(have[piece] && mayUse(piece, source)) && partial.blocks.allSatisfy(\.requested.isEmpty)
+        }.sorted { ($1.value.missing, $0.value.order) < ($0.value.missing, $1.value.order) }
+        for (piece, _) in idle {
+            restart(piece)
+            if fits() { return true }
+        }
+        return false
     }
 
     private mutating func take(from piece: Int, _ source: SourceID, _ count: Int, _ result: inout [BlockRequest]) {
