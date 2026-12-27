@@ -56,6 +56,63 @@ private final class Death: Sendable {
 }
 
 @Suite(.serialized) struct ReviewLastTests {
+    // MARK: Bans
+
+    @Test func bansOfTheOwnerSurviveARestart() async throws {
+        let folder = try TemporaryDirectory()
+        func client() throws -> TestClient { try TestClient(folder: folder) { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } } }
+        let first = try client()
+        for address in ["9.9.9.9", "::ffff:8.8.8.8", "2001:db8::1"] { try await first.client.banPeer(address, port: 5) }
+        await first.client.unban("2001:db8::1")
+        // It is not shut down: a ban counts from when it was made.
+        let second = try client()
+        #expect(await Set(second.client.bannedPeers().map(\.address)) == ["9.9.9.9", "8.8.8.8"])
+        let (job, _) = try await second.seed(album)
+        for (host, isBanned) in [("9.9.9.9", true), ("::ffff:9.9.9.9", true), ("8.8.8.8", true), ("7.7.7.7", false)] {
+            let stream = PlayedStream(host: host)
+            await stream.greet(second, job)
+            #expect(stream.isClosed == isBanned, "\(host)")
+        }
+        await second.client.unban("9.9.9.9")
+        await second.client.shutDown()
+        let third = try client()
+        #expect(await third.client.bannedPeers().map(\.address) == ["8.8.8.8"])
+        await first.client.shutDown()
+        await third.client.shutDown()
+    }
+
+    @Test func onlyTheBansOfTheOwnerAreStored() async throws {
+        let folder = try TemporaryDirectory()
+        let file = folder.url.appending(path: "bans.json", directoryHint: .notDirectory)
+        let notes = Mutex<[String]>([]), clock = Mutex(0.0)
+        func list() -> BanList {
+            BanList(file: file, now: { Date(timeIntervalSince1970: clock.withLock { $0 += 1; return $0 }) }) { note in notes.withLock { $0.append(note) } }
+        }
+        func key(_ number: Int) -> PeerAddress { PeerAddress(ip: [9, 1, UInt8(number / 256), UInt8(number % 256)], port: 0)! }
+        let first = list()
+        first.insert(key(1))
+        first.insertForOwner(key(2))
+        first.insert(key(2))
+        first.insertForOwner(PeerAddress("127.0.0.1:77")!)
+        #expect(first.all.map(\.kind) == [.owner, .owner, .badData] && first.all.map(\.address) == ["127.0.0.1:77", "9.1.0.2", "9.1.0.1"])
+        await first.save()
+        let second = list()
+        #expect(second.all == first.all.filter { $0.kind == .owner } && notes.withLock { $0.isEmpty })
+
+        // The oldest goes first, and somebody is told. Liars do not count.
+        for number in 0..<BanList.ownerMaximum { second.insertForOwner(key(1_000 + number)) }
+        #expect(second.all.count == BanList.ownerMaximum && !second.contains(key(2)) && !second.contains(PeerAddress("127.0.0.1:77")!) && second.contains(key(1_000)))
+        #expect(notes.withLock { $0.count } == 2)
+        await second.save()
+        #expect(list().keys == second.keys)
+
+        // From another version, or damaged.
+        try Data(#"{"bans":[{"address":"9.9.9.9","bannedAt":5},{"address":"nonsense","bannedAt":5},{"address":7},{"address":"::ffff:8.8.8.8","bannedAt":6,"more":1}]}"#.utf8).write(to: file)
+        #expect(list().all.map(\.address) == ["8.8.8.8", "9.9.9.9"])
+        try Data("nonsense".utf8).write(to: file)
+        #expect(list().all.isEmpty && notes.withLock { $0.count } == 3)
+    }
+
     // MARK: IPv4 in IPv6
 
     @Test func mappedNetworksBlockTheirIPv4Addresses() throws {
@@ -80,6 +137,25 @@ private final class Death: Sendable {
     }
 
     /// Wherever an address comes from, a mapped one is the IPv4 address.
+    @Test func aMappedAddressIsJudgedAsIPv4() throws {
+        let mapped = [UInt8](repeating: 0, count: 10) + [255, 255, 10, 0, 0, 7]
+        let four = PeerAddress(host: "10.0.0.7", port: 5)!
+        #expect(PeerAddress(ip: mapped, port: 5) == four && PeerAddress(host: "::ffff:10.0.0.7", port: 5) == four && PeerAddress("[::ffff:a00:7]:5") == four)
+        #expect(PeerAddress(.hostPort(host: .ipv6(IPv6Address(Data(mapped))!), port: 5)) == four)
+        #expect(PeerAddress.compact(Data(mapped + [0, 5]), isIPv6: true, limit: 1) == [four] && PeerAddress(entered: "[::ffff:10.0.0.7]", port: 5) == four)
+
+        let own = PeerAddress(host: "::ffff:127.0.0.1", port: 5)!
+        #expect(own.isLoopback && !NetworkPolicy.live.allowsPeer(own) && !NetworkPolicy.live.allowsPeer(PeerAddress(host: "::ffff:224.0.0.1", port: 5)!))
+        #expect(!NetworkPolicy.live.allowsWebSeed("[::ffff:127.0.0.1]"))
+        let tests = NetworkPolicy.loopback { $0 == "127.0.0.1" }
+        #expect(tests.allowsPeer(own) && !tests.allowsPeer(four))
+        for host in ["127.0.0.1", "10.0.0.7", "192.168.1.1", "169.254.1.1"] {
+            #expect(TrackerSchedule.isNearby("http://[::ffff:\(host)]:80/a"), "\(host)")
+            #expect(URL(string: "http://[::ffff:\(host)]/")!.isNearer(than: URL(string: "http://9.9.9.9/")!))
+        }
+        #expect(!TrackerSchedule.isNearby("http://[::ffff:9.9.9.9]/a"))
+    }
+
     /// A real connection from an IPv6 socket to our listener.
     @Test func aConnectionFromAMappedAddressIsBlocked() async throws {
         let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }

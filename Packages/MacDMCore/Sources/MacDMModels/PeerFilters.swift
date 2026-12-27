@@ -70,14 +70,23 @@ public enum PeerCommandError: Error, Sendable, Equatable {
     }
 }
 
-/// A peer that sent wrong data three times, or that the owner banned. It stays out until MacDM quits or the owner lets it in.
+/// A peer that is not let in, until the owner lets it in again.
 public struct BannedPeer: Sendable, Equatable, Identifiable {
+    public enum Kind: Sendable, Equatable {
+        /// "Ban Peer". Stored: it lasts.
+        case owner
+        /// It sent wrong data three times. Forgotten when MacDM quits.
+        case badData
+    }
+
     /// Without a port, except for peers on this Mac.
     public var address: String
     public var bannedAt: Date
+    public var kind: Kind
     public var id: String { address }
 
-    public init(address: String, bannedAt: Date) {
+    public init(address: String, bannedAt: Date, kind: Kind = .badData) {
+        self.kind = kind
         self.address = address
         self.bannedAt = bannedAt
     }

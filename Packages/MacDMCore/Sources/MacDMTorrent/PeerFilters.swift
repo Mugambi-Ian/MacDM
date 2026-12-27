@@ -1,6 +1,7 @@
 import Foundation
 import MacDMModels
 import MacDMStore
+import os
 import Synchronization
 
 /// Holds the blocklist, stores it, and has a new one fetched once a week. While it is being read after
@@ -240,41 +241,129 @@ actor BlocklistKeeper {
     }
 }
 
-/// Peers that lied, in all torrents together, until MacDM quits.
+let torrentLog = Logger(subsystem: "local.macdm.app", category: "torrent")
+
+/// Peers that are not let in, in all torrents together. Those that lied are forgotten when MacDM quits;
+/// those that the owner banned are stored, and are in force again before the client talks to anybody.
 final class BanList: Sendable {
     static let maximum = 10_000
+    /// Of the owner's. Apart from the others, so that a swarm of liars cannot push them out.
+    static let ownerMaximum = 2_000
+    private static let maximumFile = 1 << 20
 
-    private let peers = Mutex<[PeerAddress: Date]>([:])
+    private struct Stored: Codable {
+        struct Ban: Codable {
+            var address: String
+            var bannedAt: Date
+        }
+        var version = 1
+        var bans: [Ban] = []
+
+        init(_ bans: [Ban]) { self.bans = bans }
+
+        /// One that makes no sense does not cost the others.
+        init(from decoder: any Decoder) throws {
+            struct Lenient: Decodable {
+                var ban: Ban?
+                init(from decoder: any Decoder) throws { ban = try? Ban(from: decoder) }
+            }
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            version = (try? values.decode(Int.self, forKey: .version)) ?? 1
+            bans = ((try? values.decode([Lenient].self, forKey: .bans)) ?? []).compactMap(\.ban)
+        }
+    }
+
+    private struct State {
+        var liars: [PeerAddress: Date] = [:]
+        var owners: [PeerAddress: Date] = [:]
+    }
+
+    private let state = Mutex(State())
     private let now: @Sendable () -> Date
+    private let file: URL?
+    private let note: @Sendable (String) -> Void
+    /// One write at a time, and the last one wins.
+    private let writer = DispatchQueue(label: "local.macdm.torrent.bans", qos: .utility)
 
-    init(now: @escaping @Sendable () -> Date = { .now }) { self.now = now }
+    /// `file`: nil when nothing is stored. It is read before this returns.
+    init(file: URL? = nil, now: @escaping @Sendable () -> Date = { .now },
+         note: @escaping @Sendable (String) -> Void = { torrentLog.notice("\($0, privacy: .public)") }) {
+        self.now = now
+        self.file = file
+        self.note = note
+        guard let file, FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
+        guard let data = TorrentFiles.read(file, limit: Self.maximumFile), let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
+            note("The stored bans could not be read. Nobody is banned until somebody is banned again.")
+            return
+        }
+        state.withLock { state in
+            for ban in stored.bans {
+                guard let key = Self.key(ban.address) else { continue }
+                state.owners[key] = max(ban.bannedAt, state.owners[key] ?? .distantPast)
+            }
+            limitOwners(&state)
+        }
+    }
 
-    var keys: Set<PeerAddress> { peers.withLock { Set($0.keys) } }
+    var keys: Set<PeerAddress> { state.withLock { Set($0.liars.keys).union($0.owners.keys) } }
     /// `key`: a `banKey`.
-    func contains(_ key: PeerAddress) -> Bool { peers.withLock { $0[key] != nil } }
+    func contains(_ key: PeerAddress) -> Bool { state.withLock { $0.liars[key] != nil || $0.owners[key] != nil } }
 
+    /// It lied.
     func insert(_ key: PeerAddress) {
         let now = now()
-        peers.withLock { peers in
-            if peers.count >= Self.maximum, let oldest = peers.min(by: { $0.value < $1.value })?.key { peers[oldest] = nil }
-            peers[key] = now
+        state.withLock { state in
+            if state.liars.count >= Self.maximum, let oldest = state.liars.min(by: { $0.value < $1.value })?.key { state.liars[oldest] = nil }
+            state.liars[key] = now
         }
+    }
+
+    /// The owner bans it. In force at once; stored when `save` returns.
+    func insertForOwner(_ key: PeerAddress) {
+        let now = now()
+        state.withLock { state in
+            state.owners[key] = now
+            limitOwners(&state)
+        }
+    }
+
+    private func limitOwners(_ state: inout State) {
+        let excess = state.owners.count - Self.ownerMaximum
+        guard excess > 0 else { return }
+        for (key, _) in state.owners.sorted(by: { $0.value < $1.value }).prefix(excess) { state.owners[key] = nil }
+        note("There are more than \(Self.ownerMaximum) bans. The oldest were dropped: \(excess).")
     }
 
     /// nil when it was not in.
     func remove(_ address: String) -> PeerAddress? {
-        peers.withLock { peers in
-            guard let key = peers.keys.first(where: { Self.text($0) == address }) else { return nil }
-            peers[key] = nil
+        state.withLock { state in
+            guard let key = state.owners.keys.first(where: { Self.text($0) == address }) ?? state.liars.keys.first(where: { Self.text($0) == address }) else { return nil }
+            state.owners[key] = nil
+            state.liars[key] = nil
             return key
         }
     }
 
-    private static func text(_ key: PeerAddress) -> String { key.port == 0 ? key.hostText : key.description }
+    func save() async {
+        guard let file else { return }
+        await withCheckedContinuation { continuation in
+            writer.async { [self] in
+                let bans = state.withLock { $0.owners }.sorted { $0.value < $1.value }.map { Stored.Ban(address: Self.text($0.key), bannedAt: $0.value) }
+                do { try TorrentFiles.write(try JSONEncoder().encode(Stored(bans)), to: file) } catch { note("The bans could not be saved. They last until MacDM quits.") }
+                continuation.resume()
+            }
+        }
+    }
 
-    /// The latest first.
+    private static func text(_ key: PeerAddress) -> String { key.port == 0 ? key.hostText : key.description }
+    private static func key(_ text: String) -> PeerAddress? { (PeerAddress(host: text, port: 0) ?? PeerAddress(text))?.banKey }
+
+    /// The latest first. Who is banned for both reasons is the owner's.
     var all: [BannedPeer] {
-        peers.withLock { $0.map { BannedPeer(address: Self.text($0.key), bannedAt: $0.value) } }
-            .sorted { ($1.bannedAt, $0.address) < ($0.bannedAt, $1.address) }
+        state.withLock { state in
+            state.owners.map { BannedPeer(address: Self.text($0.key), bannedAt: $0.value, kind: .owner) }
+                + state.liars.filter { state.owners[$0.key] == nil }.map { BannedPeer(address: Self.text($0.key), bannedAt: $0.value, kind: .badData) }
+        }
+        .sorted { ($1.bannedAt, $0.address) < ($0.bannedAt, $1.address) }
     }
 }
