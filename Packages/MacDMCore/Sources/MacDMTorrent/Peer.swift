@@ -111,6 +111,8 @@ final class Peer {
 struct KnownPeer: Sendable {
     static let backOff: [Duration] = [1, 5, 30].map { .seconds($0 * 60) }
     static let maximum = 2_000
+    /// Strangers may not fill the list: the rest is for trackers, the owner, and those who connect to us.
+    static let maximumFromStrangers = 1_500
 
     var origin: PeerOrigin
     var failures = 0
@@ -119,6 +121,8 @@ struct KnownPeer: Sendable {
     /// Has everything: of no use once we are complete.
     var isSeed = false
     var hasConnected = false
+    /// What peer exchange said about it. Unconfirmed.
+    var hints: PeerExchangeFlags = []
 
     mutating func failed(_ now: Duration) {
         connection = nil

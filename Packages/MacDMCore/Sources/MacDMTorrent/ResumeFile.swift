@@ -86,6 +86,13 @@ struct TorrentFiles: Sendable {
         return resume
     }
 
+    /// For other small files next to `torrents`.
+    static func write(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try AtomicFile.write(data, to: url, permissions: 0o600)
+    }
+
     /// nil when it cannot be read or is larger than `limit`.
     static func read(_ url: URL, limit: Int) -> Data? {
         let descriptor = open(url.path(percentEncoded: false), O_RDONLY | O_CLOEXEC | O_NONBLOCK)

@@ -15,8 +15,11 @@ public struct TorrentEnvironment: Sendable {
     public var sharedDownloadLimiter: (any TransferLimiting)?
 
     // Where later features plug in.
-    var extensions: [@Sendable () -> any PeerExtension] = []
-    var metadataFetcher: (@Sendable () -> any MetadataFetching)?
+    var extensions: [@Sendable () -> any PeerExtension]
+    var metadataFetcher: (@Sendable () -> any MetadataFetching)? = { MetadataExchange() }
+    /// nil: no DHT, whatever the settings say.
+    var dht: DHTConfiguration? = DHTConfiguration()
+    /// In addition to the DHT.
     var peerSources: [any PeerSourcing] = []
     var capabilities: PeerCapabilities = [.extensionProtocol, .dht]
     var strategy: @Sendable (Job) -> any PieceSelecting = { _ in RarestFirst() }
@@ -35,6 +38,7 @@ public struct TorrentEnvironment: Sendable {
         self.clock = clock
         self.configureSession = configureSession
         self.sharedDownloadLimiter = sharedDownloadLimiter
+        extensions = [{ PeerExchange { settings().torrentPEXEnabled } }]
     }
 }
 
@@ -68,6 +72,7 @@ public final class TorrentClient: TorrentDownloading {
     private let listener: PeerListener
     /// The UDP side of the torrent port. Closed until a handler registers.
     let udp: UDPPort
+    let dht: DHTService?
 
     public init(environment: TorrentEnvironment) {
         self.environment = environment
@@ -83,7 +88,13 @@ public final class TorrentClient: TorrentDownloading {
         tracker = environment.tracker ?? TrackerClient(session: environment.configureSession, policy: environment.network, time: time,
                                                        userAgent: settings.userAgent)
         state = Mutex(State(port: PortStatus(configured: Self.port(settings))))
-        udp = UDPPort(policy: environment.network)
+        let udp = UDPPort(policy: environment.network)
+        self.udp = udp
+        dht = environment.dht.map {
+            DHTService(configuration: $0, policy: environment.network, time: time, udp: udp,
+                       file: environment.paths.dataDirectory.appending(path: "dht.dat", directoryHint: .notDirectory),
+                       isEnabled: settings.torrentDHTEnabled, port: Self.port(settings))
+        }
         let route = RouteBox()
         listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue) { hash, stream, handshake in
             route.client.withLock { $0.value }?.route(hash, stream, handshake) ?? false
@@ -204,6 +215,7 @@ public final class TorrentClient: TorrentDownloading {
         let settings = environment.settings()
         budget.setMaximum(settings.torrentMaxPeersTotal)
         globalUpload.setRate(settings.torrentUploadLimit)
+        await dht?.apply(isEnabled: settings.torrentDHTEnabled, port: Self.port(settings))
         let entries = state.withLock { state in
             state.port.configured = Self.port(settings)
             return Array(state.entries.values)
@@ -221,6 +233,7 @@ public final class TorrentClient: TorrentDownloading {
             for session in sessions { group.addTask { await session.end(.pause) } }
         }
         await listener.stop()
+        await dht?.shutDown()
     }
 
     // MARK: Beyond the protocol
@@ -253,7 +266,7 @@ public final class TorrentClient: TorrentDownloading {
             preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
-            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: environment.peerSources)
+            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: (dht.map { [$0] } ?? []) + environment.peerSources)
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,
                               seedPolicy: settings.torrentSeedPolicy, capabilities: environment.capabilities,

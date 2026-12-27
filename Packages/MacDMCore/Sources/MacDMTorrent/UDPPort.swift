@@ -29,6 +29,14 @@ actor UDPPort: QueueActor {
         return opened
     }
 
+    /// Moves the socket to another port; the handlers stay. When this throws, the socket is closed
+    /// and `register` opens it again.
+    @discardableResult
+    func rebind(_ wanted: UInt16) throws -> UInt16 {
+        close()
+        return try open(wanted)
+    }
+
     /// Closes the socket after the last handler.
     func unregister(_ handler: any DatagramHandler) {
         handlers.removeAll { $0 === handler }

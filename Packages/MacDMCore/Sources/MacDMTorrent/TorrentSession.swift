@@ -28,6 +28,8 @@ actor TorrentSession: QueueActor {
     /// Requests a peer may have waiting with us; told to peers in the extension handshake.
     static let advertisedQueue = 250
     static let maximumStrikes = 3
+    /// A magnet link gives up after this long without any part of the metadata.
+    static let metadataLimit = Duration.seconds(10 * 60)
 
     enum Phase { case preparing, metadata, checking, downloading, finishing, seeding, draining, stopping }
 
@@ -63,6 +65,7 @@ actor TorrentSession: QueueActor {
     private var checkFraction = 0.0
     /// The record on disk must keep asking for a check until one has run to its end.
     private var isCheckUnfinished = false
+    private var metadataDeadline = Duration.zero
     var content: TorrentContent?
     /// Changes when the pieces are checked again: results of older work are ignored.
     var epoch = 0
@@ -214,6 +217,7 @@ actor TorrentSession: QueueActor {
         _ = await services.preparePort()
         guard !isStopping else { return }
         phase = .metadata
+        metadataProgressed()
         startHandlers(with: fetcher)
         startPeerSources()
     }
@@ -231,9 +235,29 @@ actor TorrentSession: QueueActor {
         guard content?.metainfo.isPrivate != true, activeSources.isEmpty else { return }
         activeSources = services.peerSources
         for source in activeSources {
-            source.start(infoHash, port: services.port().announced) { [weak self, kind = source.kind] found in
-                self?.post { $0.addPeers(found, kind) }
+            // Trackers insist on a port; here it is only told when somebody listens on it.
+            let port = { @Sendable [port = services.port] in port().listening.map { _ in port().announced } }
+            source.start(infoHash, port: port) { [weak self, kind = source.kind] found in
+                self?.post { session in
+                    // Not after the torrent has turned out to be private.
+                    if session.content?.metainfo.isPrivate != true, !session.activeSources.isEmpty { session.addPeers(found, kind) }
+                }
             }
+        }
+    }
+
+    /// Called through `ExtensionHost` when a part of the metadata has arrived.
+    func metadataProgressed() { metadataDeadline = now + Self.metadataLimit }
+
+    /// The metadata says that this torrent is private: everything a private torrent must not use is
+    /// stopped, and peers found that way are left.
+    private func becamePrivate() {
+        for source in activeSources { source.stop(infoHash) }
+        activeSources = []
+        handlers.removeAll(where: \.isForbiddenForPrivateTorrents)
+        for (address, peer) in known where [.dht, .exchange, .local].contains(peer.origin) {
+            if let id = peer.connection, let peer = peers[id] { disconnect(peer, .useless) }
+            known[address] = nil
         }
     }
 
@@ -250,12 +274,7 @@ actor TorrentSession: QueueActor {
                 let (files, hash) = (services.files, infoHash)
                 let isSaved = await Self.offQueue { (try? files.saveMetainfo(metainfo.torrentFile(), for: hash)) != nil }
                 guard isSaved else { return await end(.fail(.diskError(errno: EIO))) }
-                if metainfo.isPrivate {
-                    // Learned only now: stop everything a private torrent must not use.
-                    for source in activeSources { source.stop(infoHash) }
-                    activeSources = []
-                    handlers.removeAll(where: \.isForbiddenForPrivateTorrents)
-                }
+                if metainfo.isPrivate { becamePrivate() }
                 try await open(metainfo)
             } catch let error as EngineError {
                 await end(.fail(error))
@@ -485,6 +504,12 @@ actor TorrentSession: QueueActor {
             return
         }
         maintainPeers(now)
+        if phase == .metadata, now >= metadataDeadline {
+            // Spec/13 section 8.2 item 6. Addresses that never answered are not peers found.
+            let error = known.values.contains(where: \.hasConnected) ? EngineError.metadataTimeout : .noPeers
+            Task { await self.end(.fail(error)) }
+            return
+        }
         if now >= nextInterestCheck {
             nextInterestCheck = now + .seconds(1)
             for peer in peers.values where peer.isReady { updateInterest(peer) }
@@ -609,6 +634,7 @@ actor TorrentSession: QueueActor {
     func reannounce() {
         guard isNetworking else { return }
         schedule.announceSoon(now)
+        for source in activeSources { source.refresh(infoHash) }
         for address in known.keys where known[address]?.connection == nil { known[address]?.nextAttempt = .zero }
     }
 
