@@ -103,4 +103,3 @@ After a change of settings: `controller.settingsDidChange() async`, as before.
 
 - Ordinary downloads through a SOCKS proxy with a password: the download engine cannot send the password. Torrents and
   web seeds can. See `questions/WP34.md`.
-- Torrents that ignore the global limits still count when the rest is shared out between torrents.

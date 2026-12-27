@@ -625,7 +625,8 @@ extension QueueController {
         var otherRate = 0.0
         var hasTorrents = false
         var hasOthers = false
-        for job in jobs.values where job.status == .running {
+        // What is exempt from the limit takes no part of it.
+        for job in jobs.values where job.status == .running && job.torrent?.options.ignoresGlobalLimits != true {
             let rate = latestProgress[job.id]?.bytesPerSecond ?? 0
             if job.kind == .torrent, job.torrent != nil {
                 hasTorrents = true
