@@ -383,6 +383,20 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
     // MARK: Commands while a torrent opens
 
+    /// The queue cannot tell an old report from a new one by itself.
+    @Test func superSeedingIsReportedWhenItWasChanged() async throws {
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        let job = try await client.seedJob(pair)
+        let log = EventLog(client.client.start(job, resume: true))
+        for isOn in [true, false, true] {
+            await client.client.setOptions(job.id, TorrentOptions(superSeeding: isOn))
+            await eventually { log.lastState?.options.superSeeding == isOn }
+        }
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .seeding }
+        #expect(await client.client.session(job.id)?.superSeeder != nil && log.lastState?.options.superSeeding == true)
+        await client.client.shutDown()
+    }
+
     // MARK: Missing or damaged
 
     /// Missing files counted as damaged and were downloaded again, although the owner may still have them.

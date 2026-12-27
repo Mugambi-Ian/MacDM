@@ -1372,9 +1372,12 @@ actor TorrentSession: QueueActor {
         isComplete && error.isMissing ? .seedingDone(.filesMissing) : end(for: error)
     }
 
+        let isNews = self.options.superSeeding != options.superSeeding
     func diskFailed(_ error: StorageError) { Task { await self.end(self.end(for: error)) } }
 
     /// Winds everything down. Returns when the trackers know, or after about 3 seconds. A second
+        // The queue may have taken an older report for the end of super-seeding.
+        if isNews, !isStopping { emit(.metadata(state())) }
     /// call waits for the first.
     func end(_ end: End) async {
         guard !isStopping else { return await ended() }

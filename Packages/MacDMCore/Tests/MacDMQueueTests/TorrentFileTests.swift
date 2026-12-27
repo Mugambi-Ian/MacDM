@@ -198,3 +198,29 @@ private func completed(_ number: Int = 1) -> Job {
 }
 
 // MARK: A seed that is only about to begin
+
+/// A report from before the owner turned super-seeding on turned it off, while the client had it on.
+@Test func anOldReportDoesNotUndoSuperSeeding() async throws {
+    let job = completed()
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    let before = try #require(await h.job(job.id)?.torrent)
+    var options = before.options
+    options.superSeeding = true
+    await h.queue.update(job.id, .torrentOptions(options))
+    await eventually { h.torrents.state.withLock { $0.options.last?.1 } == options }
+    h.torrents.send(.metadata(before), to: job.id)
+    // The client says what it has now whenever it has changed.
+    var now = before
+    now.options = options
+    now.uploadedBytes = 77
+    h.torrents.send(.metadata(now), to: job.id)
+    await eventually { await h.job(job.id)?.torrent?.uploadedBytes == 77 }
+    #expect(await h.job(job.id)?.torrent?.options.superSeeding == true)
+
+    // Nor does the last report of a seed that was stopped before.
+    options.superSeeding = false
+    await h.queue.update(job.id, .torrentOptions(options))
+    await h.queue.setSeeding([job.id], active: false)
+    #expect(await h.job(job.id)?.torrent?.options.superSeeding == false)
+}

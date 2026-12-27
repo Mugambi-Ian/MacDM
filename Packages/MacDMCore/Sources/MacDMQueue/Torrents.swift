@@ -346,14 +346,16 @@ extension QueueController {
     // MARK: Events of the client
 
     /// The session knows its trackers, files and counters; the seeding policy is the owner's.
-    func takeTorrentState(_ new: TorrentState, for id: Job.ID) {
+    /// `isCurrent`: from the session that commands go to now.
+    func takeTorrentState(_ new: TorrentState, for id: Job.ID, isCurrent: Bool = true) {
         guard let job = jobs[id], let old = job.torrent, old.infoHash == new.infoHash else { return }
         change(id) {
             var state = new
             state.seedPolicy = old.seedPolicy
-            // The client only ever turns super-seeding off.
+            // The client turns super-seeding off when it is over. A report from before the owner turned it
+            // on says the same, and is followed by another one.
             state.options = old.options
-            if !new.options.superSeeding { state.options.superSeeding = false }
+            if isCurrent { state.options.superSeeding = new.options.superSeeding }
             // Good for the first start only. After that there is a record.
             if new.metadataComplete { state.options.skipsCheck = false }
             state.magnet = old.magnet ?? new.magnet
@@ -556,7 +558,7 @@ extension QueueController {
                 if seed.isCheckOnly {
                     if [.stopped(.filesMissing), .stopped(.damaged)].contains(state.seeding) { change(id) { $0.torrent?.seeding = state.seeding } }
                 } else {
-                    takeTorrentState(state, for: id)
+                    takeTorrentState(state, for: id, isCurrent: seeds[id] === seed)
                 }
             case .warning(let warning): addWarning(warning.message, to: id)
             case .failed(let error, _): addWarning(error.message(), to: id)

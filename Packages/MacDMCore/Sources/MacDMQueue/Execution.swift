@@ -286,7 +286,7 @@ extension QueueController {
         let id = run.id
         guard runs[id] === run else {
             // The job was paused or the app is quitting; keep the last checkpoint's count.
-            if case .metadata(let state) = event, run.stop == .pause || run.stop == .quit { takeTorrentState(state, for: id) }
+            if case .metadata(let state) = event, run.stop == .pause || run.stop == .quit { takeTorrentState(state, for: id, isCurrent: false) }
             if case .paused(let state) = event, run.stop == .pause || run.stop == .quit, runs[id] == nil {
                 change(id) {
                     $0.receivedBytes = state.receivedBytes
