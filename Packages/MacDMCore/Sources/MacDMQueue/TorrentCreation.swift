@@ -38,6 +38,7 @@ extension QueueController {
                       receivedBytes: state.wantedBytes, status: .completed, category: Self.category(torrent.name, state),
                       queueIndex: (jobs.values.map(\.queueIndex).max() ?? 0) + 1, torrent: state, completedAt: now)
         await insert([job])
+        await torrents.countAdded(1)
         return (torrent, job.id)
     }
 }

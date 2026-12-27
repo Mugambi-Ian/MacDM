@@ -24,6 +24,8 @@ struct TorrentServices: Sendable {
     /// The torrent turned out to have these hashes. False when another job has it.
     let claimHashes: @Sendable (_ hash: InfoHash, _ job: Job.ID) -> Bool
     let settings: @Sendable () -> Settings
+    let bans: BanList
+    let statistics: StatisticsKeeper
     /// Tests make single steps of a move fail.
     let moveFault: @Sendable (TorrentMover.Step) throws(StorageError) -> Void
 }
@@ -62,7 +64,7 @@ actor TorrentSession: QueueActor {
     var hashWork = HashWork()
     var webSeeds = WebSeeds()
     let services: TorrentServices
-    let peerID: PeerID
+    private(set) var peerID: PeerID
     let capabilities: PeerCapabilities
     var limits: SessionLimits
     var settingsSeedPolicy: SeedPolicy
@@ -93,7 +95,7 @@ actor TorrentSession: QueueActor {
     /// Changes when the pieces are checked again: results of older work are ignored.
     var epoch = 0
     var schedule: TrackerSchedule
-    private let trackerKey = UInt32.random(in: .min ... .max)
+    private var trackerKey = UInt32.random(in: .min ... .max)
     private var announces: [Int: Task<Void, Never>] = [:]
     private var announceCounter = 0
     private var hasEditedTrackers: Bool
@@ -104,7 +106,8 @@ actor TorrentSession: QueueActor {
     var known: [PeerAddress: KnownPeer] = [:]
     var nextSourceID = 0
     var strikes: [PeerAddress: Int] = [:]
-    var banned: Set<PeerAddress> = []
+    /// Of all torrents.
+    var banned: Set<PeerAddress> { services.bans.keys }
     var selfAddresses: Set<PeerAddress> = []
     /// Who sent which block of pieces that failed, until the right bytes show who lied.
     var suspects: [Int: [Suspect]] = [:]
@@ -981,6 +984,13 @@ actor TorrentSession: QueueActor {
         }
     }
 
+    /// Another client, for everybody who knew this one: the way it is reached must not be found out by
+    /// comparing, and peers must not take the new connections for doubles of the old.
+    func changeIdentity() {
+        peerID = .random()
+        trackerKey = .random(in: .min ... .max)
+    }
+
     func reannounce() {
         guard isNetworking else { return }
         schedule.announceSoon(now)
@@ -1041,6 +1051,7 @@ actor TorrentSession: QueueActor {
         content?.isFinished = true
         await forgetAbandoned()
         guard !isStopping else { return }
+        services.statistics.completed()
         schedule.downloadCompleted(now)
         let bytes = content?.wantedTotal ?? 0
         let elapsed = (now - startedAt).seconds

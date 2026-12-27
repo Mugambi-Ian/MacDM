@@ -227,6 +227,7 @@ extension QueueController {
         persist(job)
         emit(.jobChanged(job))
         summaryChanged()
+        tellTorrents { await $0.countAdded(1) }
         return .added(job.id)
     }
 

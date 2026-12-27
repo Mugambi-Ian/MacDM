@@ -11,4 +11,5 @@ tried.** Everything ran on loopback, in memory, or on disk images made by the te
 | Queue limits, slow torrents, Force Start | done |
 | Set Location, Rename, Locate, Download Again, Check Files, allocation, `.part`, delete to the Trash | done |
 | Creation, in the client, the queue and `macdm-cli torrent create` | done |
-| Watch folder, blocklist, proxy, statistics, performance | to do |
+| Watch folder, blocklist and bans, proxy, statistics | done |
+| Performance | to do |

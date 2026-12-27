@@ -57,7 +57,7 @@ extension TorrentSession {
         }
         for address in addresses where known.count < maximum {
             if let swarm, known[address] != nil, known[address]?.swarm == nil { known[address]?.swarm = swarm }
-            guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !banned.contains(address.banKey) else { continue }
+            guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !services.bans.contains(address.banKey) else { continue }
             known[address] = KnownPeer(origin: origin, swarm: swarm)
         }
     }
@@ -65,7 +65,7 @@ extension TorrentSession {
     func connectMore(_ now: Duration) {
         guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers else { return }
         let ready = known.filter { address, peer in
-            peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !banned.contains(address.banKey)
+            peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !services.bans.contains(address.banKey)
         }
         for address in order(ready) {
             guard peers.count < limits.maximumPeers, services.budget.beginOutgoing() else { return }
@@ -102,7 +102,7 @@ extension TorrentSession {
     /// Called through `ExtensionHost`: both sides of a hole punch call each other at the same moment.
     /// False when that is not possible or there is a connection already.
     func punch(to address: PeerAddress) -> Bool {
-        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, !selfAddresses.contains(address), !banned.contains(address.banKey),
+        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, !selfAddresses.contains(address), !services.bans.contains(address.banKey),
               known[address]?.connection == nil, !peers.values.contains(where: { $0.stream.remote == address || $0.listenAddress == address })
         else { return false }
         addPeers([address], .exchange)
@@ -140,7 +140,7 @@ extension TorrentSession {
 
     /// An incoming connection whose handshake names this torrent.
     func adopt(_ stream: any ByteStream, _ handshake: PeerHandshake) {
-        guard isNetworking, peers.count < limits.maximumPeers, !banned.contains(stream.remote.banKey), services.budget.beginIncoming()
+        guard isNetworking, peers.count < limits.maximumPeers, !services.bans.contains(stream.remote.banKey), services.budget.beginIncoming()
         else { return stream.close() }
         let peer = addPeer(stream, isIncoming: true)
         let swarm = answeredSwarm(handshake)
@@ -267,9 +267,27 @@ extension TorrentSession {
         let key = source.address.banKey
         strikes[key, default: 0] += 1
         guard strikes[key, default: 0] >= Self.maximumStrikes else { return }
-        banned.insert(key)
+        services.bans.insert(key)
         for peer in Array(peers.values) where peer.identity.address == key || peer.stream.remote.banKey == key { disconnect(peer, .banned) }
         for address in known.keys where address.banKey == key { known[address] = nil }
+    }
+
+    /// The owner lets it in again.
+    func forgive(_ key: PeerAddress) { strikes[key] = nil }
+
+    /// The blocklist has changed.
+    func dropPeers(unless isAllowed: (PeerAddress) -> Bool) {
+        for peer in Array(peers.values) where !isAllowed(peer.stream.remote) { disconnect(peer, .useless) }
+        for address in Array(known.keys) where !isAllowed(address) { known[address] = nil }
+    }
+
+    /// Everything goes another way from now on, and the trackers must hear of us from there.
+    func proxyChanged() {
+        guard isNetworking else { return }
+        disconnectAll()
+        changeIdentity()
+        for address in known.keys { known[address]?.nextAttempt = .zero }
+        reannounce()
     }
 
     func strike(_ source: BlockSource) {
@@ -493,6 +511,7 @@ extension TorrentSession {
         peer.download.add(data.count)
         peer.downloaded += Int64(data.count)
         downloadMeter.add(data.count)
+        services.statistics.downloaded(data.count)
         sessionDownloaded += Int64(data.count)
         accept(block, data, from: peer.id)
         return true
@@ -667,6 +686,7 @@ extension TorrentSession {
         peer.upload.add(data.count)
         peer.uploaded += Int64(data.count)
         uploadMeter.add(data.count)
+        services.statistics.uploaded(data.count)
         uploaded += Int64(data.count)
         sessionUploaded += Int64(data.count)
         peer.stream.write(frame) { [weak self] isOpen in
@@ -708,7 +728,7 @@ extension TorrentSession {
         if peer.isIncoming, peer.listenAddress == nil, let port = handshake.port, let address = PeerAddress(ip: peer.stream.remote.ip, port: port) {
             peer.listenAddress = address
             identities[peer.id] = peer.identity
-            if banned.contains(address.banKey) {
+            if services.bans.contains(address.banKey) {
                 disconnect(peer, .banned)
                 return true
             }

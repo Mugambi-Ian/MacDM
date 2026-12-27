@@ -17,7 +17,13 @@ public struct TorrentEnvironment: Sendable {
     /// Fetches from web seeds. nil: they are not used.
     public var webSeeds: (any WebSeedFetching)?
 
+    /// `SecretKey.proxyPassword`, for `Settings.torrentUseProxy`.
+    public var proxyPassword: @Sendable () -> String? = { nil }
+    /// Fetches the blocklist from the owner's address, at most so many bytes. nil: it is not refreshed.
+    public var fetchBlocklist: (@Sendable (_ url: URL, _ limit: Int) async throws -> Data)?
+
     // Where later features plug in.
+    var date: @Sendable () -> Date = { .now }
     var extensions: [@Sendable () -> any PeerExtension]
     var metadataFetcher: (@Sendable () -> any MetadataFetching)? = { MetadataExchange() }
     /// nil: no DHT, whatever the settings say.
@@ -75,6 +81,8 @@ public final class TorrentClient: TorrentDownloading {
         var port: PortStatus
         var isShutDown = false
         var hasWarnedAboutPort = false
+        /// What the sessions were last told.
+        var lastProxy: TorrentProxy
     }
 
     let environment: TorrentEnvironment
@@ -84,7 +92,11 @@ public final class TorrentClient: TorrentDownloading {
     private let globalDownload: TokenBucket
     private let globalUpload: TokenBucket
     private let dialer: PeerDialer
-    private let tracker: any TrackerAnnouncing
+    private let tracker: ProxiedTracker
+    private let proxy: ProxyGate
+    let blocklist: BlocklistKeeper
+    private let bans: BanList
+    private let statistics: StatisticsKeeper
     private let state: Mutex<State>
     private let listener: PeerListener
     private let forwarder: PortForwarder
@@ -96,19 +108,34 @@ public final class TorrentClient: TorrentDownloading {
     let external: ExternalAddresses
 
     public init(environment: TorrentEnvironment) {
-        self.environment = environment
-        let settings = environment.settings()
+        var environment = environment
         let time = TimeSource.make(environment.clock)
+        let route = RouteBox()
+        // From here on, everybody sees what the proxy leaves of the settings.
+        let proxy = ProxyGate(settings: environment.settings, password: environment.proxyPassword)
+        self.proxy = proxy
+        environment.settings = { proxy.effectiveSettings }
+        let settings = environment.settings()
+        let blocklist = BlocklistKeeper(paths: environment.paths, time: time, now: environment.date, fetch: environment.fetchBlocklist,
+                                        isEnabled: settings.torrentBlocklistEnabled) { route.client.withLock { $0.value }?.blocklistChanged() }
+        self.blocklist = blocklist
+        bans = BanList(now: environment.date)
+        statistics = StatisticsKeeper(paths: environment.paths, time: time, now: environment.date)
+        environment.network.allowsPeer = { [allowsPeer = environment.network.allowsPeer] in allowsPeer($0) && !blocklist.blocks($0) }
+        environment.network.allowsDatagrams = { [allows = environment.network.allowsDatagrams] in allows() && proxy.current.allowsDirectPeers }
+        self.environment = environment
+        let settled = environment
         self.time = time
         files = TorrentFiles(paths: environment.paths)
         budget = ConnectionBudget(maximum: settings.torrentMaxPeersTotal)
         globalDownload = TokenBucket(time: time)
         globalUpload = TokenBucket(rate: settings.torrentUploadLimit, time: time)
         let networkQueue = DispatchQueue(label: "local.macdm.torrent.network")
-        let encryption: @Sendable () -> TorrentEncryption = { environment.settings().torrentEncryption }
-        tracker = environment.tracker ?? TrackerClient(session: environment.configureSession, policy: environment.network, time: time,
-                                                       userAgent: settings.userAgent)
-        state = Mutex(State(port: PortStatus(configured: Self.port(settings))))
+        let encryption: @Sendable () -> TorrentEncryption = { settled.settings().torrentEncryption }
+        tracker = ProxiedTracker(gate: proxy) { [userAgent = settings.userAgent] in
+            settled.tracker ?? TrackerClient(session: settled.configureSession, policy: settled.network, time: time, userAgent: userAgent, proxy: $0)
+        }
+        state = Mutex(State(port: PortStatus(configured: Self.port(settings)), lastProxy: proxy.current))
         let udp = UDPPort(policy: environment.network)
         self.udp = udp
         let external = ExternalAddresses()
@@ -121,7 +148,6 @@ public final class TorrentClient: TorrentDownloading {
         localDiscovery = (environment.multicast?() ?? LiveMulticast(policy: environment.network)).map {
             LocalDiscovery(channel: $0, policy: environment.network, time: time, isEnabled: settings.torrentLSDEnabled)
         }
-        let route = RouteBox()
         let listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue, encryption: encryption, torrents: {
             route.client.withLock { $0.value }?.wireHashes ?? []
         }) { hash, stream, handshake in
@@ -130,12 +156,15 @@ public final class TorrentClient: TorrentDownloading {
         self.listener = listener
         let utp = UTPService(udp: udp, policy: environment.network, time: time) { stream in listener.post { $0.accept(stream) } }
         self.utp = utp
-        dialer = PeerDialer(connector: environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue), time: time,
-                            encryption: encryption, utp: { environment.settings().torrentUTPEnabled ? utp : nil })
+        dialer = PeerDialer(connector: ProxiedConnector(
+            direct: environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue), policy: environment.network, queue: networkQueue, gate: proxy), time: time,
+                            encryption: encryption, utp: { settled.settings().torrentUTPEnabled ? utp : nil })
         forwarder = PortForwarder(network: environment.forwarding ?? (environment.network.loopbackOnly ? nil : .live), time: time) { external in
             route.client.withLock { $0.value }?.routerMapped(external)
         }
         route.client.withLock { $0.value = self }
+        // Its weekly refresh does not wait for the first torrent.
+        if settings.torrentBlocklistEnabled { Task { [weak self] in await self?.applyBlocklist() } }
     }
 
     /// Lets the listener, which the client owns, find the client.
@@ -194,6 +223,7 @@ public final class TorrentClient: TorrentDownloading {
         switch outcome {
         case .refuse(let error): return refuse(error)
         case .start(let session, let previous):
+            statistics.torrentStarted()
             Task {
                 // Its last words must not reach the trackers after our first.
                 await previous?.ended()
@@ -256,7 +286,16 @@ public final class TorrentClient: TorrentDownloading {
     public func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { await session(id)?.snapshot() }
 
     public func settingsDidChange() async {
+        // The password may be another one.
+        proxy.refresh()
+        let way = proxy.current
+        let isRedirected = state.withLock { state in
+            defer { state.lastProxy = way }
+            return state.lastProxy != way
+        }
+        tracker.proxyChanged()
         let settings = environment.settings()
+        await applyBlocklist()
         budget.setMaximum(settings.torrentMaxPeersTotal)
         globalUpload.setRate(settings.torrentUploadLimit)
         await dht?.apply(isEnabled: settings.torrentDHTEnabled, port: Self.port(settings))
@@ -267,6 +306,7 @@ public final class TorrentClient: TorrentDownloading {
             return (Array(state.entries.values), before)
         }
         for entry in entries { await entry.session.apply(limits(settings, entry), seedPolicy: settings.torrentSeedPolicy) }
+        if isRedirected { for entry in entries { entry.session.post { $0.proxyChanged() } } }
         // The listener and the router's mapping outlive the last torrent.
         guard !entries.isEmpty || before.listening != nil else { return }
         let now = await preparePort()
@@ -283,8 +323,10 @@ public final class TorrentClient: TorrentDownloading {
         await withTaskGroup(of: Void.self) { group in
             for session in sessions { group.addTask { await session.end(.pause) } }
         }
+        await blocklist.stop()
         await listener.stop()
         await utp.shutDown()
+        await statistics.save()
         await dht?.shutDown()
         await localDiscovery?.shutDown()
         await removal
@@ -292,10 +334,12 @@ public final class TorrentClient: TorrentDownloading {
 
     /// Saves what every torrent has, all at the same time. A torrent that is saving already is waited for.
     public func checkpoint() async {
+        async let totals: Void = statistics.save()
         let sessions = state.withLock { $0.entries.values.map(\.session) }
         await withTaskGroup(of: Void.self) { group in
             for session in sessions { group.addTask { await session.checkpoint() } }
         }
+        await totals
     }
 
     // MARK: Beyond the protocol
@@ -318,6 +362,45 @@ public final class TorrentClient: TorrentDownloading {
             state.jobLimits = perJob
             for (id, entry) in state.entries { entry.download.setRate(perJob[id]) }
         }
+    }
+
+    // MARK: Statistics
+
+    /// Of this session and of all time.
+    public func torrentStatistics() async -> TorrentStatistics { await statistics.current() }
+    /// Both start again from zero.
+    public func resetTorrentStatistics() async { await statistics.reset() }
+    public func countAdded(_ torrents: Int) async { statistics.added(torrents) }
+
+    // MARK: Blocklist and bans
+
+    private func applyBlocklist() async {
+        let settings = environment.settings()
+        await blocklist.apply(isEnabled: settings.torrentBlocklistEnabled, address: settings.torrentBlocklistURL)
+    }
+
+    /// Connections to addresses that are on the list now are closed.
+    private func blocklistChanged() {
+        for session in state.withLock({ $0.entries.values.map(\.session) }) { session.post { [policy = environment.network] in $0.dropPeers(unless: policy.allowsPeer) } }
+    }
+
+    public func blocklistStatus() async -> BlocklistStatus { await blocklist.status }
+    /// Checks and copies the file, which takes the place of the list before it.
+    public func importBlocklist(_ file: URL) async throws(BlocklistError) { try await blocklist.importList(file) }
+    /// From `Settings.torrentBlocklistURL`, now.
+    public func refreshBlocklist() async throws(BlocklistError) {
+        await applyBlocklist()
+        try await blocklist.refresh()
+    }
+    public func removeBlocklist() async { await blocklist.remove() }
+
+    /// Of all torrents, since MacDM was opened. The latest first.
+    public func bannedPeers() async -> [BannedPeer] { bans.all }
+
+    /// `address`: as in the list.
+    public func unban(_ address: String) async {
+        guard let key = bans.remove(address) else { return }
+        for session in state.withLock({ $0.entries.values.map(\.session) }) { session.post { $0.forgive(key) } }
     }
 
     // MARK: Sessions
@@ -357,7 +440,9 @@ public final class TorrentClient: TorrentDownloading {
                              _ output: AsyncStream<JobEvent>.Continuation) -> TorrentSession {
         let own: [(any PeerSourcing)?] = [dht, localDiscovery]
         let isLoopbackOnly = environment.network.loopbackOnly
-        let ipv6 = environment.ipv6 ?? { isLoopbackOnly ? nil : InternetAddress.ipv6() }
+        let address = environment.ipv6 ?? { isLoopbackOnly ? nil : InternetAddress.ipv6() }
+        // It is what the proxy hides.
+        let ipv6: @Sendable () -> PeerAddress? = { [proxy] in proxy.current.allowsDirectPeers ? address() : nil }
         let services = TorrentServices(
             time: time, files: files, budget: budget, dialer: dialer, tracker: tracker,
             preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
@@ -365,9 +450,9 @@ public final class TorrentClient: TorrentDownloading {
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
             extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: own.compactMap { $0 } + environment.peerSources,
             external: external, ipv6: ipv6, webSeeds: environment.webSeeds,
-            allowsWebSeed: { [policy = environment.network] in policy.allowsWebSeed($0) },
+            allowsWebSeed: { [policy = environment.network, proxy] in proxy.current != .unusable && policy.allowsWebSeed($0) },
             claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false }, settings: environment.settings,
-            moveFault: environment.moveFault)
+            bans: bans, statistics: statistics, moveFault: environment.moveFault)
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,
                               seedPolicy: settings.torrentSeedPolicy, capabilities: environment.capabilities,
@@ -378,6 +463,7 @@ public final class TorrentClient: TorrentDownloading {
             self?.state.withLock { state in
                 guard let entry = state.entries.removeValue(forKey: id) else { return }
                 state.ending[id] = entry.session
+                self?.statistics.torrentStopped()
             }
         }
     }
@@ -421,6 +507,7 @@ public final class TorrentClient: TorrentDownloading {
 
     /// Opens or closes the listener as the settings say, and has the router forward its port.
     private func preparePort() async -> PortStatus {
+        await applyBlocklist()
         let settings = environment.settings()
         var listening: UInt16?
         var isInUse = false
@@ -443,6 +530,10 @@ public final class TorrentClient: TorrentDownloading {
         for session in sessions { await session.warn(.portInUse(Int(status.configured))) }
         // As the settings are now: they may have changed while the listener opened.
         let latest = environment.settings()
+        guard environment.network.allowsDatagrams() else {
+            await forwarder.abandon()
+            return portStatus
+        }
         await forwarder.forward(latest.torrentPortForwarding && latest.torrentListenEnabled ? await listener.port : nil)
         return portStatus
     }

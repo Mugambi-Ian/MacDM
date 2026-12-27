@@ -168,6 +168,9 @@ extension TorrentSession {
         await check
     }
 
+    var peerPorts: [UInt16] { peers.values.map(\.stream.remote.port) }
+    var readyPorts: [UInt16] { peers.values.filter(\.isReady).map(\.stream.remote.port) }
+
     /// The upload side of the only peer.
     var firstUpload: (isUnchoked: Bool, waiting: Int, inFlight: Int)? {
         peers.values.first.map { (!$0.amChoking, $0.uploads.count, $0.uploading) }

@@ -127,6 +127,7 @@ extension TorrentSession {
                     seed.downloaded += Int64(length)
                     seed.meter.add(length)
                     downloadMeter.add(length)
+                    services.statistics.downloaded(length)
                     sessionDownloaded += Int64(length)
                     var position = data.startIndex
                     for block in part {

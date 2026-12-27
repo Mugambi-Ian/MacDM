@@ -1,6 +1,7 @@
 import Foundation
 import MacDMEngine
 import MacDMModels
+import Network
 
 /// Web seeds of torrents, fetched with the download engine's rules: proxy, user agent, redirects,
 /// certificates, and the checks of every range (spec/13 section 20.1).
@@ -66,5 +67,61 @@ public struct EngineWebSeeds: WebSeedFetching {
             default: .unusable("The server cannot be used.")
             }
         }
+    }
+}
+
+/// Fetches blocklists with the download engine's rules, for `TorrentEnvironment.fetchBlocklist`.
+public struct EngineBlocklists: Sendable {
+    private let engine: DownloadEngine
+
+    public init(engine: DownloadEngine) { self.engine = engine }
+
+    /// All of it in memory. Throws when there is more than `limit`, or a `BlocklistError`.
+    public func fetch(_ url: URL, limit: Int) async throws -> Data {
+        let request = JobRequest(sources: [Source(url: url)], destinationDirectory: "", inlineSecrets: JobSecrets())
+        let connection = await engine.makeFetchSession(request).makeConnection()
+        defer { connection.close() }
+        do { return try await connection.data(url, limit: limit).body } catch FetchFailure.tooLarge { throw BlocklistError.tooLarge }
+    }
+}
+
+extension EngineSettings {
+    /// For the engine that serves web seeds: while torrents use the proxy, no host is reached without it.
+    public static func forTorrents(_ settings: Settings) -> EngineSettings {
+        var result = EngineSettings(settings)
+        if settings.torrentUseProxy { result.proxyBypass = [] }
+        return result
+    }
+}
+
+extension EngineEnvironment {
+    /// For the engine that serves web seeds. While torrents use a SOCKS5 proxy, it is used here the same
+    /// way as for trackers: with the owner's password, which `connectionProxyDictionary` cannot carry,
+    /// and with names looked up by the proxy.
+    public func forTorrents(_ current: @escaping @Sendable () -> Settings) -> EngineEnvironment {
+        var result = self
+        result.settings = { .forTorrents(current()) }
+        result.sessionFactory = SessionFactory { [base = sessionFactory, secrets] configuration, delegate, queue in
+            let settings = current()
+            if settings.torrentUseProxy {
+                TorrentProxyConfiguration.apply(settings, password: { try? secrets.get(.proxyPassword) }, to: configuration)
+            }
+            return base.makeSession(configuration, delegate, queue)
+        }
+        return result
+    }
+}
+
+enum TorrentProxyConfiguration {
+    static func apply(_ settings: Settings, password: () -> String?, to configuration: URLSessionConfiguration) {
+        guard let parts = URLComponents(string: settings.proxy), let host = parts.host, !host.isEmpty,
+              ["socks5", "socks", "socks5h"].contains(parts.scheme?.lowercased()),
+              let port = UInt16(exactly: parts.port ?? 1_080).flatMap({ NWEndpoint.Port(rawValue: $0) })
+        else { return }
+        var proxy = ProxyConfiguration(socksv5Proxy: .hostPort(host: NWEndpoint.Host(host.trimmingCharacters(in: ["[", "]"])), port: port))
+        proxy.allowFailover = false
+        if let user = parts.user, !user.isEmpty { proxy.applyCredential(username: user, password: password() ?? "") }
+        configuration.connectionProxyDictionary = nil
+        configuration.proxyConfigurations = [proxy]
     }
 }

@@ -469,6 +469,9 @@ public protocol TorrentDownloading: Sendable {
     func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent
     func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary
 
+    /// The owner, a feed or the watch folder has added so many. For the statistics.
+    func countAdded(_ torrents: Int) async
+
     func settingsDidChange() async
     func shutDown() async
     /// Bytes per second; nil means none. Like `Downloading.setLimits`.
@@ -489,6 +492,7 @@ extension TorrentDownloading {
     public func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func filesOnDisk(_ job: Job) async -> [URL] { [] }
     public func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent { throw TorrentFilesError.notAvailable }
+    public func countAdded(_ torrents: Int) async {}
     public func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary { throw TorrentFilesError.notAvailable }
     public func checkpoint() async {}
     public func cancelRecheck(_ id: Job.ID) async {}
