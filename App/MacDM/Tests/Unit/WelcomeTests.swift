@@ -49,7 +49,7 @@ struct WelcomeTests {
     @Test func itStaysAwayFromTestsAndSampleData() async {
         fixture.useSupport(offers: false)
         #expect(await !fixture.model.shouldOfferWelcome())
-        #expect(!SupportServices.make(for: fixture.model.services, environment: [:]).offersWelcome, "sample data")
+        #expect(!SupportServices.make(for: fixture.model.services, environment: [AppPaths.dataDirectoryVariable: "/nonexistent/macdm-tests"]).offersWelcome, "sample data")
     }
 
     @Test func aDevelopmentRunLooksInItsOwnFolder() {
