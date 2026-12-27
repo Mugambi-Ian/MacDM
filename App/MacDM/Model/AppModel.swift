@@ -86,6 +86,9 @@ final class AppModel {
     /// Opens or fronts the torrent inspector window.
     @ObservationIgnored var openInspector: (() -> Void)?
     var importSession: ImportSession?
+    /// The "Import from Browser…" sheet.
+    var browserImport: BrowserImportSession?
+    var welcome: WelcomeModel?
 
     /// Menu bar, Dock, clipboard, notifications, login item. nil in tests that don't need them.
     private(set) var desktop: DesktopServices?
@@ -125,7 +128,7 @@ final class AppModel {
     /// The list and settings are loaded.
     private(set) var isReady = false
 
-    @ObservationIgnored var didOfferImport = false
+    @ObservationIgnored var didOfferWelcome = false
     /// The last settings change on its way to the store. Quitting waits for it.
     @ObservationIgnored var settingsSave: Task<Void, Never>?
     @ObservationIgnored var settingsChanges = 0

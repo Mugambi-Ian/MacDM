@@ -102,7 +102,8 @@ final class CaptureHub {
     private func presentNext(in model: AppModel) {
         guard !waiting.isEmpty, !observing else { return }
         let busy = withObservationTracking {
-            model.addRequest != nil || model.prompt != nil || model.importSession != nil || model.feeds?.editor != nil
+            model.addRequest != nil || model.prompt != nil || model.importSession != nil || model.browserImport != nil
+                || model.feeds?.editor != nil
         } onChange: { [weak self, weak model] in
             // Runs before the change lands; look again afterwards.
             Task { @MainActor in

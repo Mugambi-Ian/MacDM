@@ -301,7 +301,7 @@ struct LiveAppTests {
         #expect(!app.model.support.isFirstLaunch)
         #expect(app.model.settings.maxRunningJobs == 7)
         #expect(app.model.settings.globalLimit == 3_000_000 && !app.model.settings.limitEnabled)
-        #expect(!app.model.settings.offerHyperDMImport)
+        #expect(app.model.settings.welcomeShown)
         await app.wait { app.model.boxes.count == 2 }
         let adopted = try #require(app.job(partial.id))
         #expect(adopted.origin == .hyperDM(adopted: true))

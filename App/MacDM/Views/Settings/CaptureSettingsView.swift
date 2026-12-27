@@ -20,7 +20,7 @@ struct CaptureSettingsView: View {
             integration
             pairing
             browsers
-            BrowserIntegrationView(model: model, capture: capture)
+            BrowserIntegrationView(capture: capture)
             clipboard
             files
             SiteListSection(title: "Allowed Sites", list: \.captureAllowedSites, model: model, capture: capture,

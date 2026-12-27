@@ -178,35 +178,6 @@ struct ImportTests {
         }
     }
 
-    /// "Not Now" holds for this launch only, first or later.
-    @Test(arguments: [true, false])
-    func theImportIsOfferedOncePerLaunch(firstLaunch: Bool) async {
-        fixture.useSupport(firstLaunch: firstLaunch)
-        await fixture.model.offerImportIfNeeded()
-        #expect(fixture.model.importSession != nil)
-        fixture.model.importSession = nil
-        await fixture.model.offerImportIfNeeded()
-        #expect(fixture.model.importSession == nil)
-    }
-
-    @Test(arguments: [(false, true), (true, false)])
-    func noOfferWithout(available: Bool, offers: Bool) async {
-        let fixture = Fixture()
-        let importer = FakeImporter()
-        importer[\.available] = available
-        fixture.useSupport(importer: importer, offers: offers)
-        await fixture.model.offerImportIfNeeded()
-        #expect(fixture.model.importSession == nil)
-    }
-
-    @Test func dontAskAgainIsRemembered() async {
-        fixture.useSupport()
-        fixture.model.stopOfferingImport()
-        await fixture.eventuallyStored { !$0.offerHyperDMImport }
-        await fixture.model.offerImportIfNeeded()
-        #expect(fixture.model.importSession == nil)
-    }
-
     @Test func importedSettingsReachTheModel() async {
         let importer = FakeImporter()
         importer[\.plan] = plan()
@@ -221,7 +192,7 @@ struct ImportTests {
         _ = try? await fixture.model.services.settings.update { $0.maxRunningJobs = 7 }
         await session.commit()
         #expect(fixture.model.settings.maxRunningJobs == 7)
-        #expect(!fixture.model.settings.offerHyperDMImport)
+        #expect(fixture.model.settings.welcomeShown, "the welcome window has nothing left to offer")
     }
 
     /// The real importer behind the protocol, on a made-up HyperDM folder in a temporary directory.

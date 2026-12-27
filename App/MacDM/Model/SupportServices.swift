@@ -1,4 +1,5 @@
 import Foundation
+import MacDMImport
 import MacDMModels
 import MacDMStore
 
@@ -9,10 +10,17 @@ struct SupportServices {
     var secrets: any SecretStoring
     var hostProfiles: any HostProfileStoring
     var importer: any HyperDMImporting
+    var browserImporter: any BrowserImporting
+    /// Looks for MacDM's extension in the browsers' profiles.
+    var extensions: any ExtensionFinding
+    /// Which browsers are installed; asks Launch Services only.
+    var installedBrowsers: @MainActor () -> [ChromiumBrowser] = { ChromiumBrowser.installed() }
+    /// Copies the extension to where the browsers load it from. nil: this app has none.
+    var prepareExtension: @MainActor () throws -> URL
     /// No `settings.json` yet when the app started (spec/03 section 3.1).
     var isFirstLaunch: Bool
-    /// Off while hosting unit tests.
-    var offersImportOnLaunch: Bool
+    /// Off while hosting unit tests, and with sample data.
+    var offersWelcome: Bool
 
     static func make(for services: AppServices,
                      environment: [String: String] = ProcessInfo.processInfo.environment) -> SupportServices {
@@ -20,17 +28,38 @@ struct SupportServices {
         let paths = services.stack?.paths ?? paths(environment: environment)
         let isDevelopment = paths.dataDirectory != AppPaths.current(environment: [:]).dataDirectory
         let secrets = services.stack?.secrets ?? CoreStack.secrets(paths: paths)
+        let resume = services.stack?.resume ?? FileResumeStore(paths: paths)
+        let browserFolder = browserDirectory(paths: paths, isDevelopment: isDevelopment, environment: environment)
         return SupportServices(
             paths: paths, secrets: secrets,
             hostProfiles: services.stack?.hostProfiles ?? FileHostProfileStore(paths: paths),
             importer: LiveHyperDMImporter(
                 paths: paths, queue: services.queue, settings: services.settings, secrets: secrets,
-                resume: services.stack?.resume ?? FileResumeStore(paths: paths),
+                resume: resume,
                 // Development and test runs look at nothing that belongs to the real HyperDM.
                 hyperDMVersion: isDevelopment ? { nil } : LiveHyperDMImporter.installedVersion),
+            browserImporter: LiveBrowserImporter(
+                paths: paths, supportDirectory: browserFolder, queue: services.queue, settings: services.settings, resume: resume,
+                // A made-up browser folder does not belong to the browser that is running.
+                isRunning: isDevelopment ? { _ in false } : LiveBrowserImporter.isRunning),
+            extensions: ExtensionDetector(supportDirectory: browserFolder, extensionFolder: paths.webExtensionDirectory),
+            prepareExtension: {
+                guard let installer = ExtensionInstaller.bundled(into: paths) else { throw ExtensionInstaller.Failure.noBundledExtension }
+                try installer.installIfNewer()
+                return installer.destination
+            },
             isFirstLaunch: services.stack?.settings.isFirstLaunch
                 ?? !FileManager.default.fileExists(atPath: paths.settingsFile.path(percentEncoded: false)),
-            offersImportOnLaunch: !isTestHost)
+            offersWelcome: !isTestHost && services.sample == nil)
+    }
+
+    /// Where the browsers keep their data. As with HyperDM's folder, a development or test run never
+    /// falls back to the owner's own.
+    static func browserDirectory(paths: AppPaths, isDevelopment: Bool, environment: [String: String]) -> URL {
+        if let folder = environment[AppPaths.browserDirectoryVariable], !folder.isEmpty {
+            return URL(filePath: folder, directoryHint: .isDirectory)
+        }
+        return isDevelopment ? paths.dataDirectory.appending(path: "browsers", directoryHint: .isDirectory) : .applicationSupportDirectory
     }
 
     /// `AppPaths.current`, except that a development or test run never falls back to the owner's

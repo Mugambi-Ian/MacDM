@@ -69,7 +69,7 @@ struct LiveHyperDMImporter: HyperDMImporting {
     }
 }
 
-private struct FacadeInserter: JobInserting {
+struct FacadeInserter: JobInserting {
     let queue: any QueueFacade
     func insert(_ jobs: [Job]) async { await queue.insert(jobs) }
 }

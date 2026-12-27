@@ -30,6 +30,22 @@ final class FakeSystem: SystemActing {
     func open(_ url: URL) { opened.append(url) }
     func reveal(_ urls: [URL]) { revealed += urls }
     func copy(_ text: String) { copied = text }
+    func copyConcealed(_ text: String) { concealed = text }
+
+    var concealed: String?
+    var launched: [String] = []
+    /// What the next launch answers.
+    var opensApplications = true
+    var safariSettingsShown = 0
+    func openApplication(_ bundleIdentifier: String, arguments: [String]) async -> Bool {
+        launched.append(([bundleIdentifier] + arguments).joined(separator: " "))
+        return opensApplications
+    }
+    func openSafariExtensionSettings() async -> Bool {
+        safariSettingsShown += 1
+        return opensApplications
+    }
+
     func pasteboardText() -> String? { pasteboard }
     func recycle(_ urls: [URL]) async -> [URL] {
         recycled += urls.filter { !refusesToRecycle.contains($0) }

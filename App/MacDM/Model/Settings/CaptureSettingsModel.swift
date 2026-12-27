@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import MacDMModels
 import Observation
 
@@ -21,10 +21,10 @@ final class CaptureSettingsModel {
     @ObservationIgnored private let copySecret: @MainActor (String) -> Void
 
     init(app: AppModel, control: any CaptureControlling,
-         copySecret: @escaping @MainActor (String) -> Void = CaptureSettingsModel.copyConcealed) {
+         copySecret: (@MainActor (String) -> Void)? = nil) {
         self.app = app
         self.control = control
-        self.copySecret = copySecret
+        self.copySecret = copySecret ?? { app.system.copyConcealed($0) }
     }
 
     func refresh() async {
@@ -123,14 +123,6 @@ final class CaptureSettingsModel {
         } catch {
             tokenMessage = String(localized: "A new token could not be made. The old one still works.")
         }
-    }
-
-    /// Marked as concealed, so that clipboard histories that honour the mark do not keep it.
-    static func copyConcealed(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
     }
 
     // MARK: Browsers

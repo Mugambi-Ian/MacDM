@@ -38,6 +38,24 @@ struct MacDMApp: App {
         .defaultLaunchBehavior(.suppressed)
         .commandsRemoved()
 
+        Window("Welcome to MacDM", id: WelcomeView.id) {
+            WelcomeWindow(model: model)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
+        Window("Set Up Browser Extension", id: ExtensionSetupWindow.id) {
+            ExtensionSetupWindow(setup: ExtensionSetupModel(app: model, control: CaptureSettingsServices.control))
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
         Window("MacDM Help", id: "help") {
             HelpView()
         }

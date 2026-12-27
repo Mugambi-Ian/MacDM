@@ -25,6 +25,7 @@ struct MacDMCommands: Commands {
             Button("Create Torrent…") { inWindow { model.showCreateTorrent() } }
             AddFeedButton(model: model.feeds) { openWindow(id: "main") }
             Button("Import from HyperDM…") { inWindow { model.showImportSheet() } }
+            Button("Import from Browser…") { inWindow { model.showBrowserImport() } }
         }
 
         CommandGroup(after: .pasteboard) {
@@ -61,6 +62,9 @@ struct MacDMCommands: Commands {
 
         CommandGroup(replacing: .help) {
             Button("MacDM Help") { openWindow(id: "help") }
+            Divider()
+            Button("Welcome to MacDM…") { openWindow(id: WelcomeView.id) }
+            Button("Set Up Browser Extension…") { openWindow(id: ExtensionSetupWindow.id) }
         }
 
         #if DEBUG

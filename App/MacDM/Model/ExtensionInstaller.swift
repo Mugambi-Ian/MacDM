@@ -1,41 +1,8 @@
 import AppKit
-import MacDMCapture
+import MacDMImport
 import MacDMModels
 
-/// A Chromium-family browser the unpacked extension can be loaded into.
-enum ChromiumBrowser: String, CaseIterable, Identifiable, Sendable {
-    case chrome, brave, edge, arc
-
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .chrome: "Google Chrome"
-        case .brave: "Brave"
-        case .edge: "Microsoft Edge"
-        case .arc: "Arc"
-        }
-    }
-
-    var bundleIdentifier: String {
-        switch self {
-        case .chrome: "com.google.Chrome"
-        case .brave: "com.brave.Browser"
-        case .edge: "com.microsoft.edgemac"
-        case .arc: "company.thebrowser.Browser"
-        }
-    }
-
-    /// Typed into the address bar: a web address of this kind cannot be opened from outside.
-    var extensionsPage: String {
-        switch self {
-        case .chrome: "chrome://extensions"
-        case .brave: "brave://extensions"
-        case .edge: "edge://extensions"
-        case .arc: "arc://extensions"
-        }
-    }
-
+extension ChromiumBrowser {
     /// Asks Launch Services which of these are installed. Nothing in a browser's folders is read.
     static func installed(
         lookup: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
