@@ -220,6 +220,8 @@ final class AppModel {
             if let box = boxes[id], box.row.activity != activity { box.row.activity = activity }
             if activity.torrent != nil, sort.column?.isVolatile == true { scheduleResort() }
         case .summary(let new):
+            // The queue sends a summary after the progress it counts: the rows change with it.
+            applyPending()
             if new != summary {
                 summary = new
                 let resumes = new.nextScheduleChange.flatMap { $0.resumes ? $0.date : nil }
@@ -269,17 +271,17 @@ final class AppModel {
         setNeedsRebuild()
     }
 
-    /// At most one update per job per 250 ms; the latest one waits its turn.
+    /// Waits for the summary that counts it, at most four times a second, so that the rows and the
+    /// status bar never disagree. Without one it is shown after 250 ms.
     private func receive(_ progress: JobProgress) {
-        let id = progress.jobID
-        guard boxes[id] != nil else { return }
+        guard boxes[progress.jobID] != nil else { return }
+        pending[progress.jobID] = progress
+        scheduleFlush()
+    }
+
+    private func applyPending() {
         let instant = now()
-        if let last = lastApplied[id], instant - last < Self.progressInterval {
-            pending[id] = progress
-            scheduleFlush()
-        } else {
-            apply(progress, at: instant)
-        }
+        for progress in pending.values { apply(progress, at: instant) }
     }
 
     private func apply(_ progress: JobProgress, at instant: ContinuousClock.Instant) {

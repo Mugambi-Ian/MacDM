@@ -59,6 +59,8 @@ protocol QueueFacade: Sendable {
     func keepAnyway(_ id: Job.ID) async
     /// "Extract" on a completed archive.
     func extract(_ id: Job.ID) async -> AsyncStream<PostEvent>
+    /// What the row says about the extraction of its archive.
+    func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async
 }
 
 extension QueueFacade {
@@ -76,4 +78,5 @@ extension QueueFacade {
     func portForwarding() async -> PortForwardingStatus? { nil }
     func keepAnyway(_ id: Job.ID) async {}
     func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> { AsyncStream { $0.finish() } }
+    func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async {}
 }

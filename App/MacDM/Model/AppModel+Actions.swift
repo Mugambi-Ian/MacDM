@@ -141,8 +141,12 @@ extension AppModel {
             for id in ids {
                 for await event in await queue.extract(id) {
                     switch event {
-                    case .failed(let error, _): alertMessage = error.message
+                    case .failed(let error, _):
+                        alertMessage = error.message
+                        // Not when it was cancelled, or is being extracted already.
+                        if error.code == "extractionFailed" { await queue.setExtraction(id, ExtractionResult(problem: error.message)) }
                     case .done(let job):
+                        await queue.setExtraction(id, job.extraction)
                         let new = job.warnings.filter { boxes[id]?.row.job.warnings.contains($0) == false }
                         if !new.isEmpty { alertMessage = new.joined(separator: "\n") }
                     case .stage, .fraction, .warning: break
@@ -150,6 +154,12 @@ extension AppModel {
                 }
             }
         }
+    }
+
+    func dismissExtractionProblem(_ id: Job.ID) {
+        guard var result = boxes[id]?.row.job.extraction else { return }
+        result.problem = nil
+        command { [result] in await $0.setExtraction(id, result.folder == nil ? nil : result) }
     }
 
     /// The job that has this torrent already.
@@ -223,10 +233,14 @@ extension AppModel {
     }
 
     private func showInFinder(_ ids: [Job.ID]) {
-        let urls = jobs(ids).map { job in
-            job.status == .completed && job.finalPath != nil
-                ? URL(filePath: job.finalPath ?? "")
-                : URL(filePath: job.destinationDirectory, directoryHint: .isDirectory)
+        let urls = jobs(ids).flatMap { job -> [URL] in
+            guard job.status == .completed, let path = job.finalPath else {
+                return [URL(filePath: job.destinationDirectory, directoryHint: .isDirectory)]
+            }
+            let file = URL(filePath: path)
+            guard let folder = job.extraction?.folder, FileManager.default.fileExists(atPath: folder) else { return [file] }
+            // The archive may have been moved to the Trash once it was extracted.
+            return (FileManager.default.fileExists(atPath: path) ? [file] : []) + [URL(filePath: folder, directoryHint: .isDirectory)]
         }
         system.reveal(urls)
     }
@@ -443,9 +457,11 @@ extension AppModel {
 
     // MARK: Sample data
 
+    #if DEBUG
     func loadSampleData(_ count: Int) {
         guard let sample = services.sample else { return }
         let jobs = SampleData.jobs(count, directory: settings.downloadDirectory)
         Task { await sample.insert(jobs) }
     }
+    #endif
 }

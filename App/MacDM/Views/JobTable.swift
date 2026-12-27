@@ -55,6 +55,8 @@ struct JobTable: View {
 
     var body: some View {
         table
+            // Stripes behind "No Downloads" make it hard to read.
+            .alternatingRowBackgrounds(model.visible.isEmpty ? .disabled : .enabled)
             .controlSize(model.settings.compactRows ? .small : .regular)
             .focused($focused)
             .onChange(of: focused) { model.isTableFocused = focused }
@@ -98,32 +100,32 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.name), sortUsing: ColumnSort(column: .name)) { box in
                 NameCell(box: box, model: model)
             }
-            .width(min: 220, ideal: 300)
+            .width(min: 140, ideal: 200)
             .customizationID(SortColumn.name.rawValue)
             .disabledCustomizationBehavior(.visibility)
 
             TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { box in
                 TextCell(box: box) { Format.size($0) }
             }
-            .width(min: 70, ideal: 110)
+            .width(min: 142, ideal: 146)
             .customizationID(SortColumn.size.rawValue)
 
             TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { box in
                 ProgressCell(box: box)
             }
-            .width(min: 100, ideal: 170)
+            .width(min: 100, ideal: 104)
             .customizationID(SortColumn.progress.rawValue)
 
             TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { box in
                 SpeedCell(box: box)
             }
-            .width(min: 60, ideal: 90)
+            .width(min: 74, ideal: 76)
             .customizationID(SortColumn.speed.rawValue)
 
             TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { box in
                 TextCell(box: box) { Format.timeLeft($0.timeLeft) }
             }
-            .width(min: 60, ideal: 90)
+            .width(min: 86, ideal: 88)
             .customizationID(SortColumn.timeLeft.rawValue)
 
             TableColumn(TableColumnID.title(.connections), sortUsing: ColumnSort(column: .connections)) { box in
@@ -136,7 +138,7 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.added), sortUsing: ColumnSort(column: .added)) { box in
                 AddedCell(box: box)
             }
-            .width(min: 80, ideal: 120)
+            .width(min: 76, ideal: 78)
             .customizationID(SortColumn.added.rawValue)
 
             // A table takes ten columns; a group counts as one.

@@ -114,7 +114,7 @@ enum DownloadCommand {
     private static func showProgress(_ progress: JobProgress) {
         guard isatty(STDERR_FILENO) == 1 else { return }
         let percent = progress.fraction.map { "\(Int($0 * 100))%" } ?? "\(progress.received) bytes"
-        let speed = Int64(progress.bytesPerSecond).formatted(.byteCount(style: .file))
+        let speed = ByteCount.text(Int64(progress.bytesPerSecond))
         FileHandle.standardError.write(Data("\r\u{1B}[K\(percent)  \(speed)/s  \(progress.connectionsActive) connections".utf8))
     }
 

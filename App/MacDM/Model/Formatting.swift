@@ -4,7 +4,7 @@ import MacDMModels
 enum Format {
     static let none = "—"
 
-    static func bytes(_ count: Int64) -> String { count.formatted(.byteCount(style: .file)) }
+    static func bytes(_ count: Int64) -> String { ByteCount.text(count) }
 
     static func speed(_ bytesPerSecond: Double?) -> String {
         guard let bytesPerSecond, bytesPerSecond.isFinite, bytesPerSecond >= 0 else { return none }
@@ -45,7 +45,25 @@ enum Format {
         value > 0 ? String(localized: "High") : value < 0 ? String(localized: "Low") : String(localized: "Normal")
     }
 
-    static func added(_ date: Date) -> String { date.formatted(.relative(presentation: .named)) }
+    /// Short enough for a narrow column: "now", "10 sec ago", "5 min ago", "3 hr ago", then the date.
+    static func added(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let seconds = now.timeIntervalSince(date)
+        guard seconds >= 10 else { return String(localized: "now") }
+        // The clock moves in steps of ten seconds.
+        if seconds < 60 { return String(localized: "\(Int(seconds / 10) * 10) sec ago") }
+        if seconds < 3_600 { return String(localized: "\(Int(seconds / 60)) min ago") }
+        if seconds < 86_400 { return String(localized: "\(Int(seconds / 3_600)) hr ago") }
+        return calendar.isDate(date, equalTo: now, toGranularity: .year)
+            ? date.formatted(.dateTime.day().month(.abbreviated)) : date.formatted(date: .numeric, time: .omitted)
+    }
+
+    /// In a sentence: "2 minutes ago", "in 3 hours", "now".
+    static func relative(_ date: Date, now: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        formatter.dateTimeStyle = .named
+        return formatter.localizedString(for: abs(date.timeIntervalSince(now)) < 1 ? now : date, relativeTo: now)
+    }
 }
 
 /// Speed limits are entered in decimal units (spec/04 section 4).

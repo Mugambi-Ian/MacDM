@@ -77,9 +77,17 @@ struct JobRow: Identifiable, Equatable, Sendable {
             }
         case .processing: activity.stage?.label ?? String(localized: "Processing…")
         case .failed: job.lastError?.message
-        case .running, .completed: torrentNote
+        case .completed: extractionNote ?? torrentNote
+        case .running: torrentNote
         case .queued, .paused: nil
         }
+    }
+
+    private var extractionNote: String? {
+        guard let result = job.extraction else { return nil }
+        guard let folder = result.folder else { return result.problem }
+        let place = String(localized: "Extracted to “\((folder as NSString).lastPathComponent)”")
+        return result.problem.map { "\(place). \($0)" } ?? place
     }
 
     private var torrentNote: String? {
@@ -111,6 +119,9 @@ struct JobRow: Identifiable, Equatable, Sendable {
     }
 
     var isError: Bool { job.status == .failed }
+    /// Complete, but the archive was not extracted, or not all of it.
+    var hasExtractionProblem: Bool { job.status == .completed && job.extraction?.problem != nil }
+    var wasNotExtracted: Bool { hasExtractionProblem && job.extraction?.folder == nil }
 }
 
 /// Lets a progress tick redraw one row's cells without rebuilding the whole table.

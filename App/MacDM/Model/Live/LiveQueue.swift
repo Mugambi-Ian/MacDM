@@ -139,5 +139,8 @@ actor LiveQueue: QueueFacade {
         guard let job = await controller.allJobs().first(where: { $0.id == id }) else { return AsyncStream { $0.finish() } }
         return stack.post.extract(job)
     }
+    nonisolated func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async {
+        await controller.setExtraction(id, result)
+    }
     nonisolated func probe(_ request: JobRequest) async throws -> ProbeResult { try await stack.engine.probe(request) }
 }

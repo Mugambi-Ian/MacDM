@@ -354,6 +354,7 @@ struct InspectorTests {
         #expect(inspector.pieceMap(cellLimit: 100) == nil)
         fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 100, total: 450,
                                                    segments: runs([(1, .complete), (4, .unassigned)]))))
+        fixture.model.handle(.summary(QueueSummary(running: 1)))
         #expect(inspector.pieceMap(cellLimit: 100)?.have == 1)
 
         var done = job
@@ -427,6 +428,7 @@ struct InspectorTests {
             _ = (inspector.files.roots, inspector.trackers.rows, inspector.peers.rows)
         } onChange: { redraws.add() }
         fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 100, total: 1_000)))
+        fixture.model.handle(.summary(QueueSummary(running: 1)))
         inspector.apply(TorrentProgress(jobID: job.id, phase: .downloading, peers: [peer(1, down: 9)]))
         #expect(redraws.count == 0)
     }
@@ -444,6 +446,7 @@ struct InspectorTests {
         inspector.apply(snapshot)
         fixture.model.handle(.progress(JobProgress(jobID: job.id, received: 100, total: 1_000,
                                                    segments: runs([(1, .complete), (9, .unassigned)]))))
+        fixture.model.handle(.summary(QueueSummary(running: 1)))
         var tabs: [AnyView] = InspectorTab.allCases.map { tab in
             AnyView(InspectorContent(inspector: inspector, tab: .constant(tab)))
         }
