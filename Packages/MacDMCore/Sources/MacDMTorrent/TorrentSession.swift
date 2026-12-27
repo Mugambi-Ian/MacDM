@@ -6,7 +6,7 @@ struct TorrentServices: Sendable {
     let time: TimeSource
     let files: TorrentFiles
     let budget: ConnectionBudget
-    let connector: any StreamConnecting
+    let dialer: PeerDialer
     let tracker: any TrackerAnnouncing
     /// Opens the listener if needed.
     let preparePort: @Sendable () async -> PortStatus

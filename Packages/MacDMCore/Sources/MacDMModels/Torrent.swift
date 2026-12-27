@@ -255,6 +255,8 @@ public struct TorrentProgress: Sendable, Equatable {
         public enum Transport: String, Sendable, CaseIterable { case tcp, utp }
         public var address: String
         public var transport: Transport
+        /// Obfuscated with RC4. Not a statement about privacy.
+        public var isEncrypted: Bool
         /// From the peer id.
         public var client: String
         /// 0...1.
@@ -266,7 +268,7 @@ public struct TorrentProgress: Sendable, Equatable {
         public var flags: Set<Flag>
         public init(address: String, transport: Transport = .tcp, client: String, progress: Double,
                     downloadBytesPerSecond: Double, uploadBytesPerSecond: Double, downloadedBytes: Int64 = 0,
-                    uploadedBytes: Int64 = 0, flags: Set<Flag>) {
+                    uploadedBytes: Int64 = 0, flags: Set<Flag>, isEncrypted: Bool = false) {
             self.address = address
             self.transport = transport
             self.client = client
@@ -276,6 +278,7 @@ public struct TorrentProgress: Sendable, Equatable {
             self.downloadedBytes = downloadedBytes
             self.uploadedBytes = uploadedBytes
             self.flags = flags
+            self.isEncrypted = isEncrypted
         }
     }
 
@@ -320,6 +323,18 @@ public struct TorrentProgress: Sendable, Equatable {
         self.peersFromExchange = peersFromExchange
         self.peers = peers
     }
+}
+
+/// `Settings.torrentEncryption` (spec/13 section 15.3).
+public enum TorrentEncryption: String, Codable, Sendable, CaseIterable {
+    /// Tried first; peers that cannot are met without it.
+    case prefer
+    /// Peers that cannot are not met.
+    case require
+    case off
+
+    /// Shown next to the setting.
+    public static let helpText = "Encryption hides torrent traffic from simple filtering. It does not make downloads anonymous."
 }
 
 /// Implemented by `TorrentClient` (MacDMTorrent).

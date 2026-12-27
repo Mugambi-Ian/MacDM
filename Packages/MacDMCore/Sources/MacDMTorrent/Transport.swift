@@ -9,6 +9,7 @@ import Network
 protocol ByteStream: AnyObject, Sendable {
     var remote: PeerAddress { get }
     var transport: TorrentProgress.PeerRow.Transport { get }
+    var isEncrypted: Bool { get }
     /// Calls back once: nil when connected, or why not.
     func open(_ completion: @escaping @Sendable ((any Error)?) -> Void)
     /// Between `minimum` and `maximum` bytes, or fewer at the end. `isAtEnd` with or without data.
@@ -18,6 +19,10 @@ protocol ByteStream: AnyObject, Sendable {
     /// No more writes; what was written is still delivered.
     func finishWriting()
     func close()
+}
+
+extension ByteStream {
+    var isEncrypted: Bool { false }
 }
 
 /// Makes outgoing connections. The one place to try several transports or to apply a proxy or a

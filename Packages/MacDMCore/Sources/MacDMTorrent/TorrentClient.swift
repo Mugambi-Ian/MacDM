@@ -62,7 +62,7 @@ public final class TorrentClient: TorrentDownloading {
     private let budget: ConnectionBudget
     private let globalDownload: TokenBucket
     private let globalUpload: TokenBucket
-    private let connector: any StreamConnecting
+    private let dialer: PeerDialer
     private let tracker: any TrackerAnnouncing
     private let state: Mutex<State>
     private let listener: PeerListener
@@ -79,13 +79,17 @@ public final class TorrentClient: TorrentDownloading {
         globalDownload = TokenBucket(time: time)
         globalUpload = TokenBucket(rate: settings.torrentUploadLimit, time: time)
         let networkQueue = DispatchQueue(label: "local.macdm.torrent.network")
-        connector = environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue)
+        let encryption: @Sendable () -> TorrentEncryption = { environment.settings().torrentEncryption }
+        dialer = PeerDialer(connector: environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue), time: time,
+                            encryption: encryption)
         tracker = environment.tracker ?? TrackerClient(session: environment.configureSession, policy: environment.network, time: time,
                                                        userAgent: settings.userAgent)
         state = Mutex(State(port: PortStatus(configured: Self.port(settings))))
         udp = UDPPort(policy: environment.network)
         let route = RouteBox()
-        listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue) { hash, stream, handshake in
+        listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue, encryption: encryption, torrents: {
+            route.client.withLock { $0.value }?.wireHashes ?? []
+        }) { hash, stream, handshake in
             route.client.withLock { $0.value }?.route(hash, stream, handshake) ?? false
         }
         route.client.withLock { $0.value = self }
@@ -249,7 +253,7 @@ public final class TorrentClient: TorrentDownloading {
     private func makeSession(_ job: Job, _ hash: InfoHash, _ resume: Bool, _ settings: Settings, _ limits: SessionLimits,
                              _ output: AsyncStream<JobEvent>.Continuation) -> TorrentSession {
         let services = TorrentServices(
-            time: time, files: files, budget: budget, connector: connector, tracker: tracker,
+            time: time, files: files, budget: budget, dialer: dialer, tracker: tracker,
             preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
@@ -276,6 +280,9 @@ public final class TorrentClient: TorrentDownloading {
             return true
         }
     }
+
+    /// Every torrent a peer may ask for.
+    private var wireHashes: [Digest20] { state.withLock { $0.entries.values.flatMap(\.session.infoHash.wireHashes) } }
 
     private func route(_ hash: Digest20, _ stream: any ByteStream, _ handshake: PeerHandshake) -> Bool {
         guard let session = state.withLock({ $0.entries.values.first { $0.session.infoHash.wireHashes.contains(hash) }?.session }) else { return false }

@@ -110,7 +110,8 @@ private func footprint() -> Int64 {
             // The listener takes 10 a second.
             await clock.advance(by: .seconds(1))
         }
-        for (name, bytes) in [("not a handshake", Data(repeating: 0x47, count: 68)), ("unknown torrent", ScriptedPeer.handshake(infoHash: Data(count: 20), peerID: Self.peerID))] {
+        // Anything else could be the start of an encryption handshake, which is given up at 628 bytes.
+        for (name, bytes) in [("not a handshake", Data(repeating: 0x47, count: 700)), ("unknown torrent", ScriptedPeer.handshake(infoHash: Data(count: 20), peerID: Self.peerID))] {
             let peer = ScriptedPeer.connect(toPort: port)
             try await peer.send(bytes)
             #expect(await peer.waitForClose(within: .seconds(10)), "\(name)")

@@ -19,7 +19,8 @@ final class Peer {
     let stream: any ByteStream
     let isIncoming: Bool
     var state: State
-    let since: Duration
+    /// When it reached its state, until it is ready.
+    var since: Duration
 
     var peerID: PeerID?
     var capabilities: PeerCapabilities = []
@@ -103,7 +104,7 @@ final class Peer {
             client: handshake?.client.flatMap { $0.isEmpty ? nil : $0 } ?? peerID?.clientName ?? "Unknown",
             progress: have.map { $0.count > 0 ? Double($0.setCount) / Double($0.count) : 0 } ?? 0,
             downloadBytesPerSecond: download.bytesPerSecond, uploadBytesPerSecond: upload.bytesPerSecond,
-            downloadedBytes: downloaded, uploadedBytes: uploaded, flags: flags)
+            downloadedBytes: downloaded, uploadedBytes: uploaded, flags: flags, isEncrypted: stream.isEncrypted)
     }
 }
 
