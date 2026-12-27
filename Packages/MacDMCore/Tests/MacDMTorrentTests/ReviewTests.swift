@@ -105,6 +105,21 @@ private extension TorrentSession {
     func waitingUploads(_ stream: PlayedStream) -> Int { peer(stream)?.uploads.count ?? 0 }
     func markInterested(_ stream: PlayedStream) { peer(stream)?.isInterested = true }
 
+    /// The best of them by far, once marked as snubbed. The other slot is given at random.
+    func isUnchokedInARegularSlot(_ best: PlayedStream, among all: [PlayedStream]) -> Bool {
+        for stream in all { peer(stream)?.isInterested = true }
+        guard let peer = peer(best) else { return false }
+        peer.isSnubbed = true
+        peer.upload.update(now: .seconds(1))
+        peer.upload.add(10_000_000)
+        peer.upload.update(now: .seconds(2))
+        guard peer.upload.bytesPerSecond > 0 else { return false }
+        return (1...20).allSatisfy { round in
+            rechoke(.seconds(1_000 + 40 * round))
+            return !peer.amChoking
+        }
+    }
+
     func pauseWhenFinishing() async {
         while phase != .finishing { await Task.yield() }
         await end(.pause)
@@ -187,6 +202,19 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
         first.say(ScriptedPeer.frame(3))
         await eventually { await !session.isInterested(first) }
         #expect(await !session.isUnchoked(second))
+        await client.client.shutDown()
+    }
+
+    /// A peer that did not deliver while we were downloading was out of the regular slots for as long as
+    /// we seeded: nothing ever took the mark off again.
+    @Test func whoWasSlowToGiveMayStillReceive() async throws {
+        let fixture = TorrentFixture.single("slots", size: 100_000, trackers: nowhere)
+        let client = try TestClient(clock: ManualClock(), { $0.torrentUploadSlots = 2 }) { $0.tracker = FakeTracker.peers { [] } }
+        let (job, _) = try await client.seed(fixture)
+        let session = try #require(client.client.session(job.id))
+        let peers = (2...5).map { PlayedStream($0) }
+        for peer in peers { await session.connect(peer, fixture) }
+        #expect(await session.isUnchokedInARegularSlot(peers[0], among: peers))
         await client.client.shutDown()
     }
 

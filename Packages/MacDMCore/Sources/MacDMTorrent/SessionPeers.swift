@@ -589,7 +589,9 @@ extension TorrentSession {
     func rechoke(_ now: Duration, isScheduled: Bool = true) {
         if isScheduled { nextChoke = now + Choker.interval }
         let interested = peers.values.filter { $0.isReady && $0.isInterested && !($0.isSeed) }.map {
-            Choker.Candidate(id: $0.id, rate: isComplete ? $0.upload.bytesPerSecond : $0.download.bytesPerSecond, isSnubbed: $0.isSnubbed)
+            Choker.Candidate(id: $0.id, rate: isComplete ? $0.upload.bytesPerSecond : $0.download.bytesPerSecond,
+                             // Of no meaning once nothing is expected from anybody.
+                             isSnubbed: !isComplete && $0.isSnubbed)
         }
         let chosen = choker.choose(interested, slots: limits.uploadSlots, now: now)
         for peer in peers.values where peer.isReady {
