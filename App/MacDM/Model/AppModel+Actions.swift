@@ -1,0 +1,367 @@
+import Foundation
+import MacDMModels
+
+/// A pending confirmation before removing downloads.
+struct Removal: Identifiable, Equatable {
+    let id = UUID()
+    var ids: [Job.ID]
+    /// Unfinished for "Remove"; completed with a file for "Remove and Delete File".
+    var affected: [Job]
+}
+
+/// A small sheet asking for one value.
+struct Prompt: Identifiable, Equatable {
+    enum Kind: Equatable { case updateLink, addMirror, speedLimit }
+    let id = UUID()
+    var kind: Kind
+    var ids: [Job.ID]
+}
+
+/// What the Add sheet opens with.
+struct AddRequest: Identifiable, Equatable {
+    let id = UUID()
+    var urls: [URL] = []
+    var origin: JobOrigin = .manual
+    var category: Category?
+}
+
+extension AppModel {
+    // MARK: Adding
+
+    func showAddSheet(urls: [URL] = [], origin: JobOrigin = .manual, category: Category? = nil) {
+        detailsID = nil
+        addRequest = AddRequest(urls: urls, origin: origin, category: category)
+    }
+
+    func addFromClipboard() {
+        showAddSheet(urls: URLExtraction.urls(in: system.pasteboardText() ?? ""), origin: .clipboard)
+    }
+
+    /// Drop, paste, Dock. `immediately` is the Option key.
+    func receive(_ urls: [URL], origin: JobOrigin, category: Category? = nil, immediately: Bool = false) {
+        guard !urls.isEmpty else { return }
+        if immediately {
+            let drafts = urls.map { JobDraft(url: $0, origin: origin, category: category) }
+            Task {
+                let outcomes = await queue.submit(drafts)
+                let existing = outcomes.compactMap { outcome -> Job.ID? in
+                    switch outcome {
+                    case .duplicate(let id), .duplicateCompleted(let id): id
+                    default: nil
+                    }
+                }
+                if !existing.isEmpty { show(Set(existing)) }
+            }
+        } else {
+            showAddSheet(urls: urls, origin: origin, category: category)
+        }
+    }
+
+    /// Selects jobs, leaving a filter or search that hides them.
+    func show(_ ids: Set<Job.ID>) {
+        searchText = ""
+        sidebar = .all
+        selection = ids
+    }
+
+    // MARK: Menu commands
+
+    func perform(_ action: JobAction, on ids: Set<Job.ID>) {
+        let targets = orderedIDs(ids)
+        let items = items(for: ids)
+        guard action.isEnabled(for: items) else { return }
+        let files = items.compactMap { $0.finalPath.map { URL(filePath: $0) } }
+        switch action {
+        case .open: open(files)
+        case .showInFinder: showInFinder(targets)
+        case .quickLook: quickLook(files)
+        case .resume: command { await $0.resume(targets) }
+        case .pause: command { await $0.pause(targets) }
+        case .startNow: command { await $0.startNow(targets) }
+        case .retry:
+            let failed = items.filter { $0.status == .failed }.map(\.id)
+            command { await $0.resume(failed) }
+        case .getInfo: showDetails(targets[0])
+        case .copyLink:
+            system.copy(jobs(targets).compactMap { $0.primaryURL?.absoluteString }.joined(separator: "\n"))
+        case .copyPath:
+            system.copy(files.map { $0.path(percentEncoded: false) }.joined(separator: "\n"))
+        case .updateLink: prompt = Prompt(kind: .updateLink, ids: targets)
+        case .addMirror: prompt = Prompt(kind: .addMirror, ids: targets)
+        case .speedLimit: prompt = Prompt(kind: .speedLimit, ids: targets)
+        case .moveTop: move(targets, before: order.first { !ids.contains($0) })
+        case .moveBottom: move(targets, before: nil)
+        case .downloadAgain:
+            let again = items.filter { $0.status == .completed || $0.status == .failed }.map(\.id)
+            command { await $0.restart(again) }
+        case .remove: requestRemove(ids)
+        case .removeAndDelete:
+            let completed = items.filter { $0.finalPath != nil }.map(\.id)
+            fileRemoval = Removal(ids: completed, affected: jobs(completed))
+        case .connections, .priority, .category, .verify, .extract: break  // submenus and M3
+        }
+    }
+
+    private func command(_ work: @escaping @Sendable (any QueueFacade) async -> Void) {
+        let queue = queue
+        Task { await work(queue) }
+    }
+
+    func pauseAll() { command { await $0.pauseAll() } }
+    func resumeAll() { command { await $0.resumeAll() } }
+
+    /// Toolbar: the selection, or everything when nothing is selected.
+    func toolbarPause() {
+        if selection.isEmpty { pauseAll() } else { perform(.pause, on: selection) }
+    }
+
+    func toolbarResume() {
+        if selection.isEmpty { resumeAll() } else { perform(.resume, on: selection) }
+    }
+
+    // MARK: Open and look
+
+    /// Double-click and Return.
+    func activate(_ ids: Set<Job.ID>) {
+        guard ids.count == 1, let id = ids.first, let job = boxes[id]?.row.job else {
+            let files = items(for: ids).compactMap { $0.finalPath.map { URL(filePath: $0) } }
+            open(files)
+            return
+        }
+        if job.status == .completed, let path = job.finalPath {
+            open([URL(filePath: path)])
+        } else {
+            showDetails(id)
+        }
+    }
+
+    /// Space.
+    func preview(_ ids: Set<Job.ID>) {
+        let items = items(for: ids)
+        let files = items.compactMap { $0.finalPath.map { URL(filePath: $0) } }
+        if !files.isEmpty {
+            quickLook(files)
+        } else if items.count == 1 {
+            showDetails(items[0].id)
+        }
+    }
+
+    private func open(_ files: [URL]) {
+        for file in files {
+            if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
+                system.open(file)
+            } else {
+                alertMessage = String(localized: "“\(file.lastPathComponent)” can't be found. It may have been moved or deleted.")
+            }
+        }
+    }
+
+    private func quickLook(_ files: [URL]) {
+        quickLookURLs = files
+        quickLookURL = quickLookURL == nil ? files.first : nil
+    }
+
+    private func showInFinder(_ ids: [Job.ID]) {
+        let urls = jobs(ids).map { job in
+            job.status == .completed && job.finalPath != nil
+                ? URL(filePath: job.finalPath ?? "")
+                : URL(filePath: job.destinationDirectory, directoryHint: .isDirectory)
+        }
+        system.reveal(urls)
+    }
+
+    func showDetails(_ id: Job.ID) {
+        selection = [id]
+        detailsAnchoredToRow = visibleRowIDs.contains(id) && visible.contains { $0.id == id }
+        detailsID = id
+    }
+
+    // MARK: Remove
+
+    /// Completed downloads leave the list at once; unfinished ones ask first.
+    func requestRemove(_ ids: Set<Job.ID>) {
+        let targets = orderedIDs(ids)
+        let unfinished = jobs(targets).filter { $0.status != .completed }
+        if unfinished.isEmpty {
+            removeFromList(targets)
+        } else {
+            removal = Removal(ids: targets, affected: unfinished)
+        }
+    }
+
+    func confirmRemove(_ removal: Removal, keepPartFiles: Bool) {
+        let unfinished = removal.affected.map(\.id)
+        let finished = removal.ids.filter { !unfinished.contains($0) }
+        self.removal = nil
+        command { await $0.remove(unfinished, partFile: keepPartFiles ? .keep : .delete) }
+        if !finished.isEmpty { removeFromList(finished) }
+    }
+
+    func confirmRemoveAndDelete(_ removal: Removal) async {
+        fileRemoval = nil
+        let files = removal.affected.compactMap { $0.finalPath.map { URL(filePath: $0) } }
+        let failed = await system.recycle(files)
+        let kept = Set(failed.map { $0.path(percentEncoded: false) })
+        let gone = removal.affected.filter { !kept.contains($0.finalPath ?? "") }.map(\.id)
+        await queue.remove(gone, partFile: .delete)
+        if let first = failed.first {
+            alertMessage = String(localized: "“\(first.lastPathComponent)” could not be moved to the Trash. It is still in your list.")
+        }
+    }
+
+    private func removeFromList(_ ids: [Job.ID]) {
+        let removed = jobs(ids)
+        guard !removed.isEmpty else { return }
+        registerUndo(String(localized: "Remove")) { model in model.restore(removed) }
+        command { await $0.remove(ids, partFile: .keep) }
+    }
+
+    private func restore(_ removed: [Job]) {
+        registerUndo(String(localized: "Remove")) { model in model.removeAgain(removed) }
+        command { await $0.insert(removed) }
+    }
+
+    private func removeAgain(_ removed: [Job]) {
+        registerUndo(String(localized: "Remove")) { model in model.restore(removed) }
+        let ids = removed.map(\.id)
+        command { await $0.remove(ids, partFile: .keep) }
+    }
+
+    // MARK: Priority, category, order
+
+    func setPriority(_ ids: Set<Job.ID>, _ priority: Int) {
+        let old = items(for: ids).map { ($0.id, $0.priority) }.filter { $0.1 != priority }
+        guard !old.isEmpty else { return }
+        applyPriorities(old.map { ($0.0, priority) }, undo: old)
+    }
+
+    private func applyPriorities(_ new: [(Job.ID, Int)], undo old: [(Job.ID, Int)]) {
+        registerUndo(String(localized: "Priority Change")) { model in model.applyPriorities(old, undo: new) }
+        command { queue in
+            for (priority, group) in Dictionary(grouping: new, by: \.1) {
+                await queue.setPriority(group.map(\.0), priority)
+            }
+        }
+    }
+
+    /// nil: automatic.
+    func setCategory(_ ids: Set<Job.ID>, _ category: Category?) {
+        let old = items(for: ids).map { ($0.id, $0.autoCategory ? nil : Optional($0.category)) }
+        guard !old.isEmpty else { return }
+        applyCategories(old.map { ($0.0, category) }, undo: old)
+    }
+
+    private func applyCategories(_ new: [(Job.ID, Category?)], undo old: [(Job.ID, Category?)]) {
+        registerUndo(String(localized: "Category Change")) { model in model.applyCategories(old, undo: new) }
+        command { queue in
+            for (id, category) in new { await queue.update(id, .category(category)) }
+        }
+    }
+
+    /// Moves jobs in the manual queue order; nil means the end.
+    func move(_ ids: [Job.ID], before target: Job.ID?) {
+        guard !ids.isEmpty, target.map({ !ids.contains($0) }) ?? true else { return }
+        rebuild()
+        applyMoves([(ids, target)], undo: restoringMoves(for: Set(ids)))
+    }
+
+    /// Moves that put the given jobs back where they are now, one at a time from the last.
+    private func restoringMoves(for ids: Set<Job.ID>) -> [([Job.ID], Job.ID?)] {
+        order.indices.reversed().compactMap { index in
+            guard ids.contains(order[index]) else { return nil }
+            return ([order[index]], index + 1 < order.count ? order[index + 1] : nil)
+        }
+    }
+
+    private func applyMoves(_ moves: [([Job.ID], Job.ID?)], undo: [([Job.ID], Job.ID?)]) {
+        registerUndo(String(localized: "Reorder")) { model in model.applyMoves(undo, undo: moves) }
+        command { queue in
+            for (ids, target) in moves { await queue.move(ids, before: target) }
+        }
+    }
+
+    /// A row drop at `index` of the visible list, only meaningful in queue order.
+    func drop(_ ids: [Job.ID], at index: Int) {
+        guard sort.column == nil else { return }
+        let moving = Set(ids)
+        let target = visible.dropFirst(max(0, index)).first { !moving.contains($0.id) }?.id
+        // Past the last visible row means just after it, which may not be the end of the whole queue.
+        let fallback = visible.last { !moving.contains($0.id) }.flatMap { last in
+            order.drop { $0 != last.id }.dropFirst().first { !moving.contains($0) }
+        }
+        move(orderedIDs(moving), before: target ?? fallback)
+    }
+
+    private func registerUndo(_ name: String, _ handler: @escaping @MainActor (AppModel) -> Void) {
+        guard let undoManager else { return }
+        undoManager.beginUndoGrouping()
+        undoManager.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { handler(model) }
+        }
+        undoManager.setActionName(name)
+        undoManager.endUndoGrouping()
+    }
+
+    // MARK: Edits from the popover and prompts
+
+    func update(_ id: Job.ID, _ change: JobEdit) {
+        command { await $0.update(id, change) }
+    }
+
+    func update(_ ids: [Job.ID], _ change: JobEdit) {
+        command { queue in
+            for id in ids { await queue.update(id, change) }
+        }
+    }
+
+    func updateLink(_ id: Job.ID, _ url: URL) async {
+        do {
+            try await queue.updateLink(id, newURL: url)
+        } catch let error as EngineError {
+            alertMessage = error.message()
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    func addMirror(_ id: Job.ID, _ url: URL) {
+        guard let job = boxes[id]?.row.job else { return }
+        let mirrors = job.sources.dropFirst().map(\.url)
+        guard url != job.primaryURL, !mirrors.contains(url) else { return }
+        update(id, .mirrors(mirrors + [url]))
+    }
+
+    // MARK: Settings
+
+    func updateSettings(_ change: (inout Settings) -> Void) {
+        change(&settings)
+        let value = settings
+        let store = services.settings
+        command { queue in
+            await store.save(value)
+            await queue.settingsDidChange()
+        }
+    }
+
+    func toggleLimit() {
+        updateSettings { settings in
+            settings.limitEnabled.toggle()
+            if settings.limitEnabled && settings.globalLimit <= 0 { settings.globalLimit = 1_000_000 }
+        }
+    }
+
+    func setGlobalLimit(_ limit: Int64?) {
+        updateSettings { settings in
+            settings.limitEnabled = limit != nil
+            if let limit { settings.globalLimit = limit }
+        }
+    }
+
+    // MARK: Sample data
+
+    func loadSampleData(_ count: Int) {
+        guard let sample = services.sample else { return }
+        let jobs = SampleData.jobs(count, directory: settings.downloadDirectory)
+        Task { await sample.insert(jobs) }
+    }
+}

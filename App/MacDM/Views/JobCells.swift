@@ -1,0 +1,125 @@
+import MacDMModels
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct NameCell: View {
+    let box: RowBox
+    let model: AppModel
+
+    var body: some View {
+        let row = box.row
+        let compact = model.settings.compactRows
+        HStack(spacing: 6) {
+            Image(nsImage: FileIcon.icon(forName: row.job.name))
+                .resizable()
+                .frame(width: 16, height: 16)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.job.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(row.job.name)
+                if let note = row.statusNote, !compact || row.isError {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(row.isError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                        .help(note)
+                }
+            }
+        }
+        .controlSize(compact ? .small : .regular)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(row.statusNote.map { "\(row.job.name), \($0)" } ?? row.job.name)
+        .accessibilityIdentifier("row.name")
+        .onAppear { model.visibleRowIDs.insert(box.id) }
+        .onDisappear { model.visibleRowIDs.remove(box.id) }
+        .popover(isPresented: Binding(
+            get: { model.detailsID == box.id && model.detailsAnchoredToRow },
+            set: { if !$0 && model.detailsID == box.id { model.detailsID = nil } }
+        ), arrowEdge: .bottom) {
+            DetailsView(model: model, box: box)
+        }
+    }
+}
+
+/// System icons by extension, looked up once each.
+@MainActor
+enum FileIcon {
+    private static var cache: [String: NSImage] = [:]
+
+    static func icon(forName name: String) -> NSImage {
+        let pathExtension = (name as NSString).pathExtension.lowercased()
+        if let icon = cache[pathExtension] { return icon }
+        let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: pathExtension) ?? .data)
+        if cache.count < 500 { cache[pathExtension] = icon }
+        return icon
+    }
+}
+
+struct TextCell: View {
+    let box: RowBox
+    let text: (JobRow) -> String
+
+    var body: some View {
+        let value = text(box.row)
+        Text(value)
+            .monospacedDigit()
+            .lineLimit(1)
+            .accessibilityLabel(value == Format.none ? String(localized: "Not available") : value)
+    }
+}
+
+struct AddedCell: View {
+    let box: RowBox
+
+    var body: some View {
+        let date = box.row.job.createdAt
+        Text(Format.added(date))
+            .lineLimit(1)
+            .help(date.formatted(date: .long, time: .shortened))
+    }
+}
+
+struct ProgressCell: View {
+    let box: RowBox
+
+    var body: some View {
+        let row = box.row
+        switch row.job.status {
+        case .completed: status(String(localized: "Completed"))
+        case .failed: status(String(localized: "Failed")).foregroundStyle(.red)
+        case .queued: status(String(localized: "Queued"))
+        case .waiting: status(String(localized: "Waiting"))
+        case .paused where row.received == 0: status(String(localized: "Paused"))
+        case .paused: bar(row, label: String(localized: "Paused")).tint(.secondary)
+        case .running: bar(row, label: String(localized: "Progress"))
+        case .processing:
+            bar(row.activity.stageFraction, label: String(localized: "Processing"))
+        }
+    }
+
+    private func status(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).lineLimit(1)
+    }
+
+    private func bar(_ row: JobRow, label: String) -> some View {
+        bar(row.fraction, label: label)
+    }
+
+    private func bar(_ fraction: Double?, label: String) -> some View {
+        HStack(spacing: 6) {
+            ProgressView(value: fraction)
+                .progressViewStyle(.linear)
+            Text(fraction.map(Format.percent) ?? Format.none)
+                .monospacedDigit()
+                .frame(width: 38, alignment: .trailing)
+        }
+        // VoiceOver reads it as a progress indicator with a percentage.
+        .accessibilityRepresentation {
+            ProgressView(value: fraction ?? 0)
+                .accessibilityLabel(label)
+                .accessibilityValue(fraction.map(Format.percent) ?? String(localized: "Unknown"))
+        }
+    }
+}

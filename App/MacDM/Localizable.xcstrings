@@ -1,0 +1,676 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ complete in %lld segments" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ complete in %2$lld segments"
+          }
+        }
+      }
+    },
+    "%@ free" : {
+
+    },
+    "%@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ of %2$@"
+          }
+        }
+      }
+    },
+    "%@ of %@ (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ of %2$@ (%3$@)"
+          }
+        }
+      }
+    },
+    "%@ – %@ from %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ – %2$@ from %3$@"
+          }
+        }
+      }
+    },
+    "%@/s" : {
+
+    },
+    "%lld active — %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld active — %2$@"
+          }
+        }
+      }
+    },
+    "%lld connections" : {
+
+    },
+    "%lld connections (adaptive, up to %lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld connections (adaptive, up to %2$lld)"
+          }
+        }
+      }
+    },
+    "%lld downloads are in progress. They will resume when you open MacDM again." : {
+
+    },
+    "%lld downloads cannot be resumed and will restart." : {
+
+    },
+    "%lld links" : {
+
+    },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "1 download cannot be resumed and will restart." : {
+
+    },
+    "1 download is in progress. It will resume when you open MacDM again." : {
+
+    },
+    "A SHA-256 has 64 hexadecimal characters." : {
+
+    },
+    "Active" : {
+
+    },
+    "Adaptive" : {
+
+    },
+    "Add" : {
+
+    },
+    "Add Header" : {
+
+    },
+    "Add Mirror" : {
+
+    },
+    "Add Mirror…" : {
+
+    },
+    "Add from Clipboard" : {
+
+    },
+    "Added" : {
+
+    },
+    "Advanced" : {
+
+    },
+    "All" : {
+
+    },
+    "All, Active, Queued, Completed, Failed" : {
+
+    },
+    "Already downloaded." : {
+
+    },
+    "Already in your list." : {
+
+    },
+    "Apps" : {
+
+    },
+    "Archives" : {
+
+    },
+    "Authorization header" : {
+
+    },
+    "Automatic" : {
+
+    },
+    "Automatic (%@)" : {
+
+    },
+    "Browser Set-up" : {
+
+    },
+    "Browser capture is not available in this version. Copy a link in your browser, then choose Add from Clipboard, or drag the link to the MacDM window or Dock icon." : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Categories" : {
+
+    },
+    "Category" : {
+
+    },
+    "Category Change" : {
+
+    },
+    "Checking the link…" : {
+
+    },
+    "Choose…" : {
+
+    },
+    "Columns" : {
+
+    },
+    "Completed" : {
+
+    },
+    "Connections" : {
+
+    },
+    "Continued from Hyper Download Manager. Not independently verified." : {
+
+    },
+    "Cookie" : {
+
+    },
+    "Copy File Path" : {
+
+    },
+    "Copy Link" : {
+
+    },
+    "Created" : {
+
+    },
+    "Custom…" : {
+
+    },
+    "Date Added" : {
+
+    },
+    "Debug" : {
+
+    },
+    "Default" : {
+
+    },
+    "Documents" : {
+
+    },
+    "Don't ask again" : {
+
+    },
+    "Download" : {
+
+    },
+    "Download Again" : {
+
+    },
+    "Downloading" : {
+
+    },
+    "Downloads" : {
+
+    },
+    "Downloads pause at %@" : {
+
+    },
+    "Downloads resume at %@" : {
+
+    },
+    "Extract" : {
+
+    },
+    "Failed" : {
+
+    },
+    "Failing, will retry" : {
+
+    },
+    "Find" : {
+
+    },
+    "From the server" : {
+
+    },
+    "Get Info" : {
+
+    },
+    "Header name" : {
+
+    },
+    "Header value" : {
+
+    },
+    "Headers" : {
+
+    },
+    "Hide" : {
+
+    },
+    "High" : {
+
+    },
+    "Host" : {
+
+    },
+    "ID" : {
+
+    },
+    "Images" : {
+
+    },
+    "Import from HyperDM…" : {
+
+    },
+    "Integrity" : {
+
+    },
+    "Keep partial files" : {
+
+    },
+    "Keyboard Shortcuts" : {
+
+    },
+    "Library" : {
+
+    },
+    "Limit Speed" : {
+
+    },
+    "Limit the download speed. Hold for more choices." : {
+
+    },
+    "Link" : {
+
+    },
+    "Links" : {
+
+    },
+    "Links, one per line" : {
+
+    },
+    "Load Sample Data" : {
+
+    },
+    "Location" : {
+
+    },
+    "Low" : {
+
+    },
+    "MB/s" : {
+
+    },
+    "MacDM" : {
+
+    },
+    "MacDM Help" : {
+
+    },
+    "Messages" : {
+
+    },
+    "Mirror" : {
+
+    },
+    "Mirrors of the first" : {
+
+    },
+    "Move %lld files to the Trash and remove them from the list?" : {
+
+    },
+    "Move to Bottom" : {
+
+    },
+    "Move to Top" : {
+
+    },
+    "Move to Top or Bottom" : {
+
+    },
+    "Move to Trash" : {
+
+    },
+    "Move “%@” to the Trash and remove it from the list?" : {
+
+    },
+    "Music" : {
+
+    },
+    "Name" : {
+
+    },
+    "New Download" : {
+
+    },
+    "New Download…" : {
+
+    },
+    "No Downloads" : {
+
+    },
+    "No Limit" : {
+
+    },
+    "No SHA-256 provided" : {
+
+    },
+    "No active downloads" : {
+
+    },
+    "None" : {
+
+    },
+    "Normal" : {
+
+    },
+    "Not available" : {
+
+    },
+    "Not checked" : {
+
+    },
+    "Not verified" : {
+
+    },
+    "Not verified yet" : {
+
+    },
+    "Not web links: %@" : {
+
+    },
+    "Not working" : {
+
+    },
+    "Nothing Failed" : {
+
+    },
+    "OK" : {
+
+    },
+    "Off" : {
+
+    },
+    "On" : {
+
+    },
+    "Open" : {
+
+    },
+    "Other" : {
+
+    },
+    "Partial files will be deleted." : {
+
+    },
+    "Password" : {
+
+    },
+    "Paste a link, drag one here, or click +" : {
+
+    },
+    "Pause" : {
+
+    },
+    "Pause All" : {
+
+    },
+    "Pause the selected downloads, or all of them" : {
+
+    },
+    "Paused" : {
+
+    },
+    "Priority" : {
+
+    },
+    "Priority Change" : {
+
+    },
+    "Processing" : {
+
+    },
+    "Processing…" : {
+
+    },
+    "Progress" : {
+
+    },
+    "Queue Order" : {
+
+    },
+    "Queued" : {
+
+    },
+    "Quick Look" : {
+
+    },
+    "Quit" : {
+
+    },
+    "Raw header instead" : {
+
+    },
+    "Recent" : {
+
+    },
+    "Referer" : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove %lld downloads?" : {
+
+    },
+    "Remove 1 download?" : {
+
+    },
+    "Remove Header" : {
+
+    },
+    "Remove and Delete File" : {
+
+    },
+    "Remove and Delete File…" : {
+
+    },
+    "Reorder" : {
+
+    },
+    "Resume" : {
+
+    },
+    "Resume All" : {
+
+    },
+    "Resume not supported" : {
+
+    },
+    "Resume supported" : {
+
+    },
+    "Resume the selected downloads, or all of them" : {
+
+    },
+    "Retry" : {
+
+    },
+    "SHA-256" : {
+
+    },
+    "Save to" : {
+
+    },
+    "Search" : {
+
+    },
+    "Seconds ago" : {
+
+    },
+    "Segment map" : {
+
+    },
+    "Separate downloads" : {
+
+    },
+    "Set Speed Limit" : {
+
+    },
+    "Settings" : {
+
+    },
+    "Settings are not available yet." : {
+
+    },
+    "Show" : {
+
+    },
+    "Show in Finder" : {
+
+    },
+    "Show or Hide Sidebar" : {
+
+    },
+    "Size" : {
+
+    },
+    "Sort By" : {
+
+    },
+    "Sources" : {
+
+    },
+    "Speed" : {
+
+    },
+    "Speed Limit" : {
+
+    },
+    "Speed limit" : {
+
+    },
+    "Speed over the last minute" : {
+
+    },
+    "Start Now" : {
+
+    },
+    "Start immediately" : {
+
+    },
+    "Started" : {
+
+    },
+    "The download list could not be loaded. %@" : {
+
+    },
+    "The partial file will be deleted." : {
+
+    },
+    "This server does not support resume. Pausing will restart the download." : {
+
+    },
+    "Time Left" : {
+
+    },
+    "Treat extra lines as" : {
+
+    },
+    "Unit" : {
+
+    },
+    "Unknown" : {
+
+    },
+    "Unknown size" : {
+
+    },
+    "Update Link" : {
+
+    },
+    "Update Link…" : {
+
+    },
+    "User name" : {
+
+    },
+    "User-Agent" : {
+
+    },
+    "Value" : {
+
+    },
+    "Verification failed" : {
+
+    },
+    "Verified" : {
+
+    },
+    "Verify Checksum…" : {
+
+    },
+    "Video" : {
+
+    },
+    "Waiting" : {
+
+    },
+    "Waiting for an unrestricted network" : {
+
+    },
+    "Waiting for disk space" : {
+
+    },
+    "Waiting for network" : {
+
+    },
+    "Waiting for schedule" : {
+
+    },
+    "Waiting for the other parts" : {
+
+    },
+    "Working" : {
+
+    },
+    "You can get files back from the Trash." : {
+
+    },
+    "limited to %@" : {
+
+    },
+    "not set" : {
+
+    },
+    "set" : {
+
+    },
+    "“%@” can't be found. It may have been moved or deleted." : {
+
+    },
+    "“%@” could not be moved to the Trash. It is still in your list." : {
+
+    }
+  },
+  "version" : "1.0"
+}

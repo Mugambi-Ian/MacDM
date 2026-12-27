@@ -1,0 +1,47 @@
+import MacDMModels
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct Sidebar: View {
+    let model: AppModel
+
+    var body: some View {
+        List(selection: Binding<SidebarItem?>(get: { model.sidebar }, set: { if let item = $0 { model.sidebar = item } })) {
+            Section("Library") {
+                ForEach(SidebarItem.library, id: \.self) { item in
+                    row(item)
+                }
+            }
+            Section("Categories") {
+                ForEach(Category.allCases, id: \.self) { category in
+                    row(.category(category))
+                        .onDrop(of: LinkInput.dropTypes, isTargeted: nil) { providers in
+                            drop(providers, into: category)
+                        }
+                }
+            }
+            // Feeds (spec/10): a `Section("Feeds")` with one row per feed goes here.
+        }
+        .listStyle(.sidebar)
+        .accessibilityIdentifier("sidebar")
+    }
+
+    private func row(_ item: SidebarItem) -> some View {
+        Label(item.title, systemImage: item.symbol)
+            .badge(model.badges[item] ?? 0)
+            .tag(item)
+            .accessibilityIdentifier("sidebar.\(item.rawValue)")
+    }
+
+    private func drop(_ providers: [NSItemProvider], into category: Category) -> Bool {
+        guard !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.macdmJob.identifier) }) else {
+            return false
+        }
+        let immediately = NSEvent.modifierFlags.contains(.option)
+        Task {
+            let urls = await LinkInput.urls(from: providers)
+            model.receive(urls, origin: .dragDrop, category: category, immediately: immediately)
+        }
+        return true
+    }
+}
