@@ -121,12 +121,15 @@ struct Rig {
     let conditions: FakeConditions
     let sleep = FakeSleep()
     let resume = MemoryResumeStore()
+    let torrents = FakeTorrents()
+    let torrentFiles = FakeTorrentFiles()
+    let jobs: MemoryJobStore
     let settings: MemorySettingsStore
     let time: TestTime
     let queue: QueueController
 
     init(at start: String = "2027-01-04T12:00:00Z", zone: TimeZone = utc, network: NetworkState = NetworkState(),
-         _ configure: (inout Settings) -> Void = { _ in }) async throws {
+         jobs saved: [Job] = [], _ configure: (inout Settings) -> Void = { _ in }) async throws {
         var value = Settings()
         value.downloadDirectory = Self.folder
         configure(&value)
@@ -134,10 +137,12 @@ struct Rig {
         conditions = FakeConditions(network: network)
         let time = TestTime(clock: clock, start: date(start), zone: zone)
         self.time = time
+        jobs = MemoryJobStore(saved)
         queue = QueueController(
-            engine: engine, media: media, post: post, jobs: MemoryJobStore(), resume: resume,
+            engine: engine, media: media, post: post, jobs: jobs, resume: resume,
             secrets: MemorySecretStore(), settings: settings, system: conditions, clock: clock,
-            environment: QueueEnvironment(now: { time.now }, calendar: { time.calendar }, sleep: sleep))
+            environment: QueueEnvironment(now: { time.now }, calendar: { time.calendar }, sleep: sleep),
+            torrents: torrents, torrentFiles: torrentFiles)
         try await queue.start()
     }
 

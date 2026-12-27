@@ -78,6 +78,7 @@ extension QueueController {
     private func summaryCooldownEnded() {
         summaryCooldown = nil
         if summaryIsStale { summaryChanged() }
+        if pushedTorrentShare != nil { applyEngineSettings() }
     }
 
     func makeSummary() -> QueueSummary {
@@ -98,6 +99,11 @@ extension QueueController {
             case .paused, .processing, .completed, .failed: break
             }
         }
+        for activity in activities.values {
+            guard let torrent = activity.torrent else { continue }
+            summary.uploadBytesPerSecond += torrent.uploadBytesPerSecond
+        }
+        summary.seeding = seeds.count
         if total > 0 { summary.aggregateFraction = received / total }
         summary.nextScheduleChange = currentTimetable().nextChange
         return summary

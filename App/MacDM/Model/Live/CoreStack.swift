@@ -5,6 +5,7 @@ import MacDMModels
 import MacDMPost
 import MacDMQueue
 import MacDMStore
+import MacDMTorrent
 import Synchronization
 
 /// The settings as last loaded. The engine and post-processor ask for them synchronously, which the
@@ -38,14 +39,21 @@ struct CoreStack: Sendable {
     let hostProfiles: FileHostProfileStore
     let snapshot: SettingsSnapshot
     let engine: DownloadEngine
+    let torrents: TorrentClient
+    let torrentFiles: FileTorrentStore
+    let post: PostProcessor
+    let actions: any SystemActions
     let controller: QueueController
     let feeds: FeedController
 
     /// `feedConditions`: the live system events have one subscriber, so the feeds need their own.
-    /// `time` moves the queue and the feeds, not the engine's timeouts.
+    /// `time` moves the queue and the feeds, not the engine's timeouts. `torrentAccess` and
+    /// `trackerSession`, which adjusts the session for HTTP trackers, concern the torrent client.
     init(paths: AppPaths, secrets: any SecretStoring, actions: any SystemActions, prompts: any OwnerPrompting,
          conditions: any SystemConditions, feedConditions: (any SystemConditions)? = nil,
-         sessionFactory: SessionFactory = .live, time: StackTime = StackTime()) {
+         sessionFactory: SessionFactory = .live, time: StackTime = StackTime(),
+         torrentAccess: TorrentAccess = .thisMacOnly,
+         trackerSession: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
         self.paths = paths
         self.secrets = secrets
         jobs = FileJobStore(paths: paths)
@@ -58,12 +66,18 @@ struct CoreStack: Sendable {
             resumeStore: resume, secrets: secrets, hostProfiles: hostProfiles,
             settings: { EngineSettings(snapshot.value) }, sessionFactory: sessionFactory))
         let list = JobList()
-        let post = PostProcessor(environment: PostEnvironment(
+        self.actions = actions
+        torrents = TorrentClient(environment: TorrentEnvironment(
+            paths: paths, settings: { snapshot.value }, network: torrentAccess.policy, configureSession: trackerSession))
+        torrentFiles = FileTorrentStore(paths: paths)
+        post = PostProcessor(environment: PostEnvironment(
             paths: paths, settings: { snapshot.value }, resumeStore: resume, secrets: secrets,
             allJobs: { await list.all() }, system: actions, prompt: prompts, tools: ToolLocator()))
         controller = QueueController(
-            engine: engine, media: UnavailableMedia(), post: post, jobs: jobs, resume: resume, secrets: secrets,
-            settings: settings, system: conditions, clock: time.clock, now: time.now, calendar: time.calendar)
+            engine: engine, media: UnavailableMedia(),
+            post: TorrentPostProcessor(base: post, settings: { snapshot.value }, system: actions), jobs: jobs, resume: resume, secrets: secrets,
+            settings: settings, system: conditions, clock: time.clock, now: time.now, calendar: time.calendar,
+            torrents: torrents, torrentFiles: torrentFiles)
         list.set(controller)
         feeds = FeedController(environment: FeedEnvironment(
             paths: paths, settings: settings, queue: controller, system: feedConditions ?? conditions,

@@ -101,6 +101,13 @@ struct MenuBarContent: View {
             Text(StatusBar.activity(model.summary))
                 .font(.headline)
                 .monospacedDigit()
+            if let upload = StatusBar.upload(model.summary) {
+                Label(upload, systemImage: "arrow.up")
+                    .font(.callout)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("menuBar.upload")
+            }
             if model.summary.running > 0, let fraction = model.summary.aggregateFraction {
                 ProgressView(value: min(max(fraction, 0), 1))
                     .controlSize(.small)

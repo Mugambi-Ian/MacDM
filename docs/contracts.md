@@ -137,6 +137,20 @@ and are noted in `docs/contract-changes.md`.
 | Secrets.swift | protocol | `SecretStoring` |
 | Settings.swift | struct | `Settings` |
 | URLTools.swift | enum | `URLExtraction` |
+| Features.swift | enum | `Features` |
+| Search.swift | struct | `SearchSource` |
+| Torrent.swift | struct | `TorrentState` |
+| Torrent.swift | struct | `TorrentFile` |
+| Torrent.swift | enum | `SeedPolicy` |
+| Torrent.swift | enum | `SeedingState` |
+| Torrent.swift | enum | `TorrentInput` |
+| Torrent.swift | struct | `TorrentPreview` |
+| Torrent.swift | struct | `TorrentProgress` |
+| Torrent.swift | enum | `TorrentEncryption` |
+| Torrent.swift | protocol | `TorrentDownloading` (implemented by `TorrentClient`) |
+| Torrent.swift | protocol | `TorrentFileStoring` (implemented by `FileTorrentStore`) |
+| Torrent.swift | struct | `TorrentActivity` |
+| Torrent.swift | enum | `TorrentLink` (which links and files are torrents; `MacDMSearch` has a struct of the same name: qualify it where both are imported) |
 
 ## MacDMStore — WP2; `ToolLocator` built by the integrator
 
@@ -153,6 +167,7 @@ and are noted in `docs/contract-changes.md`.
 | Store.swift | enum | `SecretStores` |
 | Store.swift | class | `SingleInstanceLock` |
 | Store.swift | actor | `ToolLocator` (implements `ToolLocating`) |
+| FileTorrentStore.swift | class | `FileTorrentStore` (implements `TorrentFileStoring`) |
 
 ## MacDMEngine — WP1
 
@@ -178,6 +193,8 @@ and are noted in `docs/contract-changes.md`.
 | PostProcessor.swift | struct | `PostEnvironment` |
 | PostProcessor.swift | enum | `Checksum` |
 | PostProcessor.swift | actor | `AfterAllController` |
+| PostActions.swift | struct | `PostActions` |
+| WebhookSender.swift | enum | `WebhookAddress` |
 
 ## MacDMFeeds — WP24
 
@@ -189,6 +206,9 @@ and are noted in `docs/contract-changes.md`.
 | FeedController.swift | struct | `ParsedFeed` |
 | FeedController.swift | enum | `FeedError` |
 | FeedController.swift | enum | `FeedParser` |
+| FeedRules.swift | struct | `FeedFilter` |
+| SafeXML.swift | enum | `SafeXML` |
+| Syndication.swift | struct | `SyndicationFeed` |
 
 ## MacDMImport — WP3
 
@@ -226,12 +246,41 @@ and are noted in `docs/contract-changes.md`.
 | ClipboardRules.swift | struct | `ClipboardOffer` |
 | ClipboardRules.swift | struct | `ClipboardRules` |
 
-## MacDMQueue — WP4; `LiveSystemConditions` WP9, `keepAnyway` WP21
+## MacDMQueue — WP4; `LiveSystemConditions` WP9, `keepAnyway` WP21; torrents WP28
 
 | File | Kind | Name |
 |---|---|---|
-| QueueController.swift | actor | `QueueController` (implements `DraftAccepting`, `JobInserting`) |
+| QueueController.swift | actor | `QueueController` (implements `DraftAccepting`, `JobInserting`). Torrents: `inspectTorrent`, `fetchMetadata`, `forgetPreview`, `setSeeding`, `recheck`, `reannounce`, `torrentSnapshot` |
 | QueueController.swift | class | `LiveSystemConditions` |
+| TorrentPostProcessor.swift | struct | `TorrentPostProcessor` (implements `PostProcessing` around another one) |
+
+## MacDMTorrent — WP26, WP27, WP29
+
+| File | Kind | Name |
+|---|---|---|
+| PortForwarder.swift | struct | `PortForwardingStatus` |
+| TokenBucket.swift | protocol | `TransferLimiting` |
+| TorrentClient.swift | struct | `TorrentEnvironment` |
+| TorrentClient.swift | class | `TorrentClient` (implements `TorrentDownloading`) |
+| Transport.swift | struct | `NetworkPolicy` (`.live` is named only in the app's `TorrentAccess`) |
+
+## MacDMSearch — WP32
+
+| File | Kind | Name |
+|---|---|---|
+| ResultParser.swift | struct | `SourceCapabilities` |
+| SearchClient.swift | struct | `SearchReport` |
+| SearchClient.swift | enum | `TorrentPayload` |
+| SearchClient.swift | actor | `SearchClient` |
+| SearchError.swift | enum | `SearchError` |
+| SearchError.swift | struct | `SourceRef` |
+| SearchError.swift | struct | `SourceFailure` |
+| SearchResult.swift | struct | `TorrentLink` (not the enum of `MacDMModels`) |
+| SearchResult.swift | struct | `SearchResult` |
+| SearchResult.swift | enum | `SearchResults` |
+| SourceAddress.swift | enum | `SourceAddress` |
+| SourceFetcher.swift | struct | `SearchNetwork` |
+| SourceList.swift | struct | `SourceList` |
 
 ## MacDMTestSupport — implemented (WP0), tests only
 
@@ -247,3 +296,14 @@ and are noted in `docs/contract-changes.md`.
 | Support.swift | actor | `MemorySettingsStore` (implements `SettingsStoring`) |
 | Support.swift | actor | `MemoryHostProfileStore` (implements `HostProfileStoring`) |
 | Support.swift | class | `MemorySecretStore` (implements `SecretStoring`) |
+| Encryption.swift | class | `EncryptionReference` |
+| Encryption.swift | class | `WireTap` |
+| Routers.swift | class | `ScriptedGateway` |
+| Routers.swift | class | `ScriptedUPnPRouter` |
+| ScriptedSource.swift | class | `ScriptedSource` |
+| TorrentDiscovery.swift | class | `ScriptedNode` |
+| TorrentDiscovery.swift | class | `ScriptedMetadataPeer` |
+| Torrents.swift | class | `TorrentTracker` |
+| Torrents.swift | struct | `TorrentFixture` |
+| Torrents.swift | class | `ScriptedPeer` |
+| Torrents.swift | class | `ScriptedSeeder` |

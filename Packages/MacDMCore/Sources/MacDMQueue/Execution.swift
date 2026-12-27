@@ -17,8 +17,25 @@ final class Run {
         case cancel(deletePartFile: Bool)
     }
 
+    /// Who does the work.
+    enum Backend {
+        case http, media, torrent
+        /// The engine, fetching the `.torrent` file that a torrent job is still missing.
+        case torrentFile
+
+        init(_ job: Job?) {
+            self = switch job?.kind {
+            case .hls, .dash: .media
+            case .torrent: job?.torrent == nil ? .torrentFile : .torrent
+            case .http, nil: .http
+            }
+        }
+
+        var usesEngine: Bool { self == .http || self == .torrentFile }
+    }
+
     let id: Job.ID
-    let isMedia: Bool
+    let backend: Backend
     /// Wind-down of an earlier attempt that must finish first.
     let previous: Task<Void, Never>?
     var phase = Phase.preparing
@@ -26,10 +43,12 @@ final class Run {
     var pauseReason: PauseReason?
     var finished: FinishedDownload?
     var task: Task<Void, Never>?
+    /// `.progress` events so far.
+    var ticks = 0
 
-    init(id: Job.ID, isMedia: Bool, previous: Task<Void, Never>?) {
+    init(id: Job.ID, backend: Backend, previous: Task<Void, Never>?) {
         self.id = id
-        self.isMedia = isMedia
+        self.backend = backend
         self.previous = previous
     }
 }
@@ -42,7 +61,7 @@ extension QueueController {
 
     func launch(_ id: Job.ID) {
         guard let job = jobs[id] else { return }
-        let run = Run(id: id, isMedia: job.kind != .http, previous: teardowns.removeValue(forKey: id))
+        let run = Run(id: id, backend: Run.Backend(job), previous: teardowns.removeValue(forKey: id))
         runs[id] = run
         run.task = Task { await self.execute(run) }
     }
@@ -76,16 +95,26 @@ extension QueueController {
         case .downloading:
             switch stop {
             case .pause, .quit:
-                if run.isMedia { await media.pause(run.id) } else { await engine.pause(run.id) }
-            case .cancel(let deletePartFile):
-                if run.isMedia {
-                    await media.cancel(run.id, deleteWorkingFiles: deletePartFile)
-                } else {
-                    await engine.cancel(run.id, deletePartFile: deletePartFile)
+                switch run.backend {
+                case .http, .torrentFile: await engine.pause(run.id)
+                case .media: await media.pause(run.id)
+                case .torrent: await torrents?.pause(run.id)
                 }
+            case .cancel(let deletePartFile):
+                await cancel(run.id, run.backend, deletePartFile: deletePartFile)
                 // Nothing more is wanted from the stream, so do not depend on it ending.
                 run.task?.cancel()
             }
+        }
+    }
+
+    private func cancel(_ id: Job.ID, _ backend: Run.Backend, deletePartFile: Bool) async {
+        switch backend {
+        case .http: await engine.cancel(id, deletePartFile: deletePartFile)
+        // The `.torrent` file is not something the owner downloaded.
+        case .torrentFile: await engine.cancel(id, deletePartFile: true)
+        case .media: await media.cancel(id, deleteWorkingFiles: deletePartFile)
+        case .torrent: await torrents?.cancel(id, deleteFiles: deletePartFile)
         }
     }
 
@@ -96,17 +125,14 @@ extension QueueController {
         let run = runs[id]
         // A run that has reached the engine is cancelled by `halt`; everything else is cancelled below.
         let cancelledByRun = run?.phase == .starting || run?.phase == .downloading
-        let stopping = run.map { stopRun($0, .cancel(deletePartFile: deletePartFile)) }
+        let stopping = run.map { stopRun($0, .cancel(deletePartFile: deletePartFile)) } ?? stopSeed(id)
         let previous = stopping ?? teardowns[id]
         let task = Task {
             await previous?.value
             if !cancelledByRun {
-                if job.kind == .http {
-                    await engine.cancel(id, deletePartFile: deletePartFile)
-                } else if job.kind != .torrent {  // torrent not wired yet (WP28)
-                    await media.cancel(id, deleteWorkingFiles: deletePartFile)
-                }
+                await cancel(id, Run.Backend(job), deletePartFile: deletePartFile)
             }
+            self.deleteTorrentFiles(of: job)
             self.deleteLeftovers(of: id, deletePartFile: deletePartFile)
         }
         teardowns[id] = task
@@ -142,7 +168,7 @@ extension QueueController {
     /// Post-processing again for the part file of a checksum mismatch, this time without the
     /// expected hash, so that nothing is verified.
     func keep(_ id: Job.ID, partPath: String) {
-        let run = Run(id: id, isMedia: jobs[id]?.kind != .http, previous: teardowns.removeValue(forKey: id))
+        let run = Run(id: id, backend: Run.Backend(jobs[id]), previous: teardowns.removeValue(forKey: id))
         run.phase = .processing
         runs[id] = run
         change(id) { $0.lastError = nil }
@@ -159,12 +185,20 @@ extension QueueController {
 
     private func execute(_ run: Run) async {
         await run.previous?.value
+        if let hash = jobs[run.id]?.torrent?.infoHash { await endPreview(hash) }
         guard run.stop == nil, let job = jobs[run.id] else { return }
 
         guard let events = await openStream(run, job) else { return }
-        for await event in events { handle(event, from: run) }
+        for await event in events {
+            handle(event, from: run)
+            if run.backend == .torrent { await followTorrent(run, event) }
+        }
 
         guard runs[run.id] === run else { return }
+        if run.backend == .torrentFile, let finished = run.finished {
+            await openFetchedTorrent(run, finished)
+            return
+        }
         if let finished = run.finished {
             await runPostProcessing(run, partPath: finished.partPath)
         } else {
@@ -174,17 +208,25 @@ extension QueueController {
     }
 
     private func openStream(_ run: Run, _ job: Job) async -> AsyncStream<JobEvent>? {
-        if job.kind == .torrent {
+        if job.kind == .torrent, torrents == nil {
             finish(run)
-            fail(run.id, JobError(code: "torrentNotWired", message: "Torrent downloads are not connected yet (WP28)."))
+            fail(run.id, .torrentsUnavailable)
             return nil
         }
-        if run.isMedia, !environment.streamingVideo {
+        if run.backend == .torrent {
+            createDestination(of: job)
+            var copy = job
+            copy.speedLimit = jobLimit(job)
+            run.phase = .downloading
+            applyEngineSettings()
+            return torrents?.start(copy, resume: true)
+        }
+        if run.backend == .media, !environment.streamingVideo {
             finish(run)
             fail(run.id, .streamingUnavailable)
             return nil
         }
-        if run.isMedia {
+        if run.backend == .media {
             var copy = job
             copy.connectionPolicy = connectionPolicy(for: job)
             copy.speedLimit = jobLimit(job)
@@ -202,8 +244,17 @@ extension QueueController {
             fail(run.id, EngineError.resumeDataInvalid("The saved progress could not be read.").jobError())
             return nil
         }
-        if state == nil { createDestination(of: job) }
         var request = JobRequest(job: job)
+        if run.backend == .torrentFile {
+            guard let folder = try? torrentFiles?.fetchDirectory() else {
+                finish(run)
+                fail(run.id, EngineError.diskError(errno: EIO).jobError())
+                return nil
+            }
+            request.destinationDirectory = folder.path(percentEncoded: false)
+        } else if state == nil {
+            createDestination(of: job)
+        }
         request.connectionPolicy = connectionPolicy(for: job)
         request.speedLimit = jobLimit(job)
         pushedPolicies[job.id] = request.connectionPolicy
@@ -235,6 +286,7 @@ extension QueueController {
         let id = run.id
         guard runs[id] === run else {
             // The job was paused or the app is quitting; keep the last checkpoint's count.
+            if case .metadata(let state) = event, run.stop == .pause || run.stop == .quit { takeTorrentState(state, for: id) }
             if case .paused(let state) = event, run.stop == .pause || run.stop == .quit, runs[id] == nil {
                 change(id) {
                     $0.receivedBytes = state.receivedBytes
@@ -247,9 +299,17 @@ extension QueueController {
 
         switch event {
         case .probed(let probe):
-            applyProbe(probe, to: id)
+            if run.backend == .torrentFile {
+                if let total = probe.total, total > TorrentLink.maximumFileSize { refuseTorrentFile(run) }
+            } else if run.backend == .http, torrents != nil, TorrentLink.isTorrentType(probe.contentType),
+                      probe.total ?? 0 <= TorrentLink.maximumFileSize {
+                becomeTorrent(run)
+            } else {
+                applyProbe(probe, to: id)
+            }
         case .progress(let progress):
             guard var job = jobs[id] else { return }
+            if run.backend == .torrentFile, progress.received > TorrentLink.maximumFileSize { return refuseTorrentFile(run) }
             // Published as progress only: not worth a write to disk four times a second.
             job.receivedBytes = progress.received
             job.totalBytes = progress.total ?? job.totalBytes
@@ -273,11 +333,14 @@ extension QueueController {
             engineDidPause(run, state)
         case .finished(let finished):
             run.finished = finished
+            guard run.backend != .torrentFile else { return }
             applyContainer(of: finished, to: id)
             change(id) {
                 $0.receivedBytes = finished.bytes
                 $0.totalBytes = finished.bytes
                 $0.lastError = nil
+                // Already in place. Should the app stop before the rest is done, launch finds it there.
+                if run.backend == .torrent { $0.finalPath = finished.partPath }
             }
             if jobs[id]?.status == .running { setStatus(id, .processing) }
             automaticallyRetried.remove(id)
@@ -292,8 +355,8 @@ extension QueueController {
             }
             fail(id, error.jobError())
             if error.isTransient { scheduleRetry(id) }
-        case .metadata:
-            break  // torrent not wired yet (WP28)
+        case .metadata(let state):
+            takeTorrentState(state, for: id)
         }
     }
 
@@ -333,7 +396,7 @@ extension QueueController {
     }
 
     /// The run is over; a later attempt waits until its task has ended.
-    private func finish(_ run: Run) {
+    func finish(_ run: Run) {
         runs[run.id] = nil
         teardowns[run.id] = run.task
     }
@@ -367,7 +430,7 @@ extension QueueController {
         }
     }
 
-    private func addWarning(_ text: String, to id: Job.ID) {
+    func addWarning(_ text: String, to id: Job.ID) {
         change(id) {
             if !$0.warnings.contains(text), $0.warnings.count < Self.maximumWarnings { $0.warnings.append(text) }
         }
@@ -406,6 +469,8 @@ extension QueueController {
             finish(run)
             if let actual { change(id) { $0.verification = .failed(actual: actual) } }
             fail(id, error)
+            // The client goes on seeding by itself after a download.
+            if run.backend == .torrent { tellTorrents { await $0.pause(id) } }
             reschedule()
         default:
             break

@@ -5,16 +5,25 @@ import UniformTypeIdentifiers
 extension UTType {
     /// A row being dragged within the table. Declared in Info.plist.
     static let macdmJob = UTType(exportedAs: "local.macdm.job-id")
+    static let torrent = UTType(importedAs: "org.bittorrent.torrent")
 }
 
-/// Turns drops, pastes, and opened files into web links. Everything read here is untrusted.
+/// Turns drops, pastes, and opened files into web links, magnet links, and `file:` addresses of
+/// `.torrent` files. Everything read here is untrusted.
 enum LinkInput {
     static let maximumFileBytes = 1_000_000
     static let maximumLinks = 1_000
 
     static let dropTypes: [UTType] = [.url, .fileURL, .plainText]
+    static let pasteTypes: [UTType] = [.fileURL, .url, .plainText]
+
+    /// A web link or a magnet link.
+    static func isLink(_ url: URL) -> Bool { url.isWebURL || TorrentLink.isMagnet(url) }
+
+    static func isTorrentFile(_ url: URL) -> Bool { url.isFileURL && TorrentLink.isTorrent(url) }
 
     static func urls(inFile file: URL) -> [URL] {
+        if isTorrentFile(file) { return [file] }
         guard file.isFileURL, ["webloc", "url", "txt"].contains(file.pathExtension.lowercased()),
               (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
               let handle = try? FileHandle(forReadingFrom: file) else { return [] }
@@ -26,22 +35,22 @@ enum LinkInput {
     static func urls(inData data: Data, pathExtension: String) -> [URL] {
         if pathExtension == "webloc" {
             let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
-            guard let text = plist?["URL"] as? String, let url = URL(string: text), url.isWebURL else { return [] }
+            guard let text = plist?["URL"] as? String, let url = URL(string: text), isLink(url) else { return [] }
             return [url]
         }
         let text = String(decoding: data, as: UTF8.self)
         if pathExtension == "url" {
             for line in text.split(whereSeparator: \.isNewline) where line.uppercased().hasPrefix("URL=") {
-                if let url = URL(string: line.dropFirst(4).trimmingCharacters(in: .whitespaces)), url.isWebURL { return [url] }
+                if let url = URL(string: line.dropFirst(4).trimmingCharacters(in: .whitespaces)), isLink(url) { return [url] }
             }
             return []
         }
-        return Array(URLExtraction.urls(in: text).prefix(maximumLinks))
+        return Array(URLExtraction.links(in: text).prefix(maximumLinks))
     }
 
-    /// Web links pass through; link files are read.
+    /// Links and `.torrent` files pass through; link files are read.
     static func urls(opened: [URL]) -> [URL] {
-        unique(opened.flatMap { $0.isFileURL ? urls(inFile: $0) : $0.isWebURL ? [$0] : [] })
+        unique(opened.flatMap { $0.isFileURL ? urls(inFile: $0) : isLink($0) ? [$0] : [] })
     }
 
     static func unique(_ urls: [URL]) -> [URL] {
@@ -56,9 +65,9 @@ enum LinkInput {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 if let url = await url(from: provider) { found += urls(inFile: url) }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                if let url = await url(from: provider), url.isWebURL { found.append(url) }
+                if let url = await url(from: provider), isLink(url) { found.append(url) }
             } else if let text = await string(from: provider) {
-                found += URLExtraction.urls(in: String(text.prefix(maximumFileBytes)))
+                found += URLExtraction.links(in: String(text.prefix(maximumFileBytes)))
             }
         }
         return unique(found)

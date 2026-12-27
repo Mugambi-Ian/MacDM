@@ -70,6 +70,21 @@ extension AppModel {
             path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
+    // MARK: Torrents
+
+    /// Returns what is wrong when nothing was saved.
+    func setTorrentPort(_ text: String) -> String? {
+        guard let port = Int(text.trimmingCharacters(in: .whitespaces)), SettingsRange.torrentPort.contains(port) else {
+            return String(localized: "Enter a port from 1024 to 65535.")
+        }
+        setting(\.torrentPort).wrappedValue = port
+        return nil
+    }
+
+    func randomiseTorrentPort() {
+        setting(\.torrentPort).wrappedValue = Int.random(in: SettingsRange.randomPort)
+    }
+
     // MARK: Proxy
 
     /// Saves a proxy address. A password written into it goes to the secret store, never into the
@@ -122,6 +137,18 @@ enum SettingsRange {
     static let readIdleTimeout = 10...600
     static let stallTimeout = 30...3_600
     static let removeAfterDays = 0...3_650
+    static let torrentPeers = 1...500
+    static let torrentPeersTotal = 1...2_000
+    static let torrentUploadSlots = 1...50
+    /// Below are ports that need privileges.
+    static let torrentPort = 1_024...65_535
+    /// The range that no service is registered in.
+    static let randomPort = 49_152...65_535
+
+    /// Bytes a second; 0 for an empty field. nil: not a number.
+    static func uploadLimit(_ text: String, _ unit: SpeedUnit) -> Int64? {
+        text.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : unit.bytesPerSecond(text)
+    }
 }
 
 /// A proxy address split from its password.

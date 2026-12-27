@@ -234,6 +234,8 @@ actor SampleQueue: QueueFacade {
             job.request.hasAuthorization = secrets.authorization != nil
         case .media(let selection): job.media = selection
         case .postActions(let actions): job.postActions = actions
+        case .torrentFiles(let files): job.torrent?.files = files
+        case .seedPolicy(let policy): job.torrent?.seedPolicy = policy
         }
         changed(job)
     }

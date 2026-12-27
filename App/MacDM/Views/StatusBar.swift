@@ -12,6 +12,9 @@ struct StatusBar: View {
             Text(Self.activity(summary))
                 .monospacedDigit()
                 .accessibilityIdentifier("status.activity")
+            if let upload = Self.upload(summary) {
+                Label(upload, systemImage: "arrow.up").monospacedDigit().accessibilityIdentifier("status.upload")
+            }
             if let limit = summary.effectiveGlobalLimit {
                 Label("limited to \(Format.speed(Double(limit)))", systemImage: "tortoise")
             }
@@ -47,6 +50,13 @@ struct StatusBar: View {
     static func activity(_ summary: QueueSummary) -> String {
         guard summary.running > 0 else { return String(localized: "No active downloads") }
         return String(localized: "\(summary.running) active — \(Format.speed(summary.totalBytesPerSecond))")
+    }
+
+    /// nil when no torrent uploads.
+    static func upload(_ summary: QueueSummary) -> String? {
+        guard summary.seeding > 0 || summary.uploadBytesPerSecond >= 1 else { return nil }
+        let speed = Format.speed(summary.uploadBytesPerSecond)
+        return summary.seeding > 0 ? String(localized: "\(summary.seeding) seeding — \(speed)") : speed
     }
 
     /// At most every 10 seconds.
