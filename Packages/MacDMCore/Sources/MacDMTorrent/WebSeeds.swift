@@ -59,7 +59,7 @@ extension TorrentSession {
         guard let content, !content.isFinished, services.webSeeds != nil, webSeeds.list.isEmpty else { return }
         let metainfo = content.metainfo
         let bases = Metainfo.cleanWebSeeds(metainfo.webSeeds + (job.torrent?.webSeeds ?? []))
-            .filter { services.allowsWebSeed(URLComponents(string: $0)?.host ?? "") }
+            .filter { services.allowsWebSeed(URLComponents(string: $0)?.host ?? "") && !schedule.isRefused(webSeed: $0) }
         guard !bases.isEmpty else { return }
         let addresses = await HashQueue.run { WebSeedAddresses(metainfo) }
         guard !hasStopped, webSeeds.list.isEmpty, let addresses else { return }

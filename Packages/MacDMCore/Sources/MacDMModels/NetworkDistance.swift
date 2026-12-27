@@ -6,6 +6,9 @@ extension URL {
     /// server chooses unasked, such as a redirect, must not lead there: it would let a stranger send
     /// requests to services that only the owner's own network can reach.
     public func isNearer(than origin: URL) -> Bool { NetworkDistance.of(self) < NetworkDistance.of(origin) }
+
+    /// Whether this address is on this Mac or the local network, by the same reading.
+    public var isNearby: Bool { NetworkDistance.of(self) < 2 }
 }
 
 private enum NetworkDistance {

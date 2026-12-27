@@ -38,6 +38,9 @@ public struct TorrentState: Codable, Sendable, Equatable {
     public var path: String?
     /// The owner changed `trackers`: those in the torrent file are not added again.
     public var hasEditedTrackers: Bool
+    /// Those of `trackers` that the owner entered by hand. Only they may be on this Mac or the local
+    /// network while the others are not.
+    public var ownTrackers: [String]
     // Said by whoever made the torrent. Cleaned and shortened, but untrusted text.
     public var comment: String?
     /// The program it was made with.
@@ -48,7 +51,7 @@ public struct TorrentState: Codable, Sendable, Equatable {
                 pieceCount: Int = 0, isPrivate: Bool = false, files: [TorrentFile] = [], trackers: [[String]] = [],
                 webSeeds: [String] = [], uploadedBytes: Int64 = 0, downloadedBytes: Int64 = 0,
                 seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil, infoHashV2: String? = nil,
-                metaVersion: TorrentMetaVersion? = nil, hasEditedTrackers: Bool = false, comment: String? = nil,
+                metaVersion: TorrentMetaVersion? = nil, hasEditedTrackers: Bool = false, ownTrackers: [String] = [], comment: String? = nil,
                 creator: String? = nil, creationDate: Date? = nil, infoHashV1: String? = nil,
                 options: TorrentOptions = TorrentOptions(), path: String? = nil) {
         self.infoHash = infoHash
@@ -70,6 +73,7 @@ public struct TorrentState: Codable, Sendable, Equatable {
         self.options = options
         self.path = path
         self.hasEditedTrackers = hasEditedTrackers
+        self.ownTrackers = ownTrackers
         self.comment = comment
         self.creator = creator
         self.creationDate = creationDate
@@ -97,6 +101,7 @@ public struct TorrentState: Codable, Sendable, Equatable {
         options = try c.value(.options, or: TorrentOptions())
         path = try c.decodeIfPresent(String.self, forKey: .path)
         hasEditedTrackers = try c.value(.hasEditedTrackers, or: false)
+        ownTrackers = try c.value(.ownTrackers, or: [])
         comment = try c.decodeIfPresent(String.self, forKey: .comment)
         creator = try c.decodeIfPresent(String.self, forKey: .creator)
         creationDate = try c.decodeIfPresent(Date.self, forKey: .creationDate)

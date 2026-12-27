@@ -27,8 +27,15 @@ extension TorrentClient {
         await withCheckedContinuation { continuation in HashQueue.shared.async { continuation.resume(returning: work()) } }
     }
 
+    /// nil also when the session was at its end, which is waited for.
+    private func active(_ id: Job.ID) async -> TorrentSession? {
+        guard let session = session(id), await session.hasStopped else { return session(id) }
+        await session.ended()
+        return nil
+    }
+
     private func resting(_ job: Job) async throws(TorrentFilesError) -> Resting {
-        guard session(job.id) == nil, let state = job.torrent, let hash = InfoHash(state) else { throw .notAvailable }
+        guard await active(job.id) == nil, let state = job.torrent, let hash = InfoHash(state) else { throw .notAvailable }
         await ending(job.id)?.ended()
         let (files, fault) = (files, environment.moveFault)
         let found: Resting? = await Self.offQueue {
@@ -64,7 +71,8 @@ extension TorrentClient {
                                                      needsCheck: true, path: path, isComplete: job.status == .completed, files: [])
         record.path = path
         record.isComplete = job.status == .completed
-        record.files = resting.files.map { TorrentResume.File(wanted: $0.wanted, priority: $0.priority, path: $0.path) }
+        let stamps = record.files.count == resting.files.count ? record.files.map(\.stamp) : resting.files.map { _ in nil }
+        record.files = zip(resting.files, stamps).map { TorrentResume.File(wanted: $0.wanted, priority: $0.priority, path: $0.path, stamp: $1) }
         return record
     }
 
@@ -83,9 +91,9 @@ extension TorrentClient {
         if let name { try Self.validate(name) }
         let flag = CancelFlag()
         return try await withTaskCancellationHandler {
-            if let session = session(job.id) {
-                guard job.status == .completed, let path = await session.partialPath else { throw TorrentFilesError.notAvailable }
-                return try await session.relocate(to: directory, root: name ?? (path as NSString).lastPathComponent, cancel: flag, progress: progress)
+            if let session = await active(job.id) {
+                guard job.status == .completed else { throw TorrentFilesError.notAvailable }
+                return try await session.relocate(to: directory, root: name, cancel: flag, progress: progress)
             }
             return try await moveResting(job, directory, name, flag, progress)
         } onCancel: { flag.set() }
@@ -149,7 +157,7 @@ extension TorrentClient {
 
     public func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState {
         try Self.validate(name)
-        if let session = session(job.id) { return try await session.rename(file, to: name) }
+        if let session = await active(job.id) { return try await session.rename(file, to: name) }
         var resting = try await resting(job)
         guard !resting.metainfo.isSingleFile, resting.files.indices.contains(file) else { throw TorrentFilesError.notAvailable }
         let old = resting.files[file].path
@@ -192,7 +200,7 @@ extension TorrentClient {
     // MARK: Files that are elsewhere, or not wanted any more
 
     public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState {
-        guard path.hasPrefix("/"), session(job.id) == nil else { throw TorrentFilesError.notAvailable }
+        guard path.hasPrefix("/") else { throw TorrentFilesError.notAvailable }
         let resting = try await resting(job)
         guard let known = resting.path else { throw TorrentFilesError.notAvailable }
         let isComplete = job.status == .completed

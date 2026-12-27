@@ -60,6 +60,8 @@ enum BencodeError: Error, Equatable {
 /// Strict decoder for untrusted input: bounded size, depth, and number of values.
 struct BencodeDecoder {
     static let metainfoLimit = 10 * 1024 * 1024
+    /// Of our own copy: an `info` dictionary of that size with the trackers and web seeds around it.
+    static let storedLimit = metainfoLimit + 2 * 1024 * 1024
     static let messageLimit = 64 * 1024
     static let maximumDepth = 100
     /// Many tiny values take far more memory than their encoding.

@@ -62,6 +62,19 @@ extension TorrentSession {
         }
     }
 
+    /// The owner knows of a peer. It is tried now, or as soon as there is room.
+    func addPeer(_ address: PeerAddress) throws(PeerCommandError) {
+        guard !isStopping, phase != .draining else { throw .notActive }
+        guard !isPrivate, job.torrent?.isPrivate != true else { throw .isPrivate }
+        guard !selfAddresses.contains(address) else { throw .invalidAddress }
+        if known[address] == nil {
+            if known.count >= KnownPeer.maximum, let idle = known.first(where: { $0.value.connection == nil })?.key { known[idle] = nil }
+            known[address] = KnownPeer(origin: .owner)
+        }
+        known[address]?.nextAttempt = .zero
+        connectMore(now)
+    }
+
     func connectMore(_ now: Duration) {
         guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, services.judgesPeers() else { return }
         let ready = known.filter { address, peer in
@@ -78,7 +91,7 @@ extension TorrentSession {
     func order(_ ready: [PeerAddress: KnownPeer]) -> [PeerAddress] {
         let port = services.port().announced
         return ready.map { address, peer in
-            (address: address, group: peer.origin == .local ? 2 : peer.hasConnected ? 1 : 0,
+            (address: address, group: peer.origin == .owner ? 3 : peer.origin == .local ? 2 : peer.hasConnected ? 1 : 0,
              priority: services.external.priority(of: address, port: port) ?? UInt32.random(in: .min ... .max))
         }.sorted { ($0.group, $0.priority) > ($1.group, $1.priority) }.map(\.address)
     }
@@ -158,7 +171,8 @@ extension TorrentSession {
             let mineWins = handshake.peerID.bytes.lexicographicallyPrecedes(peerID.bytes)
             let keepsNew = other.isIncoming != peer.isIncoming && peer.isIncoming != mineWins
             guard keepsNew else { return disconnect(peer, .duplicate) }
-            disconnect(other, .duplicate)
+            // Anybody can say any id, so from another address it does not end a connection that works.
+            if other.stream.remote.ip == peer.stream.remote.ip { disconnect(other, .duplicate) }
         }
         peer.peerID = handshake.peerID
         peer.swarm = handshake.infoHash
@@ -268,6 +282,11 @@ extension TorrentSession {
         strikes[key, default: 0] += 1
         guard strikes[key, default: 0] >= Self.maximumStrikes else { return }
         services.bans.insert(key)
+        expel(key)
+    }
+
+    /// It is banned.
+    func expel(_ key: PeerAddress) {
         for peer in Array(peers.values) where peer.identity.address == key || peer.stream.remote.banKey == key { disconnect(peer, .banned) }
         for address in known.keys where address.banKey == key { known[address] = nil }
     }
@@ -369,11 +388,12 @@ extension TorrentSession {
             for other in peers.values where other.id != id { requestMore(other) }
         }
 
+        let start = now
         let delay = payload > 0 ? SessionLimits.delay(limits.download, payload) : .zero
         guard delay > .zero else { return read(peer) }
         // Not reading fills the peer's window: that is what slows it down.
         peer.isThrottled = true
-        after(delay) { session in
+        after(delay, since: start) { session in
             guard let peer = session.peers[id] else { return }
             peer.isThrottled = false
             peer.lastBlock = session.now
@@ -470,7 +490,7 @@ extension TorrentSession {
         guard peer.wantsNothing else { return }
         if let address = peer.listenAddress { known[address]?.isSeed = true }
         if phase == .seeding {
-            if peer.isSeed { seedAppeared() }
+            if peer.isSeed { seedAppeared(peer) }
             disconnect(peer, .useless)
         }
     }
@@ -545,7 +565,7 @@ extension TorrentSession {
     /// Hashes a complete piece, writes it if it is right, and comes back with the result.
     private func verify(_ completed: PiecePicker.CompletedPiece) {
         guard let content else { return }
-        let (verifier, storage, epoch) = (content.verifier, content.storage, epoch)
+        let (verifier, storage, geometry, epoch) = (content.verifier, content.storage, content.geometry, epoch)
         let needsDigests = suspects[completed.piece] != nil
         HashQueue.shared.async { [weak self] in
             func digests() -> [Data] { completed.parts.map { Data(Insecure.SHA1.hash(data: $0)) } }
@@ -570,6 +590,12 @@ extension TorrentSession {
             let right = needsDigests ? digests() : []
             var data = Data(capacity: completed.parts.reduce(0) { $0 + $1.count })
             for part in completed.parts { data.append(part) }
+            // Padding is not stored and is read as zeros (BEP 47): no check and nobody who gets the piece
+            // from here would find it right.
+            if geometry.hasFilledPadding(data, piece: completed.piece) {
+                self?.post { if $0.epoch == epoch { $0.refusePadding() } }
+                return
+            }
             storage.post { [weak self, data] storage in
                 do throws(StorageError) {
                     try storage.write(data, piece: completed.piece)
@@ -580,6 +606,8 @@ extension TorrentSession {
             }
         }
     }
+
+    private func refusePadding() { Task { await end(.fail(.invalidTorrent("padding files that are not empty"))) } }
 
     private func pieceStored(_ piece: Int, _ digests: [Data], _ node: Hash32?, _ epoch: Int) {
         guard epoch == self.epoch, phase == .downloading || phase == .stopping, let content else { return }
@@ -675,10 +703,11 @@ extension TorrentSession {
                 do throws(StorageError) { result = .success(try storage.readForUpload(block)) } catch { result = .failure(error) }
                 self?.post { $0.uploadRead(id, block, result) }
             }
+            let start = now
             let delay = SessionLimits.delay(limits.upload, block.length)
             if delay > .zero {
                 peer.isUploadDelayed = true
-                after(delay) { [id = peer.id] session in
+                after(delay, since: start) { [id = peer.id] session in
                     guard let peer = session.peers[id] else { return }
                     peer.isUploadDelayed = false
                     session.upload(to: peer)

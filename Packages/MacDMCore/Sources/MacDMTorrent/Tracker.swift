@@ -42,14 +42,42 @@ struct AnnounceResponse: Sendable, Equatable {
 
 /// Never contains the tracker's address, which can carry a passkey.
 struct TrackerError: Error, Equatable {
+    static let maximumLength = 200
     var message: String
+    /// The tracker's own words, which can repeat a passkey. `hiding` comes before anybody sees them.
+    private(set) var isQuoted = false
     init(_ message: String) { self.message = message }
 
-    /// What a tracker says about a failure is shown to the owner, so it is cut and cleaned, and
-    /// left out when it quotes an address.
+    /// What a tracker says about a failure is shown to the owner, so it is cut and cleaned.
     init(fromTracker text: String) {
-        let clean = String(text.unicodeScalars.filter { $0.properties.generalCategory != .control }.prefix(200).map(Character.init))
-        message = clean.isEmpty || clean.contains("://") ? "The tracker refused the request." : clean
+        let clean = String(String.UnicodeScalarView(text.unicodeScalars.lazy.filter { ![.control, .format].contains($0.properties.generalCategory) }.prefix(4_096)))
+        message = clean.isEmpty ? "The tracker refused the request." : clean
+        isQuoted = !clean.isEmpty
+    }
+
+    /// Without what only the owner should know: every part of `address` after the host, in any spelling.
+    func hiding(_ address: String) -> TrackerError {
+        guard isQuoted else { return self }
+        var parts: Set<String> = []
+        if let address = URLComponents(string: address) {
+            parts = [address.user, address.password].compactMap { $0 }.reduce(into: parts) { $0.insert($1) }
+            parts.formUnion(address.percentEncodedPath.split(separator: "/").map(String.init))
+            for item in address.percentEncodedQueryItems ?? [] { parts.insert(item.value ?? item.name) }
+        }
+        for part in parts {
+            let plain = part.removingPercentEncoding ?? part
+            parts.insert(plain)
+            if let encoded = plain.addingPercentEncoding(withAllowedCharacters: .alphanumerics) { parts.insert(encoded) }
+        }
+        // Words that every tracker's address has, and numbers and the like, which are no secrets.
+        let harmless: Set = ["announce", "announce.php", "scrape", "scrape.php", "tracker"]
+        var text = message
+        for part in parts.sorted(by: { $0.count > $1.count }) where part.count >= 4 && !harmless.contains(part.lowercased()) {
+            text = text.replacingOccurrences(of: part, with: "\u{2026}", options: .caseInsensitive)
+        }
+        // An address in it can be another one of this tracker's, with secrets that are not known here.
+        guard !text.contains("://") else { return TrackerError("The tracker refused the request.") }
+        return TrackerError(String(text.prefix(Self.maximumLength)))
     }
 }
 
@@ -100,18 +128,22 @@ struct TrackerClient: TrackerAnnouncing {
     }
 
     func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse {
-        switch try target(address) {
-        case .http: try await http.announce(request, to: address)
-        case .udp(let host, let port): try await udp.announce(request, host: host, port: port)
-        }
+        do {
+            return switch try target(address) {
+            case .http: try await http.announce(request, to: address)
+            case .udp(let host, let port): try await udp.announce(request, host: host, port: port)
+            }
+        } catch let error as TrackerError { throw error.hiding(address) }
     }
 
     func scrape(_ hashes: [Digest20], at address: String) async throws -> ScrapeResponse {
         let hashes = Array(hashes.prefix(Scrape.maximumHashes))
-        return switch try target(address) {
-        case .http: try await http.scrape(hashes, at: address)
-        case .udp(let host, let port): try await udp.scrape(hashes, host: host, port: port)
-        }
+        do {
+            return switch try target(address) {
+            case .http: try await http.scrape(hashes, at: address)
+            case .udp(let host, let port): try await udp.scrape(hashes, host: host, port: port)
+            }
+        } catch let error as TrackerError { throw error.hiding(address) }
     }
 }
 
@@ -168,7 +200,7 @@ final class HTTPTracker: Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
             guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(),
-                  policy.allowsHost(host)
+                  policy.allowsHost(host), let origin = response.url, !url.isNearer(than: origin)
             else { return nil }
             if case .socks = proxy, TorrentProxy.isThisMac(host) { return nil }
             return proxy.signed(request)

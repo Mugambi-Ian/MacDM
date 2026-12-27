@@ -118,7 +118,14 @@ public final class TorrentClient: TorrentDownloading {
         self.proxy = proxy
         environment.settings = { proxy.effectiveSettings }
         let settings = environment.settings()
-        let blocklist = BlocklistKeeper(paths: environment.paths, time: time, now: environment.date, fetch: environment.fetchBlocklist,
+        // Like everything else, not around a proxy that cannot be used.
+        let fetch = environment.fetchBlocklist.map { fetch in
+            { @Sendable (url: URL, limit: Int) async throws -> Data in
+                guard proxy.current != .unusable else { throw BlocklistError.notReachable }
+                return try await fetch(url, limit)
+            }
+        }
+        let blocklist = BlocklistKeeper(paths: environment.paths, time: time, now: environment.date, fetch: fetch,
                                         isEnabled: settings.torrentBlocklistEnabled) { route.client.withLock { $0.value }?.blocklistChanged() }
         self.blocklist = blocklist
         bans = BanList(now: environment.date)
@@ -269,12 +276,14 @@ public final class TorrentClient: TorrentDownloading {
     public func recheck(_ id: Job.ID) async {
         if let session = session(id) {
             // Runs on: progress is in the events and the snapshot, and pause or cancel stop it.
-            Task { await session.recheck() }
+            session.post { $0.requestCheck() }
             return
         }
         guard var resume = files.allResumes().first(where: { $0.jobID == id }), let digest = Digest20(hex: resume.infoHash) else { return }
         resume.needsCheck = true
         try? files.saveResume(resume, for: InfoHash(v1: digest))
+        // Started meanwhile, perhaps with the record as it was.
+        session(id)?.post { $0.requestCheck() }
     }
 
     public func cancelRecheck(_ id: Job.ID) async { await session(id)?.cancelCheck() }
@@ -398,6 +407,26 @@ public final class TorrentClient: TorrentDownloading {
     }
     public func removeBlocklist() async { await blocklist.remove() }
 
+    /// "Ban Peer": closes its connections in every torrent and lets it into none until `unban`, or until
+    /// MacDM quits. It is in `bannedPeers()` from then on, without the port: another port of the same
+    /// address is the same peer, except on this Mac. `address` and `port` as in `TorrentProgress.PeerRow.address`.
+    public func banPeer(_ address: String, port: Int) async throws(PeerCommandError) {
+        guard let key = PeerAddress(entered: address, port: port)?.banKey else { throw .invalidAddress }
+        bans.insert(key)
+        for session in state.withLock({ $0.entries.values.map(\.session) }) { await session.expel(key) }
+    }
+
+    /// "Add Peer…": connects to an address the owner knows, as soon as there is room for another peer.
+    /// Returns before it is known whether anybody answers there.
+    public func addPeer(_ id: Job.ID, _ address: String, port: Int) async throws(PeerCommandError) {
+        guard let peer = PeerAddress(entered: address, port: port) else { throw .invalidAddress }
+        guard !blocklist.blocks(peer) else { throw .isBlocked }
+        guard environment.network.allowsPeer(peer) else { throw .invalidAddress }
+        guard !bans.contains(peer.banKey) else { throw .isBanned }
+        guard let session = session(id) else { throw .notActive }
+        try await session.addPeer(peer)
+    }
+
     /// Of all torrents, since MacDM was opened. The latest first.
     public func bannedPeers() async -> [BannedPeer] { bans.all }
 
@@ -456,6 +485,7 @@ public final class TorrentClient: TorrentDownloading {
             external: external, ipv6: ipv6, webSeeds: environment.webSeeds,
             judgesPeers: environment.network.judgesPeers,
             allowsWebSeed: { [policy = environment.network, proxy] in proxy.current != .unusable && policy.allowsWebSeed($0) },
+            refusesNearby: environment.network.refusesNearby,
             claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false }, settings: environment.settings,
             bans: bans, statistics: statistics, writeCache: writeCache, moveFault: environment.moveFault)
         let id = job.id

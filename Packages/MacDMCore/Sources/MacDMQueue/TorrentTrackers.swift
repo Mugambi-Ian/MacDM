@@ -16,6 +16,7 @@ extension QueueController {
         change(id) {
             $0.torrent?.trackers = checked.trackers
             $0.torrent?.hasEditedTrackers = true
+            $0.torrent?.ownTrackers = checked.ownTrackers
         }
         // It may have been about to start, with the job as it was.
         if !isTold { _ = try? await tellTrackers(id, checked.trackers) }

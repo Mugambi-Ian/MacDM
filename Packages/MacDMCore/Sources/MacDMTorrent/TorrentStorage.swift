@@ -37,7 +37,7 @@ actor TorrentStorage: QueueActor {
     private static let cacheChunk = 256 * 1024
     static let maximumCachedChunks = 64
 
-    private let geometry: PieceGeometry
+    let geometry: PieceGeometry
     private let preallocation: TorrentPreallocation
     private(set) var layout: FileLayout
     /// False once complete: nothing is created or written then.
@@ -111,6 +111,11 @@ actor TorrentStorage: QueueActor {
         return present
     }
 
+    /// Which files are where the layout says, whatever their size.
+    func found() throws(StorageError) -> [Bool] {
+        zip(layout.locations.indices, try stamps()).map { layout.components($0) == nil || $1 != nil }
+    }
+
     /// Whether the partial or final file or folder itself is there.
     func hasRoot() -> Bool {
         guard (try? openDirectory()) != nil, let directory else { return false }
@@ -171,6 +176,19 @@ actor TorrentStorage: QueueActor {
         return renameat(from, old, to, new) == 0
     }
 
+    /// Like `renameExclusively`, but the file itself is not in its own way. A name that differs only in
+    /// case is taken by it on most volumes; on others it can be somebody else's.
+    static func renameKeepingOthers(_ from: Int32, _ old: String, _ to: Int32, _ new: String) -> Bool {
+        if renameExclusively(from, old, to, new) { return true }
+        guard errno == EEXIST, old != new, FileLayout.key([old]) == FileLayout.key([new]) else { return false }
+        var (a, b) = (stat(), stat())
+        guard fstatat(from, old, &a, AT_SYMLINK_NOFOLLOW) == 0, fstatat(to, new, &b, AT_SYMLINK_NOFOLLOW) == 0, a.st_dev == b.st_dev, a.st_ino == b.st_ino else {
+            errno = EEXIST
+            return false
+        }
+        return renameat(from, old, to, new) == 0
+    }
+
     // MARK: Moving
 
     /// One rename of the whole torrent. Nothing is read or written here meanwhile, and files that are
@@ -207,9 +225,7 @@ actor TorrentStorage: QueueActor {
         guard let target = layout.components(index), target != source, try existsAt(source) else { return }
         do throws(StorageError) {
             let folder = try folder(Array(source.dropLast()), create: false)
-            guard Self.renameExclusively(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1])
-                || Self.isSameName(source, target) && renameat(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1]) == 0
-            else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
+            guard Self.renameKeepingOthers(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1]) else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
         } catch {
             layout = before
             throw error
@@ -227,13 +243,20 @@ actor TorrentStorage: QueueActor {
         try rename(index, to: path)
     }
 
-    /// Only upper and lower case differ, so the file in the way is the file itself.
-    static func isSameName(_ a: [String], _ b: [String]) -> Bool { a != b && FileLayout.key(a) == FileLayout.key(b) }
-
     private func existsAt(_ components: [String]) throws(StorageError) -> Bool { try size(of: components) != nil }
 
     /// nil when there is nothing at the path. Anything but a regular file is an error.
-    private func size(of components: [String]) throws(StorageError) -> Int64? {
+    private func size(of components: [String]) throws(StorageError) -> Int64? { try stamp(of: components)?.size }
+
+    /// One for each file of the metainfo; nil for padding and what is not there.
+    func stamps() throws(StorageError) -> [TorrentResume.Stamp?] {
+        try openDirectory()
+        var result: [TorrentResume.Stamp?] = []
+        for index in layout.locations.indices { result.append(try layout.components(index).flatMap { (path) throws(StorageError) in try stamp(of: path) }) }
+        return result
+    }
+
+    private func stamp(of components: [String]) throws(StorageError) -> TorrentResume.Stamp? {
         let parent: OpenFile
         do { parent = try folder(Array(components.dropLast()), create: false) } catch {
             if error.isMissing { return nil }
@@ -246,7 +269,9 @@ actor TorrentStorage: QueueActor {
             throw StorageError(code: errno, path: path)
         }
         switch information.st_mode & S_IFMT {
-        case S_IFREG: return Int64(information.st_size)
+        case S_IFREG:
+            let time = information.st_mtimespec
+            return .init(size: Int64(information.st_size), modified: Int64(time.tv_sec) &* 1_000_000_000 &+ Int64(time.tv_nsec))
         case S_IFLNK: throw StorageError(code: ELOOP, path: path)
         default: throw StorageError(code: EFTYPE, path: path)
         }
@@ -413,9 +438,15 @@ actor TorrentStorage: QueueActor {
     /// Creates empty files, deletes the pads, marks each file as downloaded, and renames the root.
     /// An existing file is never replaced: the name gets a number. Returns the final path.
     func finish(name: String, magnet: String) throws(StorageError) -> String {
-        // The owner's own files, which were complete from the start.
-        if !isWritable, layout.root == name { return layout.rootPath }
+        // The owner's own files, or ours after a crash, which were complete from the start.
+        if !isWritable { return layout.rootPath }
         for (index, file) in geometry.files.enumerated() where layout.locations[index] == .payload && file.length == 0 {
+            _ = try self.file(index, create: true)
+        }
+        // Every byte of it is right, but there are more.
+        for (index, file) in geometry.files.enumerated() where layout.locations[index] == .payload {
+            guard let components = layout.components(index), let size = try size(of: components), size > file.length else { continue }
+            files[index] = nil
             _ = try self.file(index, create: true)
         }
         try sync()

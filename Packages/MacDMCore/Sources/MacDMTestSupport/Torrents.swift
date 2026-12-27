@@ -92,7 +92,10 @@ public struct TorrentFixture: Sendable {
         public var path: [String]
         public var content: RangeContent
         public var isPadding: Bool
-        public init(_ path: [String], size: Int64, seed: Int = 1, isPadding: Bool = false) {
+        /// Padding with other bytes than zeros, which breaks the rules.
+        public var isDirty: Bool
+        public init(_ path: [String], size: Int64, seed: Int = 1, isPadding: Bool = false, isDirty: Bool = false) {
+            self.isDirty = isDirty
             self.path = path
             content = RangeContent(seed: seed, size: size)
             self.isPadding = isPadding
@@ -208,7 +211,7 @@ public struct TorrentFixture: Sendable {
             let from = max(offset, start)
             let to = min(end, start + file.content.size)
             if from < to {
-                result.append(file.isPadding ? Data(count: Int(to - from)) : file.content.data((from - start)..<(to - start)))
+                result.append(file.isPadding && !file.isDirty ? Data(count: Int(to - from)) : file.content.data((from - start)..<(to - start)))
             }
             start += file.content.size
         }
