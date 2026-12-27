@@ -41,7 +41,7 @@ public struct TorrentEnvironment: Sendable {
         self.configureSession = configureSession
         self.sharedDownloadLimiter = sharedDownloadLimiter
         let punchLimiter = HolePunchLimiter()
-        // Hole punching comes first: see `TorrentSession.handlers` about the ids.
+        // Their order decides their message ids. Private torrents have neither.
         extensions = [{ HolePunch(limiter: punchLimiter) { settings().torrentUTPEnabled } }, { PeerExchange { settings().torrentPEXEnabled } }]
     }
 }
