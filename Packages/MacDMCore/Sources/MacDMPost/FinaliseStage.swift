@@ -117,8 +117,10 @@ struct FinaliseStage: PipelineStage {
     private func choose(_ context: PostContext, existing: URL) async throws -> Action {
         switch context.settings.duplicatePolicy {
         case .number: return .number
-        // Another program chose this name, so it may not replace a file (spec/07 section 3).
-        case .overwrite: return context.job.origin.isCaptured ? .number : .overwrite
+        // Another program or a feed chose this name, so it may not replace a file (spec/07 section 3).
+        case .overwrite:
+            let origin = context.job.origin
+            return origin.isCaptured || origin.isUnattended ? .number : .overwrite
         case .skip: return .skip
         case .ask:
             // The owner's own answer, so "Replace" stands for captured downloads too.

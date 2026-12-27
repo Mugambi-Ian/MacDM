@@ -166,6 +166,15 @@ extension URL {
         return !(origin.scheme?.lowercased() == "https" && scheme?.lowercased() != "https")
     }
 
+    /// `https://host:port/`; nil for anything but a web address.
+    fileprivate var originOnly: String? {
+        guard isWebURL, var parts = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return nil }
+        parts.path = "/"
+        parts.query = nil
+        parts.fragment = nil
+        return parts.string
+    }
+
     fileprivate var effectivePort: Int { port ?? (scheme?.lowercased() == "https" ? 443 : 80) }
 
     /// Host, with the port when it is not the usual one: the unit that limits and profiles apply to.
@@ -267,6 +276,22 @@ final class ProxyLogin: Sendable {
     }
 }
 
+/// Sign-ins that servers put into the addresses they redirect to. Each is used for exactly that address,
+/// which later requests of the same run ask again, and is never written anywhere: a restart gets the
+/// address, and the sign-in with it, from the first server again.
+final class RedirectLogins: Sendable {
+    private let known = OSAllocatedUnfairLock<[URL: String]>(initialState: [:])
+
+    /// Returns the address without the sign-in.
+    func take(_ url: URL) -> URL {
+        let (clean, authorization) = url.separatingUserInfo()
+        if let authorization { known.withLock { $0[clean] = authorization } }
+        return clean
+    }
+
+    func authorization(for url: URL) -> String? { known.withLock { $0[url] } }
+}
+
 /// Builds every request of a job, so that probes, segments, and redirects follow the same rules.
 struct RequestFactory: Sendable {
     /// Sent to this host only.
@@ -281,20 +306,40 @@ struct RequestFactory: Sendable {
     var userAgent: String
     /// nil: no proxy, or none that needs a password.
     var proxyLogin: ProxyLogin?
+    var refusesNearerAddresses = false
+    /// The link the job was added for and its mirrors. Only these get the job's own headers and the
+    /// whole Referer.
+    var origins: [URL] = []
+    var redirectLogins = RedirectLogins()
+
+    /// The request that follows a redirect to `url`. Never ask for `url` itself: it may hold a password.
+    func redirected(to url: URL, range: Range<Int64>?, ifRange: String?) -> URLRequest {
+        request(redirectLogins.take(url), range: range, ifRange: ifRange)
+    }
+
+    /// Whether a request for `origin` may go on to `target`. Ask before `target` is contacted.
+    func mayFollow(from origin: URL?, to target: URL) -> Bool {
+        guard refusesNearerAddresses else { return true }
+        return origin.map { !target.isNearer(than: $0) } ?? false
+    }
 
     func request(_ url: URL, range: Range<Int64>?, ifRange: String?) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         request.httpShouldHandleCookies = false
         request.setValue(context.userAgent ?? userAgent, forHTTPHeaderField: "User-Agent")
-        if let referer = context.referer?.separatingUserInfo().url.absoluteString {
-            request.setValue(referer, forHTTPHeaderField: "Referer")
+        let isOwn = origins.contains { Self.sameOrigin(url, $0) }
+        if let referer = context.referer?.separatingUserInfo().url, let text = isOwn ? referer.absoluteString : referer.originOnly {
+            request.setValue(text, forHTTPHeaderField: "Referer")
         }
-        for header in context.headers where !header.isReserved && !header.isSecret && Self.isValid(header) {
+        // They may hold a key, whatever they are called.
+        for header in context.headers where isOwn && !header.isReserved && !header.isSecret && Self.isValid(header) {
             request.setValue(header.value, forHTTPHeaderField: header.name)
         }
         if let cookie = jar.header(for: url) { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if let credential = credentials.first(where: { Self.sameOrigin(url, $0.origin) }) {
             request.setValue(credential.authorization, forHTTPHeaderField: "Authorization")
+        } else if let authorization = redirectLogins.authorization(for: url) {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
         }
         if let proxy = proxyLogin?.header(for: url) { request.setValue(proxy, forHTTPHeaderField: "Proxy-Authorization") }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -313,6 +358,7 @@ struct RequestFactory: Sendable {
     /// Existing secrets are not sent to a different host.
     func movingSecrets(from old: URL, to new: URL, authorization: String?) -> RequestFactory {
         var result = self
+        result.origins = origins.map { $0 == old ? new : $0 }
         if let authorization {
             result.credentials.removeAll { Self.sameOrigin(old, $0.origin) || Self.sameOrigin(new, $0.origin) }
             result.credentials.insert(Credential(origin: new, authorization: authorization), at: 0)
