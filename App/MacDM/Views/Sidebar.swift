@@ -7,6 +7,7 @@ struct Sidebar: View {
 
     var body: some View {
         List(selection: Binding<SidebarItem?>(get: { model.sidebar }, set: { if let item = $0 { model.sidebar = item } })) {
+            if model.search != nil { row(.search) }
             Section("Library") {
                 ForEach(SidebarItem.library, id: \.self) { item in
                     row(item)
@@ -22,7 +23,7 @@ struct Sidebar: View {
             }
             if let feeds = model.feeds { FeedsSidebarSection(model: feeds, tag: SidebarItem.feed) }
         }
-        .onPasteCommand(of: [.url, .plainText], perform: paste)
+        .onPasteCommand(of: LinkInput.pasteTypes, perform: paste)
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
     }

@@ -4,15 +4,26 @@ public enum URLExtraction {
     /// The longest link that is looked at. Longer ones are ignored whole, never cut.
     public static let maximumLength = 65_536
 
+    /// What can be downloaded: the web links of `urls(in:)`, and magnet links, in order.
+    public static func links(in text: String) -> [URL] { urls(in: text, magnets: true) }
+
     /// Every `http` or `https` URL in free text, in order, without repeats. Bare host names such as
     /// `example.com` are ignored: only text that spells out the scheme counts.
     ///
     /// A link runs to the next white space, quotation mark, angle bracket or control character.
     /// `NSDataDetector` is not used: it cuts long links, and signed links are long.
-    public static func urls(in text: String) -> [URL] {
+    public static func urls(in text: String) -> [URL] { urls(in: text, magnets: false) }
+
+    private static func urls(in text: String, magnets: Bool) -> [URL] {
         var seen = Set<String>()
         var result: [URL] = []
         for word in text.split(whereSeparator: isBoundary) {
+            // The addresses inside a magnet link are its trackers, not downloads.
+            if let magnet = magnet(in: word) {
+                if magnets, magnet.utf8.count <= maximumLength, let url = URL(string: trimmingTrailingPunctuation(magnet)),
+                   seen.insert(url.absoluteString).inserted { result.append(url) }
+                continue
+            }
             for candidate in candidates(in: word) where candidate.utf8.count <= maximumLength {
                 let raw = trimmingTrailingPunctuation(candidate)
                 guard let url = URL(string: raw), url.isWebURL, seen.insert(url.absoluteString).inserted else { continue }
@@ -20,6 +31,17 @@ public enum URLExtraction {
             }
         }
         return result
+    }
+
+    /// A magnet link that starts a word and names a torrent.
+    private static func magnet(in word: Substring) -> Substring? {
+        guard let match = word.firstMatch(of: /magnet:\?/.ignoresCase()) else { return nil }
+        let start = match.range.lowerBound
+        if start > word.startIndex, word[word.index(before: start)].isLetter || word[word.index(before: start)].isNumber { return nil }
+        let link = word[start...]
+        // Text such as `?next=magnet:?…` belongs to the web link it stands in.
+        guard word[..<start].firstMatch(of: /https?:\/\//.ignoresCase()) == nil else { return nil }
+        return link.lowercased().contains("xt=urn:bt") ? link : nil
     }
 
     private static func isBoundary(_ character: Character) -> Bool {

@@ -60,7 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
 
-    /// Dock drops and "Open With": links and link files. `macdm:` links go to the capture hub.
+    /// Dock drops and "Open With": links, link files, and `.torrent` files; and links of the schemes
+    /// `macdm:` and `magnet:`, which any web page can open.
     func application(_ application: NSApplication, open urls: [URL]) { open(urls) }
 
     func applicationDidBecomeActive(_ notification: Notification) { handoff?.look() }
@@ -78,7 +79,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func open(_ urls: [URL]) {
         CaptureHub.shared.open(urls)
-        Self.model?.receive(LinkInput.urls(opened: urls), origin: .dragDrop)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

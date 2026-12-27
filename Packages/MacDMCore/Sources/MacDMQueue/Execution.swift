@@ -185,6 +185,7 @@ extension QueueController {
 
     private func execute(_ run: Run) async {
         await run.previous?.value
+        if let hash = jobs[run.id]?.torrent?.infoHash { await endPreview(hash) }
         guard run.stop == nil, let job = jobs[run.id] else { return }
 
         guard let events = await openStream(run, job) else { return }

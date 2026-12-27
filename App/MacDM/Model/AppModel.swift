@@ -29,8 +29,8 @@ final class AppModel {
         didSet {
             guard sidebar != oldValue else { return }
             defaults?.set(sidebar.rawValue, forKey: "sidebarSelection")
-            // The menus must not act on downloads that a feed's items have taken the place of.
-            if sidebar.feedID != nil {
+            // The menus must not act on downloads that a feed's items or a search have taken the place of.
+            if !sidebar.showsDownloads {
                 selection = []
                 detailsID = nil
             }
@@ -74,6 +74,7 @@ final class AppModel {
     var fileRemoval: Removal?
     var prompt: Prompt?
     var alertMessage: String?
+    var isChoosingTorrent = false
     var importSession: ImportSession?
 
     /// Menu bar, Dock, clipboard, notifications, login item. nil in tests that don't need them.
@@ -85,18 +86,23 @@ final class AppModel {
 
     /// nil without the real queue.
     private(set) var feeds: FeedsModel?
-    /// The browser connection and the feeds.
+    /// nil without the real queue.
+    private(set) var search: SearchModel?
+    private(set) var searchSettings: SearchSettingsModel?
+    /// The browser connection, the feeds, and what follows the queue.
     @ObservationIgnored private(set) var live: LiveServices?
 
     /// Call once `start()` has returned.
     func startServices(hub: CaptureHub) async {
         guard isReady, live == nil, let stack = services.stack else {
-            if feeds == nil, sidebar.feedID != nil { sidebar = .all }
+            if feeds == nil, !sidebar.showsDownloads { sidebar = .all }
             return
         }
         let live = LiveServices(model: self, stack: stack, hub: hub)
         self.live = live
         feeds = live.feeds
+        search = live.search
+        searchSettings = live.searchSettings
         await live.start(settings)
     }
 
@@ -207,7 +213,9 @@ final class AppModel {
         case .jobChanged(let job): apply(job)
         case .jobRemoved(let id): drop(id)
         case .progress(let progress): receive(progress)
-        case .activity(let id, let activity): boxes[id]?.row.activity = activity
+        case .activity(let id, let activity):
+            boxes[id]?.row.activity = activity
+            if activity.torrent != nil, sort.column?.isVolatile == true { scheduleResort() }
         case .summary(let new):
             if new != summary {
                 summary = new
@@ -233,9 +241,14 @@ final class AppModel {
             lastApplied[job.id] = nil
             speedHistory[job.id] = nil
         }
-        if job.status != .waiting && job.status != .processing { box.row.activity = JobActivity() }
+        if job.status != .waiting && job.status != .processing {
+            // A torrent's numbers stay while it goes on downloading or seeding.
+            let goesOn = old.status == job.status && (job.status == .running || job.status == .completed)
+            let activity = JobActivity(torrent: goesOn ? box.row.activity.torrent : nil)
+            if box.row.activity != activity { box.row.activity = activity }
+        }
         let membershipChanged = old.status != job.status || old.category != job.category
-            || old.priority != job.priority || old.queueIndex != job.queueIndex
+            || old.priority != job.priority || old.queueIndex != job.queueIndex || old.isSeeding != job.isSeeding
         // Anything the search or the sort reads.
         let orderChanged = old.name != job.name || old.sources != job.sources || old.totalBytes != job.totalBytes
         if membershipChanged || orderChanged { setNeedsRebuild() }
@@ -338,7 +351,7 @@ final class AppModel {
             members[.category(job.category), default: []].append(job.id)
             if job.status != .completed { counts[.category(job.category), default: 0] += 1 }
         }
-        for item in [SidebarItem.all, .active, .queued, .failed] { counts[item] = members[item]?.count ?? 0 }
+        for item in [SidebarItem.all, .active, .queued, .failed, .seeding] { counts[item] = members[item]?.count ?? 0 }
         membership = members
         badges = counts
         refreshVisible()

@@ -2,13 +2,19 @@ import Foundation
 import MacDMCapture
 import MacDMFeeds
 import MacDMModels
+import MacDMSearch
 
-/// What runs beside the queue once it has started: the server for the browser extension, and the
-/// feeds. Both follow the settings.
+/// What runs beside the queue once it has started: the server for the browser extension, the feeds,
+/// torrent search, and what is done after downloads.
 @MainActor
 final class LiveServices {
     let control: CaptureServerControl
     let feeds: FeedsModel
+    let search: SearchModel
+    let searchSettings: SearchSettingsModel
+    /// nil without a desktop to show its questions on.
+    let afterAll: AfterAllCoordinator?
+    private var extractions: Task<Void, Never>?
     private let stack: CoreStack
 
     private struct Listener: Equatable {
@@ -34,6 +40,23 @@ final class LiveServices {
                 FeedJobState(status: box.row.job.status, fraction: box.row.fraction, finalPath: box.row.job.finalPath)
             }
         }
+        let client = SearchClient(secrets: stack.secrets)
+        search = SearchModel(client: client, settings: stack.settings, torrentDirectory: stack.paths.incomingTorrentsDirectory) {
+            [weak model] urls, immediately in
+            model?.receive(urls, origin: .manual, immediately: immediately)
+        }
+        searchSettings = SearchSettingsModel(settings: stack.settings, secrets: stack.secrets, client: client)
+        afterAll = AfterAllCoordinator.install(model: model, settings: stack.settings, secrets: stack.secrets,
+                                               system: stack.actions, queue: model.queue)
+        if let notifications = model.desktop?.notifications {
+            let stream = stack.post.extractions()
+            extractions = Task { await notifications.follow(stream) }
+        }
+        searchSettings.sourcesDidChange = { [weak model, search] sources in
+            model?.settings.searchSources = sources
+            Task { await search.reloadSources() }
+        }
+        search.copyText = { [weak model] in model?.copy($0) }
         feeds.feedsDidChange = { [weak model] in model?.feedsDidChange($0) }
         feeds.copyText = { [weak model] in model?.copy($0) }
         feeds.openFile = { [weak model] in model?.system.open($0) }
@@ -66,6 +89,9 @@ final class LiveServices {
 
     /// No more captures or feed items: the queue is about to stop.
     func stop() async {
+        afterAll?.stop()
+        extractions?.cancel()
+        search.stop()
         asked = nil
         await asking?.value
         _ = await control.apply(enabled: false, port: 0)

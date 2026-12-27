@@ -24,6 +24,9 @@ struct MainWindow: View {
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .sheet(item: $model.addRequest) { request in AddSheet(model: model, request: request) }
         .sheet(item: $model.prompt) { prompt in PromptSheet(model: model, prompt: prompt) }
+        .fileImporter(isPresented: $model.isChoosingTorrent, allowedContentTypes: [.torrent], allowsMultipleSelection: true) { result in
+            if case .success(let files) = result { model.receive(LinkInput.urls(opened: files), origin: .manual) }
+        }
         .modifier(RemovalAlerts(model: model))
         .modifier(OptionalFeedPresentations(model: model.feeds))
         .alert("MacDM", isPresented: Binding(get: { model.alertMessage != nil },
@@ -35,7 +38,9 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let feeds = model.feeds, let id = model.sidebar.feedID {
+        if let search = model.search, model.sidebar == .search {
+            SearchView(model: search)
+        } else if let feeds = model.feeds, let id = model.sidebar.feedID {
             FeedDetailView(model: feeds, feedID: id)
         } else {
             JobTable(model: model)

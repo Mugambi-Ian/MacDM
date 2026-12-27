@@ -33,15 +33,17 @@ enum QueueFactory {
         if sampleData != nil || environment["XCTestConfigurationFilePath"] != nil { return sample(environment: environment) }
         let paths = SupportServices.paths(environment: environment)
         return live(paths: paths, secrets: CoreStack.secrets(paths: paths),
-                    announcesDownloads: !SystemHooks.isDisabled(environment))
+                    announcesDownloads: !SystemHooks.isDisabled(environment),
+                    torrentAccess: .decide(environment: environment))
     }
 
-    static func live(paths: AppPaths, secrets: any SecretStoring, announcesDownloads: Bool) -> AppServices {
+    static func live(paths: AppPaths, secrets: any SecretStoring, announcesDownloads: Bool,
+                     torrentAccess: TorrentAccess = .thisMacOnly) -> AppServices {
         let prompts = OwnerPrompts()
         let stack = CoreStack(paths: paths, secrets: secrets,
                               actions: LiveSystemActions(announcesDownloads: announcesDownloads), prompts: prompts,
                               conditions: LiveSystemConditions.observingWorkspace(),
-                              feedConditions: LiveSystemConditions.observingWorkspace())
+                              feedConditions: LiveSystemConditions.observingWorkspace(), torrentAccess: torrentAccess)
         return AppServices(queue: LiveQueue(stack: stack), settings: stack.settings, stack: stack, prompts: prompts,
                            initialSettings: Settings(paths: paths))
     }

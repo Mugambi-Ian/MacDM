@@ -1,7 +1,8 @@
 import MacDMModels
 import SwiftUI
 
-/// Update Link, Add Mirror, and a custom speed limit.
+/// Update Link, Add Mirror, and a custom speed limit. "Choose Files…" and "Verify Checksum…" have
+/// sheets of their own, which it shows.
 struct PromptSheet: View {
     let model: AppModel
     let prompt: Prompt
@@ -18,6 +19,16 @@ struct PromptSheet: View {
     }
 
     var body: some View {
+        if let id = prompt.ids.first, let job = model.boxes[id]?.row.job, prompt.kind == .torrentFiles {
+            TorrentFilesSheet(model: model, id: job.id)
+        } else if let id = prompt.ids.first, let job = model.boxes[id]?.row.job, prompt.kind == .verify, let path = job.finalPath {
+            VerifyChecksumSheet(file: URL(filePath: path), expected: job.expectedSHA256 ?? "") { model.copy($0) }
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
             if prompt.kind == .speedLimit {
@@ -54,6 +65,7 @@ struct PromptSheet: View {
         case .updateLink: "Update Link"
         case .addMirror: "Add Mirror"
         case .speedLimit: "Speed Limit"
+        case .torrentFiles, .verify: ""
         }
     }
 
@@ -66,6 +78,7 @@ struct PromptSheet: View {
             if let url { model.addMirror(id, url) }
         case .speedLimit:
             model.update(prompt.ids, .speedLimit(unit.bytesPerSecond(text)))
+        case .torrentFiles, .verify: break
         }
         dismiss()
     }

@@ -80,6 +80,24 @@ struct TextCell: View {
     }
 }
 
+/// Download speed; for a torrent that is seeding, its upload speed with an arrow.
+struct SpeedCell: View {
+    let box: RowBox
+
+    var body: some View {
+        if box.row.job.status == .completed, let torrent = box.row.torrent, torrent.phase == .seeding {
+            Label(Format.speed(torrent.uploadBytesPerSecond), systemImage: "arrow.up")
+                .labelStyle(.titleAndIcon)
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Upload speed \(Format.speed(torrent.uploadBytesPerSecond))")
+        } else {
+            TextCell(box: box) { Format.speed($0.speed) }
+        }
+    }
+}
+
 struct AddedCell: View {
     let box: RowBox
 
@@ -97,6 +115,8 @@ struct ProgressCell: View {
     var body: some View {
         let row = box.row
         switch row.job.status {
+        case .completed where row.torrent.map { $0.phase == .seeding && !$0.isQueuedForSeeding } == true:
+            Label("Seeding", systemImage: "arrow.up.circle").foregroundStyle(.secondary).lineLimit(1)
         case .completed: status(String(localized: "Completed"))
         case .failed: status(String(localized: "Failed")).foregroundStyle(.red)
         case .queued: status(String(localized: "Queued"))

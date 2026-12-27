@@ -60,6 +60,8 @@ public actor QueueController: DraftAccepting, JobInserting {
     var seeds: [Job.ID: Seed] = [:]
     /// Seeding that ended by itself: not tried again until something changes.
     var seedHolds: Set<Job.ID> = []
+    /// Magnet links that the Add sheet is asking about, by info-hash.
+    var previews: [String: Preview] = [:]
     /// Metainfo of torrents taken off the list, for undo.
     var removedMetainfo: [(hash: String, data: Data)] = []
     /// The part of the global limit that torrents have.

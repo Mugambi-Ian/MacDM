@@ -50,15 +50,75 @@ extension QueueController {
 
     // MARK: Adding
 
-    /// What the Add sheet shows for a magnet link, a `file:` address of a `.torrent` file, or its
-    /// contents. The metainfo is kept in the data directory: call `forgetPreview` if no job is made.
-    public func inspectTorrent(_ input: TorrentInput) async throws -> TorrentPreview {
+    /// What the Add sheet shows for a draft: a magnet link, a `file:` address, or a web address of a
+    /// `.torrent` file, which is fetched. Throws an `EngineError`. The metainfo is kept in the data
+    /// directory: call `forgetPreview` if no job is made.
+    public func inspectTorrent(_ draft: JobDraft) async throws -> TorrentPreview {
         guard let torrents else { throw EngineError.invalidTorrent("Torrents are not available.") }
-        return try await torrents.inspect(input)
+        if TorrentLink.isMagnet(draft.url) || draft.url.isFileURL { return try await torrents.inspect(input(for: draft)) }
+        return try await torrents.inspect(.file(try await fetchTorrent(draft)))
     }
 
-    /// Fetches a `.torrent` file for `inspectTorrent`, without a job.
-    public func fetchTorrent(_ draft: JobDraft) async throws -> Data {
+    /// Asks peers what a magnet link is about, before there is a job. Trackers and peers are contacted.
+    /// Nothing of the torrent itself is kept. Ends with `CancellationError` when cancelled, or when a
+    /// job for the torrent starts.
+    public func fetchMetadata(_ preview: TorrentPreview) async throws -> TorrentPreview {
+        guard let torrents, let torrentFiles, !isShutDown else { throw EngineError.metadataTimeout }
+        let hash = preview.state.infoHash.lowercased()
+        guard previews[hash] == nil, job(withHash: hash) == nil else { throw EngineError.jobAlreadyRunning }
+        let folder = try torrentFiles.fetchDirectory()
+        var state = preview.state
+        state.seedPolicy = .stopWhenComplete
+        let job = Job(kind: .torrent, name: hash, explicitName: true, sources: [Source(url: preview.sourceURL)],
+                      destinationDirectory: folder.path(percentEncoded: false), torrent: state)
+        let work = Task { () throws -> TorrentState in
+            var failure: EngineError?
+            for await event in torrents.start(job, resume: false) {
+                if case .metadata(let state) = event, state.metadataComplete { return state }
+                if case .failed(let error, _) = event { failure = error }
+            }
+            throw failure ?? CancellationError()
+        }
+        let ending = Task {
+            let result = await work.result
+            await torrents.cancel(job.id, deleteFiles: true)
+            // A torrent this small was complete before it could be stopped.
+            try? FileManager.default.removeItem(at: folder.appending(path: hash))
+            torrentFiles.deleteResume(hash)
+            return result
+        }
+        previews[hash] = Preview(id: job.id, ending: Task { _ = await ending.value })
+        let result = await withTaskCancellationHandler { await ending.value } onCancel: {
+            Task { await torrents.cancel(job.id, deleteFiles: true) }
+        }
+        previews[hash] = nil
+        if Task.isCancelled {
+            forgetPreview(hash)
+            throw CancellationError()
+        }
+        let found = try result.get()
+        guard let data = torrentFiles.metainfo(hash) else { throw EngineError.metadataTimeout }
+        var full = try await torrents.inspect(.file(data))
+        full.sourceURL = preview.sourceURL
+        full.state.magnet = preview.state.magnet
+        if !full.state.isPrivate { full.state.trackers = Self.union(preview.state.trackers, found.trackers) }
+        return full
+    }
+
+    struct Preview {
+        let id: Job.ID
+        let ending: Task<Void, Never>
+    }
+
+    /// A job for the torrent is about to start: the client takes a torrent only once.
+    func endPreview(_ hash: String) async {
+        guard let preview = previews[hash.lowercased()] else { return }
+        await torrents?.cancel(preview.id, deleteFiles: true)
+        await preview.ending.value
+    }
+
+    /// A `.torrent` file from the web, without a job.
+    private func fetchTorrent(_ draft: JobDraft) async throws -> Data {
         guard let torrentFiles, let (url, authorization) = Self.webURL(draft.url) else { throw EngineError.invalidURL }
         let id = UUID()
         let folder = try torrentFiles.fetchDirectory()
@@ -115,23 +175,7 @@ extension QueueController {
             return .failure(Refusal(error: draft.url.isFileURL ? EngineError.invalidURL.jobError() : .torrentsUnavailable))
         }
         do {
-            let input: TorrentInput
-            if draft.url.isFileURL {
-                // Only a file that the owner picked: a web page must not make MacDM read this Mac's files.
-                guard draft.kind == .torrent || TorrentLink.isTorrent(draft.url), !draft.origin.isCaptured else {
-                    return .failure(Refusal(error: EngineError.invalidURL.jobError()))
-                }
-                let file = draft.url
-                input = .file(try TorrentLink.read(file))
-                // It waited there only to be read.
-                if let folder = try? torrentFiles?.fetchDirectory(),
-                   file.deletingLastPathComponent().standardizedFileURL.path() == folder.standardizedFileURL.path() {
-                    _ = unlink(file.path(percentEncoded: false))
-                }
-            } else {
-                input = .magnet(draft.url.absoluteString)
-            }
-            let preview = try await torrents.inspect(input)
+            let preview = try await torrents.inspect(input(for: draft))
             var draft = draft
             draft.url = preview.sourceURL
             draft.kind = .torrent
@@ -143,6 +187,20 @@ extension QueueController {
         } catch {
             return .failure(Refusal(error: EngineError.invalidTorrent("\(type(of: error))").jobError()))
         }
+    }
+
+    private func input(for draft: JobDraft) throws -> TorrentInput {
+        let file = draft.url
+        guard file.isFileURL else { return .magnet(file.absoluteString) }
+        // Only a file that the owner picked: a web page must not make MacDM read this Mac's files.
+        guard draft.kind == .torrent || TorrentLink.isTorrent(file), !draft.origin.isCaptured else { throw EngineError.invalidURL }
+        let data = try TorrentLink.read(file)
+        // It waited there only to be read.
+        if let folder = try? torrentFiles?.fetchDirectory(),
+           file.deletingLastPathComponent().standardizedFileURL.path() == folder.standardizedFileURL.path() {
+            _ = unlink(file.path(percentEncoded: false))
+        }
+        return .file(data)
     }
 
     /// A draft whose torrent is known. The same torrent is never added twice.
