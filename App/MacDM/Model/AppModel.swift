@@ -210,6 +210,19 @@ final class AppModel {
         await desktop?.notifications.settle()
     }
 
+    /// After `shutDown`: what to tell the owner when the list or the settings are not on the disk.
+    func saveBeforeQuitting() async -> String? {
+        do {
+            try await queue.save()
+            return nil
+        } catch {
+            let isFull = [.ENOSPC, .EDQUOT].contains((error as? POSIXError)?.code)
+            return isFull
+                ? String(localized: "The disk is full. Free some space, then try again. If you quit now, the latest changes to your downloads are lost.")
+                : String(localized: "\(error.localizedDescription) If you quit now, the latest changes to your downloads are lost.")
+        }
+    }
+
     // MARK: Events
 
     func handle(_ event: QueueEvent) {

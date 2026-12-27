@@ -108,7 +108,7 @@ final class JobRunner: @unchecked Sendable {
     // MARK: - Life cycle
 
     private func end(_ ending: Ending) {
-        state.withLock { if $0.ending == nil { $0.ending = ending } }
+        state.withLock { $0.ending.settle(ending) }
         main.withLock { $0 }?.cancel()
         wake()
     }
@@ -122,11 +122,11 @@ final class JobRunner: @unchecked Sendable {
             try await prepare()
             await supervise()
         } catch let error as EngineError {
-            state.withLock { if $0.ending == nil { $0.ending = .failed(error) } }
+            state.withLock { $0.ending.settle(.failed(error)) }
         } catch let pause as PauseError {
-            state.withLock { if $0.ending == nil { $0.ending = .pausing(pause.reason) } }
+            state.withLock { $0.ending.settle(.pausing(pause.reason)) }
         } catch {
-            state.withLock { if $0.ending == nil { $0.ending = .paused } }
+            state.withLock { $0.ending.settle(.paused) }
         }
         await shutDown(onEnd: onEnd)
     }
@@ -233,6 +233,13 @@ final class JobRunner: @unchecked Sendable {
         try Task.checkCancellation()
         events.yield(.probed(probe))
 
+        // A link that now leads to a sign-in page says nothing about the file.
+        let savedName = saved.map { (($0.state.partPath as NSString).lastPathComponent as NSString).deletingPathExtension }
+        let fileName = savedName ?? (request.name.isEmpty ? probe.fileName : request.name)
+        if let known = saved?.state.total ?? request.expectedTotal, probe.isPage(insteadOf: known, name: fileName) {
+            throw EngineError.linkExpired(host: probe.finalURL.displayHost)
+        }
+
         var validators = probe.validators
         if let saved {
             guard probe.isRanged, probe.total == saved.state.total,
@@ -266,6 +273,7 @@ final class JobRunner: @unchecked Sendable {
         state.withLock { state in
             state.isRanged = probe.isRanged
             state.contentType = probe.contentType
+            state.fileName = fileName
             state.reference = probe.sourceIndex
             state.isAdoptedFrom = saved?.state.adoptedFrom
             state.sources = sources.enumerated().map { index, source in
@@ -431,7 +439,7 @@ final class JobRunner: @unchecked Sendable {
         let now = clock.elapsed()
         state.withLock { state in
             state.startedAt = now
-            state.ending = state.ending ?? .finished
+            state.ending.settle(.finished)
         }
     }
 
@@ -483,7 +491,7 @@ final class JobRunner: @unchecked Sendable {
             if interval >= Self.suspensionInterval {
                 // The Mac was asleep, which says nothing about the server. This can run before the
                 // queue hears that the Mac woke, and it may never hear of a brief wake.
-                state.lastActivity = min(now, state.lastActivity + interval)
+                state.lastActivity = max(state.lastActivity, min(now, state.lastActivity + interval))
                 state.offlineSince = state.offlineSince.map { min(now, $0 + interval) }
             }
             let bytes = state.written - state.sampledWritten
@@ -499,9 +507,9 @@ final class JobRunner: @unchecked Sendable {
                                     ceiling: state.hostCeiling(now), now: now)
             closeSurplus(&state)
 
-            if let since = state.offlineSince, now - since >= Self.offlineLimit { state.ending = .pausing(.networkUnavailable) }
+            if let since = state.offlineSince, now - since >= Self.offlineLimit { state.ending.settle(.pausing(.networkUnavailable)) }
             let isWaiting = !state.connections.values.contains { $0.phase == .fetching }
-            if isWaiting, now - state.lastActivity >= .seconds(settings.stallTimeout), state.ending == nil { state.ending = .failed(.stalled) }
+            if isWaiting, now - state.lastActivity >= .seconds(settings.stallTimeout) { state.ending.settle(.failed(.stalled)) }
 
             let isDue = now - state.lastCheckpoint >= Self.checkpointInterval && !state.isCheckpointing
             if isDue {
@@ -563,7 +571,8 @@ final class JobRunner: @unchecked Sendable {
         let runtime = state.sources[source]
         return FetchPlan(entry: entry.id, sourceIndex: source, url: runtime.url,
                          range: state.isRanged ? entry.segment.cursor..<entry.segment.end : nil,
-                         total: state.map.total, validators: runtime.validators, isPrimary: source == state.reference)
+                         total: state.map.total, validators: runtime.validators, isPrimary: source == state.reference,
+                         excludesPages: WebPage.isExcluded(contentType: state.contentType, name: state.fileName))
     }
 
     // MARK: - Serving one connection
@@ -580,7 +589,9 @@ final class JobRunner: @unchecked Sendable {
             var outcome = await connection.fetch(current)
             if case .streamEnded(let isUnproven) = outcome {
                 if isUnproven, await !connection.isStillOpen(current.url) {
-                    outcome = brokenOff()
+                    // It seems to have been cut off. Better no file than a shortened one that looks
+                    // complete.
+                    outcome = .endedEarly
                 } else {
                     state.withLock { $0.map.endStream() }
                     outcome = .finished
@@ -598,18 +609,6 @@ final class JobRunner: @unchecked Sendable {
         connection.close()
         state.withLock { _ = $0.connections.removeValue(forKey: connection.id) }
         wake()
-    }
-
-    /// A stream of unknown length seems to have been cut off. Better no file than a shortened one that
-    /// looks complete.
-    private func brokenOff() -> FetchOutcome {
-        state.withLock { state in
-            state.brokenStreams += 1
-            if state.brokenStreams >= 3, state.ending == nil {
-                state.ending = .failed(.protocolViolation("the server closes the connection before the end of the file"))
-            }
-        }
-        return .endedEarly
     }
 
     private func nextPlan(_ id: SegmentMap.ConnectionID) -> FetchPlan? {
@@ -638,13 +637,16 @@ final class JobRunner: @unchecked Sendable {
             switch outcome {
             case .stopped: return .close
             case .finished: return .again
-            case .endedEarly, .streamEnded: return transient(&state, id, index, now)
+            case .endedEarly, .streamEnded:
+                if isCutOffForGood(&state, .protocolViolation(EngineError.brokenOff)) { return .close }
+                return transient(&state, id, index, now)
             case .disk(let code):
                 state.ending = .pausing(pauseReason(code, state))
                 return .close
             case .resourceChanged:
                 if plan.isPrimary { state.ending = .failed(.resourceChanged) } else { drop(&state, index, "it serves a different file") }
                 return .close
+            case .signInPage: return fatal(&state, plan, .linkExpired(host: plan.url.displayHost), now)
             case .tooManyRedirects: return fatal(&state, plan, .tooManyRedirects, now)
             case .protocolViolation(let detail):
                 engineLog.error("protocol violation from \(host, privacy: .private): \(detail, privacy: .public)")
@@ -665,10 +667,21 @@ final class JobRunner: @unchecked Sendable {
                 guard Transport.isTransient(code) else {
                     return fatal(&state, plan, .network(code: code, host: plan.url.displayHost), now)
                 }
+                if hadResponse, !Transport.isOffline(code), isCutOffForGood(
+                    &state, code == URLError.timedOut.rawValue ? .stalled : .protocolViolation(EngineError.brokenOff)) { return .close }
                 if !hadResponse, isRefusal(code, state, record, host, now) { return refused(&state, record, host, nil, now) }
                 return transient(&state, id, index, now)
             }
         }
+    }
+
+    /// Section 8.2: a file that has to start over each time is not tried for ever.
+    private func isCutOffForGood(_ state: inout JobState, _ error: EngineError) -> Bool {
+        guard !state.isRanged else { return false }
+        state.brokenStreams += 1
+        guard state.brokenStreams >= Prober.maximumAttempts else { return false }
+        state.ending = .failed(error)
+        return true
     }
 
     /// Section 6.3. Only when others get through: if nobody does, the host is down, not refusing.
@@ -685,6 +698,7 @@ final class JobRunner: @unchecked Sendable {
             // The server may still be counting a connection we just closed.
             limit.lastLocalCancel = nil
             state.hosts[host] = limit
+            state.grantWait(retryAfter, now: now)
             let delay = max(retryAfter ?? .zero, nextDelay(&state, record.connection.id))
             state.connections[record.connection.id]?.phase = .backingOff
             return .backOff(delay)
@@ -694,6 +708,7 @@ final class JobRunner: @unchecked Sendable {
                                    backOff: { BackOff.delay(attempt: $0, jitter: environment.jitter()) }, now: now)
         state.hosts[host] = limit
         if let ceiling {
+            state.grantWait(retryAfter, now: now)
             // Connections that do deliver are kept, even above the new ceiling.
             let working = state.connections.values.count { $0.phase == .fetching }
             state.controller.refused(allowed: max(state.hostCeiling(now), working, 1), now: now)
@@ -758,7 +773,7 @@ final class JobRunner: @unchecked Sendable {
     private func kill(_ state: inout JobState, _ index: Int, _ error: EngineError, _ now: Duration) {
         state.sources[index].fatalError = error
         guard state.hasLivingSource else {
-            state.ending = .failed(state.sources.count == 1 ? error : .allSourcesDead)
+            state.ending.settle(.failed(state.sources.count == 1 ? error : .allSourcesDead))
             return
         }
         if index == state.reference {
@@ -776,7 +791,7 @@ final class JobRunner: @unchecked Sendable {
         state.sources[index].phase = .dead(reason: reason)
         events.yield(.warning(.mirrorDropped(host: state.sources[index].url.displayHost, reason: reason)))
         report(state, index, clock.elapsed())
-        if !state.hasLivingSource, state.ending == nil { state.ending = .failed(.allSourcesDead) }
+        if !state.hasLivingSource { state.ending.settle(.failed(.allSourcesDead)) }
     }
 
     private func report(_ state: JobState, _ index: Int, _ now: Duration) {
@@ -808,8 +823,8 @@ final class JobRunner: @unchecked Sendable {
     }
 
     private func resolve(_ index: Int, after error: EngineError) async {
-        let (requests, original, known, part, map) = state.withLock { state in
-            (state.requests, state.sources[index].original, state.sources[index].validators, state.part, state.map)
+        let (requests, original, known, part, map, name, type) = state.withLock { state in
+            (state.requests, state.sources[index].original, state.sources[index].validators, state.part, state.map, state.fileName, state.contentType)
         }
         let prober = Prober(requests: requests, sessions: sessions, clock: clock, jitter: environment.jitter)
         let verdict: Result<ProbeResult, EngineError>
@@ -826,7 +841,8 @@ final class JobRunner: @unchecked Sendable {
                     }
                 }
             }
-            verdict = isSame ? .success(probe) : .failure(.resourceChanged)
+            let isPage = probe.isPage(insteadOf: map.total, name: name, contentType: type)
+            verdict = isSame ? .success(probe) : .failure(isPage ? .linkExpired(host: probe.finalURL.displayHost) : .resourceChanged)
         } catch let failure as EngineError {
             verdict = .failure(failure)
         } catch {
@@ -844,12 +860,12 @@ final class JobRunner: @unchecked Sendable {
                 events.yield(.warning(.linkRefreshed(host: probe.finalURL.displayHost)))
                 report(state, index, now)
             case .failure(.resourceChanged):
-                if index == state.reference { state.ending = state.ending ?? .failed(.resourceChanged) } else { drop(&state, index, "it serves a different file") }
+                if index == state.reference { state.ending.settle(.failed(.resourceChanged)) } else { drop(&state, index, "it serves a different file") }
             case .failure(.network):
                 state.sources[index].lastResolve = nil
                 state.sources[index].restingUntil = now + .seconds(5)
-            case .failure:
-                kill(&state, index, error, now)
+            case .failure(let failure):
+                if case .linkExpired = failure { kill(&state, index, failure, now) } else { kill(&state, index, error, now) }
             }
         }
     }
@@ -972,6 +988,7 @@ final class JobRunner: @unchecked Sendable {
             let count = Int64(result.written)
             state.written += count
             state.lastActivity = now
+            state.grantedWaits = 0
             state.offlineSince = nil
             state.sources[plan.sourceIndex].bytes += count
             state.connections[id]?.bytesSinceFailure += count

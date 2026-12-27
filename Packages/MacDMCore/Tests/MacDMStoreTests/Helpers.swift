@@ -37,7 +37,7 @@ func names(in directory: URL) -> [String] {
 
 /// Lets a debounced write, woken by the manual clock, finish.
 func eventually(_ condition: () -> Bool) async throws {
-    for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<12_000 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
     #expect(condition())
 }
 

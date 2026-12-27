@@ -109,15 +109,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hasReplied = true
             sender.reply(toApplicationShouldTerminate: true)
         }
+        func startPatience() -> Task<Void, Never> {
+            Task { if (try? await Task.sleep(for: Self.quitPatience)) != nil { reply() } }
+        }
+        var patience = startPatience()
         Task {
             await model.shutDown()
-            reply()
-        }
-        Task {
-            try? await Task.sleep(for: Self.quitPatience)
+            while let problem = await model.saveBeforeQuitting(), !hasReplied {
+                // The owner may take a while to free some space; each try then gets its own time.
+                patience.cancel()
+                guard wantsAnotherTry(problem) else { break }
+                patience = startPatience()
+            }
             reply()
         }
         return .terminateLater
+    }
+
+    private func wantsAnotherTry(_ problem: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Your download list could not be saved")
+        alert.informativeText = problem
+        alert.addButton(withTitle: String(localized: "Try Again"))
+        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func confirmQuit(_ model: AppModel) -> Bool {

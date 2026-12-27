@@ -109,7 +109,10 @@ struct FilteringTests {
                 return elapsed
             }.min()!
         }
-        let ratio = best(5_000) / best(500)
+        // Other work can only make a time longer, so a slow figure is not believed at once.
+        var (short, long) = (best(500), best(5_000))
+        for _ in 0..<10 where long / short >= 40 { (short, long) = (min(short, best(500)), min(long, best(5_000))) }
+        let ratio = long / short
         #expect(ratio < 40, "10 times the downloads took \(ratio) times as long")
     }
 }

@@ -75,7 +75,7 @@ import Testing
         let request = harness.request(server.url("e3b.bin", size: 6 * MiB, seed: 3, ["chunked": "1", "dropafter": "\(3 * MiB)"]))
         let outcome = await harness.run(request)
         guard case .protocolViolation = outcome.failure else { return #expect(Bool(false), "\(String(describing: outcome.events.last))") }
-        #expect(try server.requests().fetches.count == 3)
+        #expect(try server.requests().fetches.count == 5)
     }
 
     @Test func E4_pauseResumeFetchesNothingTwice() async throws {
