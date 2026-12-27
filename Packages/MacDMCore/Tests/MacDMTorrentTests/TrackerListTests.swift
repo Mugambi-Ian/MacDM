@@ -59,6 +59,52 @@ struct TrackerListTests {
         await leecher.client.shutDown()
     }
 
+    private static func hybrid(_ trackers: [[String]]) -> TorrentFixture {
+        .version2("both.bin", [.init(["both.bin"], size: 300_000)], .hybrid, trackers: trackers)
+    }
+
+    /// A hybrid torrent has two swarms: one request asks for both.
+    @Test(arguments: ["http", "udp"]) func T54_hybridTorrentsAreScrapedUnderBothHashes(kind: String) async throws {
+        let tracker = try await TorrentTracker.start()
+        let fixture = Self.hybrid([[kind == "http" ? tracker.httpURL : tracker.udpURL]])
+        let hashes = [fixture.infoHashHex, String(fixture.infoHashV2Hex.prefix(40))]
+        // It must be there before the scrape, or an HTTP tracker has nothing to say.
+        let policy = NetworkPolicy.loopback(allowsHost: { LoopbackGuard.allows(host: $0) })
+        let visitor = TrackerClient(session: { LoopbackGuard.install(in: $0) }, policy: policy, time: .make(ContinuousClock()), userAgent: "Test")
+        for (index, hash) in hashes.enumerated() {
+            for number in 0...index {
+                _ = try await visitor.announce(AnnounceRequest(infoHash: Digest20(hex: hash)!, peerID: .random(), port: UInt16(9 + number), uploaded: 0, downloaded: 0,
+                                                               left: 1, event: .started, key: 1), to: fixtureAddress(fixture))
+            }
+        }
+        let client = try TestClient()
+        let (job, _) = try await client.seed(fixture)
+        await eventually { !tracker.scrapes().isEmpty }
+        #expect(tracker.scrapes().allSatisfy { $0.info_hashes == hashes })
+        // One leecher in one swarm and two in the other: the larger number, not three.
+        await eventually { await client.client.torrentSnapshot(job.id)?.trackers.first?.leechers == 2 }
+        await client.client.shutDown()
+    }
+
+    private func fixtureAddress(_ fixture: TorrentFixture) throws -> String { try #require(Metainfo(torrentFile: fixture.metainfo).trackers.first?.first) }
+
+    @Test func T55_aRemovedTrackerIsToldForBothHashes() async throws {
+        let (a, b) = ("http://127.0.0.1:1/announce", "http://127.0.0.1:2/announce")
+        let tracker = FakeTracker { _, _ in none }
+        let client = try TestClient(environment: { $0.tracker = tracker })
+        let fixture = Self.hybrid([[a], [b]])
+        let (job, _) = try await client.seed(fixture)
+        let hashes = [fixture.infoHashHex, String(fixture.infoHashV2Hex.prefix(40))].sorted()
+        func said(_ event: AnnounceEvent, to address: String) -> [String] {
+            tracker.all.filter { $0.request.event == event && $0.address == address }.map(\.request.infoHash.hex).sorted()
+        }
+        await eventually { await client.client.torrentSnapshot(job.id)?.trackers.allSatisfy { $0.status == .working } == true }
+        #expect(try await client.client.setTrackers(job.id, [[b]]) == [[b]])
+        await eventually { said(.stopped, to: a) == hashes }
+        await client.client.shutDown()
+        #expect(said(.stopped, to: a) == hashes && said(.stopped, to: b) == hashes)
+    }
+
     @Test func refusedScrapesAreNotShown() async throws {
         let tracker = try await TorrentTracker.start(["--no-scrape"])
         let fixture = TorrentFixture.single("noscrape.bin", size: 100_000, trackers: [[tracker.httpURL], [tracker.udpURL]])

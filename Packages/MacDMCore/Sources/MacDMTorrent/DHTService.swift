@@ -231,7 +231,7 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
     }
 
     /// The other nodes agree on our address. An id that does not fit it is given up (BEP 42).
-    private func weAreSeen(at address: PeerAddress) {
+    func weAreSeen(at address: PeerAddress) {
         let family = DHTFamily.of(address)
         external[family] = address
         let now = time.now()

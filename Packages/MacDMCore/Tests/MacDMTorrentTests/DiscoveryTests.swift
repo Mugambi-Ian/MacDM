@@ -13,12 +13,12 @@ final class LoopbackNode: Sendable {
     private let folder: TemporaryDirectory
     let anchor = InfoHash(v1: Digest20(sha1: Data(UUID().uuidString.utf8)))
 
-    init(routers: [UInt16], host: String = "127.0.0.1", clock: any Clock<Duration> = ContinuousClock()) async throws {
+    init(routers: [UInt16], hosts: [String] = ["127.0.0.1"], clock: any Clock<Duration> = ContinuousClock()) async throws {
         folder = try TemporaryDirectory()
         let policy = NetworkPolicy.loopback { LoopbackGuard.allows(host: $0) }
         udp = UDPPort(policy: policy)
         var configuration = DHTConfiguration()
-        configuration.routers = routers.map { DHTRouter(host: host, port: $0) }
+        configuration.routers = routers.flatMap { port in hosts.map { DHTRouter(host: $0, port: port) } }
         service = DHTService(configuration: configuration, policy: policy, time: .make(clock), udp: udp,
                              file: folder.url.appending(path: "dht.dat"), isEnabled: true, port: 0)
         // It runs only while something needs it.
@@ -29,9 +29,9 @@ final class LoopbackNode: Sendable {
     var port: UInt16 { service.nodePort ?? 0 }
 
     /// The first of them knows nobody; the others start from it.
-    static func network(_ count: Int, host: String = "127.0.0.1") async throws -> [LoopbackNode] {
+    static func network(_ count: Int, hosts: [String] = ["127.0.0.1"]) async throws -> [LoopbackNode] {
         var nodes: [LoopbackNode] = []
-        for _ in 0..<count { nodes.append(try await LoopbackNode(routers: nodes.first.map { [$0.port] } ?? [], host: host)) }
+        for _ in 0..<count { nodes.append(try await LoopbackNode(routers: nodes.first.map { [$0.port] } ?? [], hosts: hosts)) }
         return nodes
     }
 

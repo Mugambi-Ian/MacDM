@@ -90,6 +90,25 @@ struct FastExtensionTests {
         await client.client.shutDown()
     }
 
+    /// The set is made from the hash of the handshake, so each swarm of a hybrid torrent has its own.
+    @Test(arguments: [false, true]) func T48_versionTwo(usesVersion1Hash: Bool) async throws {
+        let fixture = TorrentFixture.version2("two.bin", [.init(["two.bin"], size: 40 * 32_768)], usesVersion1Hash ? .hybrid : .v2, pieceLength: 32_768)
+        let client = try TestClient(environment: noTracker)
+        try await client.seed(fixture)
+        let peer = try await greet(client, fixture)
+        #expect(try await peer.receiveMessage()?.id == 14)
+        try await peer.send(ScriptedPeer.frame(15))
+        var allowed: [Int] = []
+        while allowed.count < 10 { if let message = try await peer.receiveMessage(), message.id == 17 { allowed.append(words(message.payload)[0]) } }
+        let version2 = try #require(fixture.infoHashV2)
+        let hash = try #require(Digest20(usesVersion1Hash ? fixture.infoHash : Data(version2.prefix(20))))
+        #expect(allowed == AllowedFast.pieces(for: PeerAddress(host: "127.0.0.1", port: 1)!, infoHash: hash, pieceCount: 40))
+        try await peer.send(ScriptedPeer.frame(6, payload(allowed[3], 0, blockSize)))
+        let answer = try #require(await peer.receiveMessage())
+        #expect(answer.id == 7 && answer.payload.dropFirst(8) == fixture.data(offset: Int64(allowed[3] * 32_768), length: blockSize))
+        await client.client.shutDown()
+    }
+
     /// Neither has a tracker of its own; the seeder never unchokes anybody at first.
     @Test func T48_twoClients() async throws {
         let fixture = TorrentFixture.single("two.bin", size: 40 * 32_768, pieceLength: 32_768)

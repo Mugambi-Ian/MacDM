@@ -215,6 +215,45 @@ private func response(_ data: Data?) -> DHTMessage.Response? {
         check(!table.answered(DHTContact(id: own, address: host(77)), late))
     }
 
+    /// BEP 42: whoever chose an id to sit near a torrent gives way to those whose id fits their address.
+    @Test func fullBucketsPreferIDsThatFitTheAddress() throws {
+        let place = 2
+        func secure(_ index: Int) -> DHTContact {
+            while true {
+                let contact = DHTContact(id: .secure(for: host(index)), address: host(index))
+                if own.sharedBits(with: contact.id) == place { return contact }
+            }
+        }
+        var table = DHTRoutingTable(ownID: own, now: .zero)
+        let chosen = (0..<8).map { DHTContact(id: own.random(sharing: place), address: host($0)) }
+        #expect(chosen.allSatisfy { !$0.isSecure })
+        for contact in chosen { check(table.answered(contact, .zero)) }
+        // Ids are made from three random bits and the address, so not every address reaches this bucket.
+        let candidates = (100..<400).filter { index in
+            (0..<8).contains { own.sharedBits(with: .secure(for: host(index), random: $0)) == place }
+        }
+        try #require(candidates.count >= 9)
+        let fitting = candidates.prefix(9).map(secure)
+        for contact in fitting.prefix(8) { check(table.answered(contact, .seconds(1))) }
+        #expect(table.nodes.allSatisfy(\.contact.isSecure) && table.nodes.count == 8 && table.brokenInvariant == nil)
+        // Not at the cost of each other, and never the other way round.
+        check(!table.answered(fitting[8], .seconds(2)))
+        check(!table.answered(DHTContact(id: own.random(sharing: place), address: host(50)), .seconds(2)))
+        #expect(table.brokenInvariant == nil)
+    }
+
+    /// The nodes say in every answer how they see the one who asked.
+    @Test func aNodeLearnsItsAddressFromOthers() {
+        let network = Network()
+        for index in 1...12 { network.add(host(index), known: index == 1 ? [] : [DHTContact(id: network.nodes[host(1)]!.id, address: host(1))]) }
+        network.run(.seconds(60))
+        let node = network.add(host(500), known: [DHTContact(id: network.nodes[host(1)]!.id, address: host(1))])
+        var seen: [PeerAddress] = []
+        node.foundOwnAddress = { seen.append($0) }
+        network.run(.seconds(120))
+        #expect(!seen.isEmpty && seen.allSatisfy { $0.ip == host(500).ip })
+    }
+
     @Test func oneHostHasOnePlace() {
         var table = DHTRoutingTable(ownID: own, now: .zero)
         let first = DHTContact(id: own.random(sharing: 1), address: host(1))
