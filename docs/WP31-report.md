@@ -62,3 +62,8 @@ Transfer tests are in `Version2TransferTests`, the others in `Version2FormatTest
 - The metadata that a peer sends (at most 10 MiB) is hashed on the session's queue, as before this package:
   the answer decides at once whether the peer is struck. Everything else is hashed on the hash queue.
 - The app does not use the torrent client yet (WP28), so nothing was checked by running it.
+
+## Test run
+
+`MACDM_SKIP_UI_TESTS=1 scripts/test.sh` on the branch with `build/integration` (08e159e) merged; the figures
+are in the hand-over message. UI tests were not run.
