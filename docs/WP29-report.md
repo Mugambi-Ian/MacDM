@@ -33,7 +33,7 @@ Test tools: `Tools/mse/mse.py`, a separate Python implementation of the encrypti
 |---|---|
 | Python's `pow` | 352 exponentiations: 251 modulo the prime of the protocol, 101 modulo other odd numbers |
 | Published vectors | RC4 (RFC 6229 and a common test vector). The prime was checked to be a safe prime |
-| `mse.py`, byte for byte | 120 handshakes with fixed random values: every message, both roles, both methods |
+| `mse.py`, byte for byte | 48 handshakes with fixed random values: every message, both roles, both methods |
 | `mse.py`, live | Whole downloads with Python on either side, RC4 and plaintext after the handshake, padding 0, 512 and random |
 | Packets typed in by hand from the RFCs | PCP and NAT-PMP |
 | Only code written here | UPnP search, description and SOAP; the scripted routers were written by the same author |
