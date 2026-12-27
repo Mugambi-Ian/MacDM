@@ -6,6 +6,8 @@ import MacDMModels
 struct TrackerSchedule: Sendable {
     static let minimumInterval = Duration.seconds(60)
     private static let maximumInterval: Int64 = 86_400
+    /// Between two scrapes of one tracker (spec/13 section 20.7).
+    static let scrapeInterval = Duration.seconds(15 * 60)
     static let backOff: [Duration] = [1, 2, 5, 15, 30].map { .seconds($0 * 60) }
 
     struct Announce: Sendable, Equatable {
@@ -26,7 +28,15 @@ struct TrackerSchedule: Sendable {
         var peersReturned = 0
         var seeds: Int?
         var leechers: Int?
+        var completed: Int?
         var lastAnswer: Duration?
+        var nextScrape = Duration.zero
+        var isScraping = false
+
+        init(_ address: String) {
+            self.address = address
+            host = URLComponents(string: address)?.host ?? "?"
+        }
     }
 
     private struct Tier {
@@ -60,9 +70,74 @@ struct TrackerSchedule: Sendable {
         let known = Set(tiers.flatMap { $0.entries.map(\.address) })
         for var addresses in Metainfo.cleanTiers(trackers).map({ $0.filter { !known.contains($0) } }) where !addresses.isEmpty {
             shuffle(&addresses)
-            tiers.append(Tier(entries: addresses.map { Entry(address: $0, host: URLComponents(string: $0)?.host ?? "?") }, next: now))
+            tiers.append(Tier(entries: addresses.map(Entry.init), next: now))
         }
     }
+
+    private func place(of address: String) -> (tier: Int, entry: Int)? {
+        for (index, tier) in tiers.enumerated() { if let entry = tier.entries.firstIndex(where: { $0.address == address }) { return (index, entry) } }
+        return nil
+    }
+
+    func contains(_ address: String) -> Bool { place(of: address) != nil }
+
+    /// The owner's list takes the place of ours, in the order given. What is known about trackers that
+    /// stay is kept. Returns what those that go must still hear.
+    mutating func replace(_ addresses: [[String]], now: Duration) -> [Announce] {
+        let old = tiers
+        let entries = Dictionary(old.flatMap(\.entries).map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
+        let active = Dictionary(old.map { ($0.entries[$0.current].address, $0) }, uniquingKeysWith: { first, _ in first })
+        tiers = addresses.map { addresses in
+            var tier = Tier(entries: addresses.map { entries[$0] ?? Entry($0) }, next: now)
+            // A tier whose tracker in use is here goes on with its timetable.
+            guard let position = addresses.firstIndex(where: { active[$0] != nil }), let before = active[addresses[position]] else { return tier }
+            tier.isAnnouncing = before.isAnnouncing
+            tier.mustRepeat = before.mustRepeat
+            tier.failedRounds = before.failedRounds
+            tier.next = before.next
+            tier.earliest = before.earliest
+            // The next announce starts with the owner's first choice; at once, if that one is new.
+            tier.current = before.isAnnouncing ? position : 0
+            if !before.isAnnouncing, entries[addresses[0]] == nil { tier.next = now }
+            return tier
+        }
+        let kept = Set(addresses.joined())
+        return old.enumerated().flatMap { index, tier in
+            tier.entries.filter { $0.isStarted && !kept.contains($0.address) }.map { Announce(tier: index, address: $0.address, event: .stopped) }
+        }
+    }
+
+    // MARK: Scraping
+
+    /// Trackers to ask for their numbers now, a few at a time. Each must be followed by `scraped`.
+    mutating func dueScrapes(_ now: Duration) -> [String] {
+        var result: [String] = []
+        for index in tiers.indices {
+            for position in tiers[index].entries.indices where result.count < 4 {
+                let entry = tiers[index].entries[position]
+                guard !entry.isScraping, entry.nextScrape <= now, Scrape.isPossible(entry.address) else { continue }
+                tiers[index].entries[position].isScraping = true
+                result.append(entry.address)
+            }
+        }
+        return result
+    }
+
+    /// `response` nil: it failed. That says nothing about announces, so it is not shown.
+    mutating func scraped(_ address: String, _ response: ScrapeResponse?, now: Duration) {
+        guard let (tier, position) = place(of: address) else { return }
+        var entry = tiers[tier].entries[position]
+        entry.isScraping = false
+        entry.nextScrape = now + max(Self.scrapeInterval, clamp(response?.minimumInterval ?? 0))
+        if let counts = response?.combined {
+            entry.seeds = counts.seeds ?? entry.seeds
+            entry.leechers = counts.leechers ?? entry.leechers
+            entry.completed = counts.completed ?? entry.completed
+        }
+        tiers[tier].entries[position] = entry
+    }
+
+    // MARK: Announcing
 
     /// Announces to make now. Each must be followed by `succeeded` or `failed`.
     mutating func due(_ now: Duration) -> [Announce] {
@@ -77,13 +152,14 @@ struct TrackerSchedule: Sendable {
     }
 
     mutating func succeeded(_ announce: Announce, _ response: AnnounceResponse, now: Duration) {
-        guard tiers.indices.contains(announce.tier) else { return }
-        var tier = tiers[announce.tier]
-        defer { tiers[announce.tier] = tier }
+        // The list may have changed meanwhile.
+        guard let (index, position) = place(of: announce.address) else { return }
+        var tier = tiers[index]
+        defer { tiers[index] = tier }
         tier.isAnnouncing = false
         tier.triedThisRound = 0
         tier.failedRounds = 0
-        var entry = tier.entries.remove(at: tier.current)
+        var entry = tier.entries.remove(at: position)
         entry.hasAnswered = true
         entry.lastError = nil
         entry.lastAnswer = now
@@ -107,14 +183,14 @@ struct TrackerSchedule: Sendable {
     }
 
     mutating func failed(_ announce: Announce, _ message: String, now: Duration) {
-        guard tiers.indices.contains(announce.tier) else { return }
-        var tier = tiers[announce.tier]
+        guard let (index, position) = place(of: announce.address) else { return }
+        var tier = tiers[index]
         tier.isAnnouncing = false
         // The next attempt says the new port anyway.
         tier.mustRepeat = false
-        tier.entries[tier.current].lastError = message
+        tier.entries[position].lastError = message
         tier.triedThisRound += 1
-        tier.current = (tier.current + 1) % tier.entries.count
+        tier.current = (position + 1) % tier.entries.count
         if tier.triedThisRound < tier.entries.count {
             tier.next = now
         } else {
@@ -122,7 +198,7 @@ struct TrackerSchedule: Sendable {
             tier.next = now + Self.backOff[min(tier.failedRounds, Self.backOff.count - 1)]
             tier.failedRounds += 1
         }
-        tiers[announce.tier] = tier
+        tiers[index] = tier
     }
 
     private func clamp(_ seconds: Int64) -> Duration { max(Self.minimumInterval, .seconds(min(max(seconds, 0), Self.maximumInterval))) }
@@ -171,7 +247,7 @@ struct TrackerSchedule: Sendable {
                     host: entry.host, tier: index, status: status,
                     nextAnnounce: isCurrent && !tier.isAnnouncing ? max(.zero, tier.next - now) : nil,
                     lastAnnounce: entry.lastAnswer.map { now - $0 }, peersReturned: entry.peersReturned,
-                    seeds: entry.seeds, leechers: entry.leechers)
+                    seeds: entry.seeds, leechers: entry.leechers, completed: entry.completed)
             }
         }
     }

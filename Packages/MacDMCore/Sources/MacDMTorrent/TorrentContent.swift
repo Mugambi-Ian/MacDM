@@ -110,6 +110,13 @@ struct TorrentContent {
         }
     }
 
+    var pieceMap: TorrentProgress.PieceMap {
+        let (count, limit) = (geometry.pieceCount, TorrentProgress.PieceMap.maximumAvailability)
+        let group = max(1, (count + limit - 1) / limit)
+        return .init(pieceCount: count, verified: picker.verified.data, started: picker.startedPieces(limit: TorrentProgress.PieceMap.maximumStarted),
+                     availability: picker.availability(group: group), availabilityGroup: group)
+    }
+
     /// Runs of pieces in the same state, at most `limit`. Pieces nobody wants are left out.
     func pieceRuns(limit: Int = 500) -> [SegmentSnapshot] {
         let started = Set(picker.startedPieces)

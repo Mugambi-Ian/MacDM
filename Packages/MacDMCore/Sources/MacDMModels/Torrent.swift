@@ -331,9 +331,6 @@ public struct TorrentProgress: Sendable, Equatable {
     public var peersFromLocalDiscovery: Int
     /// Every connected peer.
     public var peers: [PeerRow]
-    /// Full addresses by tier, in the order of `trackers`. They can contain private passkeys: only for
-    /// changing the list and for "Show Address".
-    public var trackerAddresses: [[String]]
     /// nil until the metadata is known.
     public var pieces: PieceMap?
     public var webSeeds: [WebSeedRow]
@@ -342,7 +339,7 @@ public struct TorrentProgress: Sendable, Equatable {
                 downloadBytesPerSecond: Double = 0, uploadBytesPerSecond: Double = 0, peersConnected: Int = 0,
                 seedsConnected: Int = 0, peersKnown: Int = 0, availability: Double = 0, files: [FileProgress] = [],
                 trackers: [TrackerRow] = [], peersFromDHT: Int = 0, peersFromExchange: Int = 0, peers: [PeerRow] = [],
-                peersFromLocalDiscovery: Int = 0, trackerAddresses: [[String]] = [], pieces: PieceMap? = nil, webSeeds: [WebSeedRow] = []) {
+                peersFromLocalDiscovery: Int = 0, pieces: PieceMap? = nil, webSeeds: [WebSeedRow] = []) {
         self.jobID = jobID
         self.phase = phase
         self.downloadedBytes = downloadedBytes
@@ -360,7 +357,6 @@ public struct TorrentProgress: Sendable, Equatable {
         self.peersFromExchange = peersFromExchange
         self.peers = peers
         self.peersFromLocalDiscovery = peersFromLocalDiscovery
-        self.trackerAddresses = trackerAddresses
         self.pieces = pieces
         self.webSeeds = webSeeds
     }
@@ -405,6 +401,10 @@ public protocol TorrentDownloading: Sendable {
     /// back as a `.metadata` event too. Fails with `.notActive` when the torrent is not running.
     @discardableResult
     func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]]
+    /// The full addresses by tier, in the order of `TorrentProgress.trackers`. nil when the torrent is not
+    /// running. They can contain private passkeys, which is why the snapshot, which may end up in a log,
+    /// does not have them: only for changing the list and for "Show Address".
+    func trackerAddresses(_ id: Job.ID) async -> [[String]]?
     /// nil when the torrent is not active.
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
     func settingsDidChange() async
@@ -422,6 +422,7 @@ extension TorrentDownloading {
     public func networkDidChange() async {}
     public func checkpoint() async {}
     public func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]] { throw .notActive }
+    public func trackerAddresses(_ id: Job.ID) async -> [[String]]? { nil }
 }
 
 /// The stored metainfo and resume files of torrents, by info-hash. Implemented by `FileTorrentStore`

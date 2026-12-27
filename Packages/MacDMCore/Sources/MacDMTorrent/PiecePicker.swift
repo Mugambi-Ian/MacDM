@@ -1,4 +1,5 @@
 import Foundation
+import MacDMModels
 
 /// Whoever supplies blocks: a connected peer, or later a web seed, which has every piece and is
 /// never choked. The picker knows sources only by this number.
@@ -142,6 +143,20 @@ struct PiecePicker {
     /// Received blocks of a started piece, for the progress map.
     func receivedBytes(of piece: Int) -> Int {
         partials[piece]?.blocks.reduce(0) { $0 + ($1.data?.count ?? 0) } ?? 0
+    }
+
+    /// Started pieces, oldest first, and what has arrived of each. The number counts all of them.
+    func startedPieces(limit: Int) -> [TorrentProgress.PieceMap.Started] {
+        partials.sorted { $0.value.order < $1.value.order }.prefix(limit).map {
+            .init(piece: $0.key, received: receivedBytes(of: $0.key), size: $0.value.size)
+        }
+    }
+
+    /// How many sources have the piece; the lowest in each group of `group` pieces.
+    func availability(group: Int) -> [Int] {
+        stride(from: 0, to: availability.count, by: group).map { start in
+            completeSources + (availability[start..<min(start + group, availability.count)].min() ?? 0)
+        }
     }
 
     // MARK: Sources

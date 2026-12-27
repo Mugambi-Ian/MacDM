@@ -26,6 +26,8 @@ struct AnnounceRequest: Sendable, Equatable {
     /// Lets the tracker recognise us after our address changes.
     var key: UInt32
     var wanted = 80
+    /// Told to HTTP trackers that are asked over IPv4, so that they also know the other one (BEP 7).
+    var ipv6: PeerAddress?
 }
 
 struct AnnounceResponse: Sendable, Equatable {
@@ -54,6 +56,12 @@ struct TrackerError: Error, Equatable {
 protocol TrackerAnnouncing: Sendable {
     /// Throws a `TrackerError` or `CancellationError`.
     func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse
+    /// `address` is where it takes announces. Throws the same.
+    func scrape(_ hashes: [Digest20], at address: String) async throws -> ScrapeResponse
+}
+
+extension TrackerAnnouncing {
+    func scrape(_ hashes: [Digest20], at address: String) async throws -> ScrapeResponse { throw TrackerError("The tracker tells no numbers.") }
 }
 
 /// Picks HTTP or UDP by scheme, and asks the network policy first.
@@ -68,18 +76,35 @@ struct TrackerClient: TrackerAnnouncing {
         self.policy = policy
     }
 
-    func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse {
+    private enum Target { case http, udp(host: String, port: UInt16) }
+
+    private func target(_ address: String) throws(TrackerError) -> Target {
         guard let parts = URLComponents(string: address), let host = parts.host, !host.isEmpty else {
             throw TrackerError("The tracker's address is not valid.")
         }
         let bare = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
         guard policy.allowsHost(bare) else { throw TrackerError("The tracker's address is not allowed.") }
         switch parts.scheme?.lowercased() {
-        case "http", "https": return try await http.announce(request, to: address)
+        case "http", "https": return .http
         case "udp":
             guard let port = parts.port.flatMap({ UInt16(exactly: $0) }), port != 0 else { throw TrackerError("The tracker's address has no port.") }
-            return try await udp.announce(request, host: bare, port: port)
+            return .udp(host: bare, port: port)
         default: throw TrackerError("The tracker's address is not supported.")
+        }
+    }
+
+    func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse {
+        switch try target(address) {
+        case .http: try await http.announce(request, to: address)
+        case .udp(let host, let port): try await udp.announce(request, host: host, port: port)
+        }
+    }
+
+    func scrape(_ hashes: [Digest20], at address: String) async throws -> ScrapeResponse {
+        let hashes = Array(hashes.prefix(Scrape.maximumHashes))
+        return switch try target(address) {
+        case .http: try await http.scrape(hashes, at: address)
+        case .udp(let host, let port): try await udp.scrape(hashes, host: host, port: port)
         }
     }
 }
@@ -122,26 +147,45 @@ final class HTTPTracker: Sendable {
     /// Adds the parameters by hand: `info_hash` is raw bytes, and the query the address already has
     /// (a passkey, perhaps) must stay as it is.
     static func url(_ request: AnnounceRequest, _ address: String) -> URL? {
-        func escape(_ bytes: Data) -> String {
-            bytes.map { byte in
-                switch byte {
-                case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
-                     UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "~"):
-                    String(UnicodeScalar(byte))
-                default: String(format: "%%%02X", byte)
-                }
-            }.joined()
-        }
         var query = "info_hash=\(escape(request.infoHash.bytes))&peer_id=\(escape(request.peerID.bytes))"
             + "&port=\(request.port)&uploaded=\(request.uploaded)&downloaded=\(request.downloaded)&left=\(request.left)"
             + "&compact=1&numwant=\(request.wanted)&key=\(String(format: "%08X", request.key))"
         if let event = request.event.httpValue { query += "&event=\(event)" }
+        if let ipv6 = request.ipv6 { query += "&ipv6=\(escape(Data(ipv6.hostText.utf8)))" }
+        return url(address, adding: query)
+    }
+
+    private static func url(_ address: String, adding query: String) -> URL? {
         let base = address.prefix { $0 != "#" }
         return URL(string: base + (base.contains("?") ? "&" : "?") + query)
     }
 
+    static func escape(_ bytes: Data) -> String {
+        bytes.map { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "~"):
+                String(UnicodeScalar(byte))
+            default: String(format: "%%%02X", byte)
+            }
+        }.joined()
+    }
+
     func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse {
         guard let url = Self.url(request, address) else { throw TrackerError("The tracker's address is not valid.") }
+        return try await answer(from: url, Self.parse)
+    }
+
+    func scrape(_ hashes: [Digest20], at address: String) async throws -> ScrapeResponse {
+        guard let address = Scrape.address(for: address) else { throw TrackerError("The tracker tells no numbers.") }
+        guard let url = Self.url(address, adding: hashes.map { "info_hash=\(Self.escape($0.bytes))" }.joined(separator: "&")) else {
+            throw TrackerError("The tracker's address is not valid.")
+        }
+        return try await answer(from: url) { try Scrape.parse($0, hashes) }
+    }
+
+    /// `parse` throws when the body is not a tracker's answer at all.
+    private func answer<Answer>(from url: URL, _ parse: (Data) throws -> Result<Answer, TrackerError>) async throws -> Answer {
         var body = Data()
         let status: Int
         do {
@@ -161,7 +205,7 @@ final class HTTPTracker: Sendable {
             throw TrackerError((error as? URLError)?.code == .timedOut ? "The tracker did not answer in time." : "The tracker could not be reached.")
         }
         // A failure reason may come with any status.
-        if let answer = try? Self.parse(body) { return try answer.get() }
+        if let answer = try? parse(body) { return try answer.get() }
         throw TrackerError(status == 200 ? "The tracker sent an invalid response." : "The tracker answered with error \(status).")
     }
 

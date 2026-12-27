@@ -92,7 +92,7 @@ final class Peer {
         dropped.insert(block)
     }
 
-    func row(optimistic: SourceID?) -> TorrentProgress.PeerRow {
+    func row(optimistic: SourceID?, origin: PeerOrigin?) -> TorrentProgress.PeerRow {
         var flags: Set<TorrentProgress.PeerRow.Flag> = []
         if isIncoming { flags.insert(.incoming) }
         if isInterested { flags.insert(.interested) }
@@ -106,7 +106,8 @@ final class Peer {
             client: handshake?.client.flatMap { $0.isEmpty ? nil : $0 } ?? peerID?.clientName ?? "Unknown",
             progress: have.map { $0.count > 0 ? Double($0.setCount) / Double($0.count) : 0 } ?? 0,
             downloadBytesPerSecond: download.bytesPerSecond, uploadBytesPerSecond: upload.bytesPerSecond,
-            downloadedBytes: downloaded, uploadedBytes: uploaded, flags: flags, isEncrypted: stream.isEncrypted)
+            downloadedBytes: downloaded, uploadedBytes: uploaded, flags: flags, isEncrypted: stream.isEncrypted,
+            source: origin?.source ?? (isIncoming ? .incoming : nil))
     }
 }
 

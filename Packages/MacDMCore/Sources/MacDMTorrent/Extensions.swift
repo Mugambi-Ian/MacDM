@@ -1,4 +1,5 @@
 import Foundation
+import MacDMModels
 
 /// The extension handshake (BEP 10), message id 0.
 struct ExtensionHandshake: Sendable, Equatable {
@@ -97,7 +98,21 @@ extension PeerSourcing {
 }
 
 /// How an address became known.
-enum PeerOrigin: Sendable, Hashable { case tracker, magnet, resume, incoming, dht, exchange, local }
+enum PeerOrigin: Sendable, Hashable {
+    case tracker, magnet, resume, incoming, dht, exchange, local
+
+    var source: TorrentProgress.PeerRow.Source {
+        switch self {
+        case .tracker: .tracker
+        case .magnet: .magnet
+        case .resume: .resume
+        case .incoming: .incoming
+        case .dht: .dht
+        case .exchange: .exchange
+        case .local: .local
+        }
+    }
+}
 
 /// What an extension may do with its session. Only valid on the session's queue.
 final class ExtensionHost {

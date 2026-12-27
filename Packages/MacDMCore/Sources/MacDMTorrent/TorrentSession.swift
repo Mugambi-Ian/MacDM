@@ -15,6 +15,9 @@ struct TorrentServices: Sendable {
     let extensions: [@Sendable () -> any PeerExtension]
     let metadataFetcher: (@Sendable () -> any MetadataFetching)?
     let peerSources: [any PeerSourcing]
+    let external: ExternalAddresses
+    /// Our address on the IPv6 internet, for trackers.
+    let ipv6: @Sendable () -> PeerAddress?
 }
 
 /// One active torrent: its peers, its pieces, its trackers (spec/13). All state is confined to one
@@ -73,6 +76,7 @@ actor TorrentSession: QueueActor {
     private let trackerKey = UInt32.random(in: .min ... .max)
     private var announces: [Int: Task<Void, Never>] = [:]
     private var announceCounter = 0
+    private var hasEditedTrackers: Bool
 
     var peers: [SourceID: Peer] = [:]
     var known: [PeerAddress: KnownPeer] = [:]
@@ -135,7 +139,10 @@ actor TorrentSession: QueueActor {
         trustsResume = resume
         settingsSeedPolicy = seedPolicy
         peerID = .random()
-        schedule = TrackerSchedule(job.torrent?.trackers ?? [])
+        let hasEditedTrackers = job.torrent?.hasEditedTrackers ?? false
+        self.hasEditedTrackers = hasEditedTrackers
+        // The owner's order stays; any other is shuffled within a tier (BEP 12).
+        schedule = TrackerSchedule(job.torrent?.trackers ?? []) { if !hasEditedTrackers { $0.shuffle() } }
         self.seedPolicy = job.torrent?.seedPolicy
         seedingState = job.torrent?.seeding ?? .notStarted
         uploaded = max(0, job.torrent?.uploadedBytes ?? 0)
@@ -211,7 +218,7 @@ actor TorrentSession: QueueActor {
             return await end(.fail(.metadataTimeout))
         }
         if let uri = job.torrent?.magnet ?? job.primaryURL?.absoluteString, let link = try? MagnetLink(uri) {
-            schedule.merge(link.trackers, now: now)
+            if !hasEditedTrackers { schedule.merge(link.trackers, now: now) }
             addPeers(link.peers, .magnet)
         }
         _ = await services.preparePort()
@@ -300,7 +307,7 @@ actor TorrentSession: QueueActor {
             seededSeconds = max(0, resume.seededSeconds)
             addPeers(resume.peers.prefix(TorrentResume.maximumPeers).compactMap { PeerAddress($0) }, .resume)
         }
-        schedule.merge(metainfo.trackers, now: now)
+        if !hasEditedTrackers { schedule.merge(metainfo.trackers, now: now) }
 
         let selection = TorrentContent.selection(metainfo, saved: job.torrent?.files)
         guard selection.contains(where: \.wanted) else { throw EngineError.invalidTorrent("No file is selected.") }
@@ -517,6 +524,7 @@ actor TorrentSession: QueueActor {
         if now >= nextChoke { rechoke(now) }
         for peer in peers.values where peer.isReady { requestMore(peer) }
         announceDue(now)
+        scrapeDue(now)
         connectMore(now)
         if let host { for handler in handlers { handler.tick(now, host) } }
         if phase == .seeding {
@@ -548,7 +556,7 @@ actor TorrentSession: QueueActor {
         var sources = rows.enumerated().map { index, row in
             SourceStatus(index: index, host: row.host, state: row.sourceState)
         }
-        for (kind, name) in [(PeerOrigin.dht, "DHT"), (.exchange, "Peer exchange")] {
+        for (kind, name) in [(PeerOrigin.dht, "DHT"), (.exchange, "Peer exchange"), (.local, "Local network")] {
             let count = connected(from: kind)
             if count > 0 { sources.append(SourceStatus(index: sources.count, host: name, state: .ok, connections: count)) }
         }
@@ -581,7 +589,8 @@ actor TorrentSession: QueueActor {
             peersConnected: ready.count, seedsConnected: ready.count(where: \.isSeed), peersKnown: known.count,
             availability: (content?.picker.distributedCopies() ?? 0) + (content?.picker.verified.isComplete == true ? 1 : 0),
             files: content?.fileProgress ?? [], trackers: schedule.rows(now), peersFromDHT: connected(from: .dht),
-            peersFromExchange: connected(from: .exchange), peers: ready.map { $0.row(optimistic: choker.optimistic) })
+            peersFromExchange: connected(from: .exchange), peers: ready.map { $0.row(optimistic: choker.optimistic, origin: known[$0.listenAddress ?? $0.stream.remote]?.origin) },
+            peersFromLocalDiscovery: connected(from: .local), pieces: content?.pieceMap)
     }
 
     func state() -> TorrentState {
@@ -589,6 +598,7 @@ actor TorrentSession: QueueActor {
             ?? job.torrent ?? TorrentState(infoHash: infoHash.hex, metadataComplete: false)
         if let content { state.files = content.files }
         state.trackers = schedule.addresses
+        state.hasEditedTrackers = hasEditedTrackers
         state.uploadedBytes = uploaded
         state.downloadedBytes = downloaded
         state.seedPolicy = seedPolicy
@@ -613,6 +623,11 @@ actor TorrentSession: QueueActor {
 
     private func announced(_ id: Int, _ announce: TrackerSchedule.Announce, _ result: Result<AnnounceResponse, any Error>) {
         guard announces.removeValue(forKey: id) != nil, !isStopping else { return }
+        guard schedule.contains(announce.address) else {
+            // Removed while it was being asked.
+            if case .success = result { sayGoodbye(to: [announce]) }
+            return
+        }
         switch result {
         case .success(let response):
             schedule.succeeded(announce, response, now: now)
@@ -628,7 +643,45 @@ actor TorrentSession: QueueActor {
         let left = content.map { $0.isFinished ? 0 : max(0, $0.wantedTotal - $0.received) } ?? 1
         return AnnounceRequest(infoHash: infoHash.wire, peerID: peerID, port: services.port().announced, uploaded: sessionUploaded,
                                downloaded: sessionDownloaded, left: left, event: event, key: trackerKey,
-                               wanted: event == .stopped ? 0 : 80)
+                               wanted: event == .stopped ? 0 : 80, ipv6: services.port().listening == nil ? nil : services.ipv6())
+    }
+
+    /// Asks trackers for their numbers. Unlike an announce this does not make us part of the swarm.
+    private func scrapeDue(_ now: Duration) {
+        for address in schedule.dueScrapes(now) {
+            announceCounter += 1
+            let id = announceCounter
+            announces[id] = Task { [weak self, tracker = services.tracker, hashes = infoHash.wireHashes] in
+                let response = try? await tracker.scrape(hashes, at: address)
+                self?.post { session in
+                    guard session.announces.removeValue(forKey: id) != nil, !session.isStopping else { return }
+                    session.schedule.scraped(address, response, now: session.now)
+                }
+            }
+        }
+    }
+
+    /// See `TorrentDownloading.setTrackers`.
+    func setTrackers(_ tiers: [[String]]) throws(TrackerListError) -> [[String]] {
+        guard !isStopping, phase != .draining else { throw .notActive }
+        var changed = state()
+        try changed.setTrackers(tiers)
+        hasEditedTrackers = true
+        sayGoodbye(to: schedule.replace(changed.trackers, now: now))
+        emit(.metadata(state()))
+        return schedule.addresses
+    }
+
+    /// Trackers that the owner removed. Nobody waits for them.
+    private func sayGoodbye(to removed: [TrackerSchedule.Announce]) {
+        for announce in removed {
+            announceCounter += 1
+            let id = announceCounter
+            announces[id] = Task { [weak self, tracker = services.tracker, request = announceRequest(.stopped)] in
+                _ = try? await tracker.announce(request, to: announce.address)
+                self?.post { $0.announces[id] = nil }
+            }
+        }
     }
 
     func reannounce() {
