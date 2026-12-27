@@ -140,6 +140,34 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
         await client.client.shutDown()
     }
 
+    /// Four who hold the last blocks and send only `unchoke` could keep a torrent from ever completing.
+    @Test func peersThatOnlyUnchokeDoNotHoldBlocks() async throws {
+        let fixture = TorrentFixture.single("held.bin", size: Int64(blockSize), pieceLength: blockSize, trackers: nowhere)
+        let clock = ManualClock()
+        let (client, session, _, log) = try await start(fixture, clock)
+        let holders = (2..<6).map { PlayedStream($0) }
+        for holder in holders {
+            await session.connect(holder, fixture)
+            holder.say(ScriptedPeer.frame(5, Data([0x80])) + ScriptedPeer.frame(1))
+            await eventually { holder.messages.contains { $0.id == 6 } }
+        }
+        let honest = PlayedStream(6)
+        await session.connect(honest, fixture)
+        honest.say(ScriptedPeer.frame(5, Data([0x80])) + ScriptedPeer.frame(1))
+        // On a busy Mac the client may sleep through some of these.
+        for _ in 0..<100 where !honest.messages.contains(where: { $0.id == 6 }) {
+            await clock.advance(by: .seconds(20))
+            for holder in holders { holder.say(ScriptedPeer.frame(1)) }
+            honest.say(Data(count: 4))
+            _ = await session.now
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(honest.messages.contains { $0.id == 6 })
+        honest.say(ScriptedPeer.frame(7, payload(0, 0) + fixture.data(offset: 0, length: blockSize)))
+        await log.finish(within: .seconds(20))
+        await client.client.shutDown()
+    }
+
     // MARK: Data
 
 }

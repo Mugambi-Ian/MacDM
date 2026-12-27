@@ -610,7 +610,9 @@ actor TorrentSession: QueueActor {
             for peer in peers.values where peer.isReady { updateInterest(peer) }
         }
         if now >= nextChoke { rechoke(now) }
-        for peer in peers.values where peer.isReady { requestMore(peer) }
+        // What was taken from those who send nothing goes to others first.
+        for peer in peers.values where peer.isReady && !peer.isSnubbed { requestMore(peer) }
+        for peer in peers.values where peer.isReady && peer.isSnubbed { requestMore(peer) }
         maintainWebSeeds(now)
         maintainHashes(now)
         announceDue(now)

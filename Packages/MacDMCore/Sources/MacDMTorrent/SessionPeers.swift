@@ -372,7 +372,6 @@ extension TorrentSession {
         case .unchoke:
             peer.isChoking = false
             peer.fast?.refused = [:]
-            peer.lastBlock = now
         case .interested:
             peer.isInterested = true
             if peers.values.count(where: { !$0.amChoking }) < limits.uploadSlots { rechoke(now, isScheduled: false) }
