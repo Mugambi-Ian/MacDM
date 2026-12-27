@@ -30,6 +30,7 @@ These were chosen by the owner and are not open for agents to change.
 | D14 | Builders | Sonnet and Opus agents, assigned per work package in spec/12. |
 | D15 | BitTorrent | `.torrent` files and magnet links are in scope (added 2026-12-27), with MacDM's own client. See [spec/13-bittorrent.md](spec/13-bittorrent.md). |
 | D16 | Priorities | Ordinary downloads and torrents are the priority features and must be first-class before the app ships (owner, 2026-12-27). Streaming video is paused and disabled for version 1 (owner, same day): the HLS and DASH code stays in the package behind `Features.streamingVideo = false`, nothing in the app offers it, and work on it (including WP20) resumes only after version 1 is ready. |
+| D17 | Archive tool | MacDM carries its own 7-Zip, built from the author's source with the RAR decoders by `scripts/build-7zz.sh` (owner, 2026-12-27). Homebrew's 7-Zip is built without them and cannot unpack compressed RAR archives, which is what the owner mostly downloads. The carried tool is used first, after a path the owner sets; installed tools remain the fallback. Its licences, including the unRAR licence (unpacking only), are in the app's resources. Extraction is tested on real archives made by RAR and WinRAR (`Packages/MacDMCore/Tests/Fixtures/rar`), RAR4 and RAR5. |
 
 ### Undecided (do not build)
 
