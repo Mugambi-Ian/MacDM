@@ -158,7 +158,8 @@ extension TorrentSession {
             let mineWins = handshake.peerID.bytes.lexicographicallyPrecedes(peerID.bytes)
             let keepsNew = other.isIncoming != peer.isIncoming && peer.isIncoming != mineWins
             guard keepsNew else { return disconnect(peer, .duplicate) }
-            disconnect(other, .duplicate)
+            // Anybody can say any id, so from another address it does not end a connection that works.
+            if other.stream.remote.ip == peer.stream.remote.ip { disconnect(other, .duplicate) }
         }
         peer.peerID = handshake.peerID
         peer.swarm = handshake.infoHash

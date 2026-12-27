@@ -248,4 +248,20 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         await eventually { await session.superSeeder == nil }
         await client.client.shutDown()
     }
+
+    /// Whoever used the id of a connected peer could take its place or keep it out.
+    @Test func aPeerIDIsNoProofOfIdentity() async throws {
+        let fixture = TorrentFixture.single("double.bin", size: 100_000, trackers: nowhere)
+        let name = "~~~~~~~~~~~~~~~~~~~~"
+        let victim = try await ScriptedSeeder.start(fixture, peerID: name) { _, _ in nil }
+        let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [victim.port] } })
+        let job = try await client.job(fixture)
+        _ = client.client.start(job, resume: false)
+        await eventually { await client.client.session(job.id)?.readyPorts == [victim.port] }
+        let session = try #require(client.client.session(job.id))
+        let impostor = PlayedStream(2)
+        await session.greet(impostor, fixture, as: name)
+        #expect(await session.readyPorts.contains(victim.port))
+        await client.client.shutDown()
+    }
 }
