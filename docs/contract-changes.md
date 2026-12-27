@@ -75,5 +75,9 @@ Additive unless it says otherwise.
 | MacDMModels | `AppPaths.torrentsDirectory`, `.incomingTorrentsDirectory` | |
 | MacDMStore | `FileTorrentStore` | Implements `TorrentFileStoring`, and removes orphans |
 | MacDMQueue | `QueueController.init` takes `torrents:` and `torrentFiles:`, nil by default (torrents are then refused with `torrentsUnavailable`; the code `torrentNotWired` is gone) | |
-| MacDMQueue | `inspectTorrent`, `fetchTorrent`, `forgetPreview`, `setSeeding`, `recheck`, `reannounce`, `torrentSnapshot` | |
+| MacDMQueue | `inspectTorrent(_ draft)`, `fetchMetadata(_ preview)`, `forgetPreview`, `setSeeding`, `recheck`, `reannounce`, `torrentSnapshot` | |
 | MacDMQueue | `TorrentPostProcessor` | The post-processor's finalise stage takes only a part file. This passes a torrent's file through it and handles folders itself |
+| MacDMModels | `URLExtraction.links(in:)` | Web links and magnet links. `urls(in:)` no longer returns the trackers inside a magnet link |
+| MacDMModels | `Features.verifiesChecksums` is removed | `Checksum.isActive(settings)` decides |
+| App | `QueueFacade` gains the torrent commands, `portForwarding()`, `keepAnyway(_:)`, `extract(_:)`, all with defaults | |
+| App | `CoreStack.init` takes `torrentAccess:` (this Mac only by default) and `trackerSession:` | Only `QueueFactory.make` can ask for the internet |

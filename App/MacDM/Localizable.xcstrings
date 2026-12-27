@@ -67,6 +67,19 @@
         }
       }
     },
+    "%@, asked again in %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, asked again in %2$@"
+          }
+        }
+      }
+    },
+    "%@, partly selected" : {
+
+    },
     "%@. Choose Update Link." : {
 
     },
@@ -79,6 +92,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld active — %2$@"
+          }
+        }
+      }
+    },
+    "%lld connected, %lld of them complete, %lld known" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld connected, %2$lld of them complete, %3$lld known"
           }
         }
       }
@@ -134,8 +157,31 @@
         }
       }
     },
+    "%lld of %lld files, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld files, %3$@"
+          }
+        }
+      }
+    },
+    "%lld peers" : {
+
+    },
     "%lld seconds" : {
 
+    },
+    "%lld seeding — %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld seeding — %2$@"
+          }
+        }
+      }
     },
     "%lld settings were imported." : {
 
@@ -180,6 +226,15 @@
     "4. Open the extension’s options and paste the pairing token." : {
 
     },
+    "7-Zip at %@" : {
+
+    },
+    "7-Zip not installed" : {
+
+    },
+    "A SHA-256 has 64 characters, 0 to 9 and a to f." : {
+
+    },
     "A SHA-256 has 64 hexadecimal characters." : {
 
     },
@@ -195,7 +250,16 @@
     "A new token could not be made. The old one still works." : {
 
     },
+    "API key" : {
+
+    },
+    "API key saved" : {
+
+    },
     "Accept downloads from browsers" : {
+
+    },
+    "Accept incoming connections" : {
 
     },
     "Active" : {
@@ -231,10 +295,16 @@
     "Add Header" : {
 
     },
+    "Add Its Trackers" : {
+
+    },
     "Add Mirror" : {
 
     },
     "Add Mirror…" : {
+
+    },
+    "Add Source…" : {
 
     },
     "Add Timed Limit" : {
@@ -264,6 +334,9 @@
     "Added from clipboard: %@" : {
 
     },
+    "Address" : {
+
+    },
     "Adds a link to the MacDM download list." : {
 
     },
@@ -279,10 +352,22 @@
     "After Download" : {
 
     },
+    "After all downloads" : {
+
+    },
+    "After each download" : {
+
+    },
+    "Age" : {
+
+    },
     "All" : {
 
     },
     "All Downloads Finished" : {
+
+    },
+    "All downloads are finished. Adding a download also cancels this." : {
 
     },
     "All, Active, Queued, Completed, Failed" : {
@@ -303,7 +388,13 @@
     "Also allowed, but blocking wins: %@" : {
 
     },
+    "Also run when a download fails" : {
+
+    },
     "Any size" : {
+
+    },
+    "Applies once, then turns itself off." : {
 
     },
     "Apps" : {
@@ -312,7 +403,22 @@
     "Archives" : {
 
     },
+    "Archives after extracting" : {
+
+    },
+    "Ask Trackers for More Peers" : {
+
+    },
     "Ask each time" : {
+
+    },
+    "Ask for More Peers" : {
+
+    },
+    "Asking your router…" : {
+
+    },
+    "Asking…" : {
 
     },
     "At least (MB)" : {
@@ -369,6 +475,9 @@
     "Check Again" : {
 
     },
+    "Check Files" : {
+
+    },
     "Check Link" : {
 
     },
@@ -381,10 +490,22 @@
     "Checked %@" : {
 
     },
+    "Checking files… %@" : {
+
+    },
     "Checking the feed…" : {
 
     },
     "Checking the link…" : {
+
+    },
+    "Choose Files" : {
+
+    },
+    "Choose Files…" : {
+
+    },
+    "Choose Torrent File…" : {
 
     },
     "Choose an existing folder." : {
@@ -408,7 +529,13 @@
     "Columns" : {
 
     },
+    "Command" : {
+
+    },
     "Compact rows" : {
+
+    },
+    "Complete copies" : {
 
     },
     "Completed" : {
@@ -416,6 +543,16 @@
     },
     "Connected (last seen %@)" : {
 
+    },
+    "Connected to %@: %lld categories." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Connected to %1$@: %2$lld categories."
+          }
+        }
+      }
     },
     "Connection timeout" : {
 
@@ -457,6 +594,9 @@
     "Copied. Paste it into the extension's options." : {
 
     },
+    "Copy" : {
+
+    },
     "Copy (needs %@ free)" : {
 
     },
@@ -466,7 +606,13 @@
     "Copy File Path" : {
 
     },
+    "Copy Info Hash" : {
+
+    },
     "Copy Link" : {
+
+    },
+    "Copy Magnet Link" : {
 
     },
     "Copy Pairing Token" : {
@@ -482,6 +628,9 @@
 
     },
     "Custom…" : {
+
+    },
+    "DHT finds peers without a tracker by contacting other BitTorrent users, including three public bootstrap servers the first time." : {
 
     },
     "Date Added" : {
@@ -514,6 +663,9 @@
     "Dismiss" : {
 
     },
+    "Do nothing" : {
+
+    },
     "Documents" : {
 
     },
@@ -529,6 +681,9 @@
     "Download" : {
 
     },
+    "Download ${url}" : {
+
+    },
     "Download %@?" : {
 
     },
@@ -539,6 +694,9 @@
 
     },
     "Download Failed" : {
+
+    },
+    "Download Immediately" : {
 
     },
     "Download Schedule" : {
@@ -554,6 +712,9 @@
 
     },
     "Download the selected items" : {
+
+    },
+    "Download the selected results. Hold Option to add them without asking." : {
 
     },
     "Downloaded" : {
@@ -589,10 +750,22 @@
     "Downloads run during either." : {
 
     },
+    "Download…" : {
+
+    },
     "Edit…" : {
 
     },
     "Enable" : {
+
+    },
+    "Enabled" : {
+
+    },
+    "Encryption" : {
+
+    },
+    "Encryption hides torrent traffic from simple filtering. It does not make downloads anonymous." : {
 
     },
     "Ends the next day" : {
@@ -616,6 +789,9 @@
     "Every paired browser stops working until you paste the new token into its extension." : {
 
     },
+    "Exchange peers with other peers" : {
+
+    },
     "Exclude" : {
 
     },
@@ -625,10 +801,19 @@
     "Extract" : {
 
     },
+    "Extract archives automatically" : {
+
+    },
     "Extracted" : {
 
     },
+    "Extractor" : {
+
+    },
     "Failed" : {
+
+    },
+    "Failed: %@" : {
 
     },
     "Failing, will retry" : {
@@ -649,16 +834,34 @@
     "File types to capture" : {
 
     },
+    "Files" : {
+
+    },
+    "Files (%lld)" : {
+
+    },
     "Filters" : {
 
     },
     "Find" : {
 
     },
+    "Find peers without a tracker (DHT)" : {
+
+    },
     "Fixed" : {
 
     },
     "Folder" : {
+
+    },
+    "For a time" : {
+
+    },
+    "Forward the port automatically" : {
+
+    },
+    "Forwarded by your router (%@)" : {
 
     },
     "Fraction Done" : {
@@ -673,6 +876,9 @@
     "From the server" : {
 
     },
+    "From the torrent" : {
+
+    },
     "General" : {
 
     },
@@ -680,6 +886,15 @@
 
     },
     "Get Info" : {
+
+    },
+    "Get Information" : {
+
+    },
+    "Getting torrent information…" : {
+
+    },
+    "Getting torrent information… You can add it without waiting." : {
 
     },
     "Header name" : {
@@ -776,10 +991,25 @@
     "Include" : {
 
     },
+    "Incoming Connections" : {
+
+    },
+    "Install 7-Zip to extract RAR archives" : {
+
+    },
     "Integrity" : {
 
     },
+    "It runs with your own rights. Only allow a command you understand." : {
+
+    },
     "Job ID" : {
+
+    },
+    "Keep" : {
+
+    },
+    "Keep Anyway" : {
 
     },
     "Keep Both" : {
@@ -797,7 +1027,13 @@
     "Launch at login" : {
 
     },
+    "Leechers" : {
+
+    },
     "Left out, not a file type: %@" : {
+
+    },
+    "Let MacDM run this command?" : {
 
     },
     "Library" : {
@@ -854,6 +1090,9 @@
     "MB/s" : {
 
     },
+    "Mac will shut down in 60 seconds" : {
+
+    },
     "Mac will sleep in 60 seconds" : {
 
     },
@@ -870,6 +1109,21 @@
 
     },
     "MacDM does not change Hyper Download Manager's files. Imported downloads arrive paused." : {
+
+    },
+    "MacDM hands the password to 7-Zip privately. If only unar is installed, other programs on this Mac can see it while unar runs." : {
+
+    },
+    "MacDM may not shut down your Mac. Allow it in System Settings > Privacy & Security > Automation, under MacDM, then choose the action again." : {
+
+    },
+    "MacDM searches only the sources you add. Add a Torznab-compatible address in Settings > Search." : {
+
+    },
+    "MacDM will quit in 10 seconds" : {
+
+    },
+    "MacDM will quit in 10 seconds." : {
 
     },
     "MacDM, a download failed" : {
@@ -896,10 +1150,16 @@
     "Messages" : {
 
     },
+    "Minutes" : {
+
+    },
     "Mirror" : {
 
     },
     "Mirrors of the first" : {
+
+    },
+    "Mixed" : {
 
     },
     "Move %lld files to the Trash and remove them from the list?" : {
@@ -959,7 +1219,16 @@
     "No Limit" : {
 
     },
+    "No Results" : {
+
+    },
     "No SHA-256 provided" : {
+
+    },
+    "No Search Sources" : {
+
+    },
+    "No Torrents" : {
 
     },
     "No active downloads" : {
@@ -977,7 +1246,13 @@
     "No file type is listed, so browsers take over no downloads." : {
 
     },
+    "No peers" : {
+
+    },
     "No settings were imported." : {
+
+    },
+    "No sources" : {
 
     },
     "None" : {
@@ -998,6 +1273,9 @@
     "Not a valid regular expression: %@" : {
 
     },
+    "Not allowed. Turn on Local Network for MacDM in System Settings > Privacy & Security." : {
+
+    },
     "Not available" : {
 
     },
@@ -1005,6 +1283,12 @@
 
     },
     "Not checked" : {
+
+    },
+    "Not contacted yet" : {
+
+    },
+    "Not forwarded" : {
 
     },
     "Not running" : {
@@ -1019,13 +1303,16 @@
     "Not verified yet" : {
 
     },
-    "Not web links: %@" : {
+    "Not web or magnet links: %@" : {
 
     },
     "Not working" : {
 
     },
     "Nothing Failed" : {
+
+    },
+    "Nothing Is Seeding" : {
 
     },
     "Notifications" : {
@@ -1043,6 +1330,9 @@
     "On" : {
 
     },
+    "Only %@ are free on that disk." : {
+
+    },
     "Only the newest %lld" : {
 
     },
@@ -1056,6 +1346,18 @@
 
     },
     "Open Safari Extension Settings" : {
+
+    },
+    "Open Settings…" : {
+
+    },
+    "Open Torrent File…" : {
+
+    },
+    "Open the file" : {
+
+    },
+    "Optional" : {
 
     },
     "Other" : {
@@ -1083,7 +1385,13 @@
     "Password" : {
 
     },
+    "Password for “%@”" : {
+
+    },
     "Paste a link, drag one here, or click +" : {
+
+    },
+    "Paste a magnet link or drag a torrent file here" : {
 
     },
     "Paste it into the options page of the MacDM extension." : {
@@ -1116,6 +1424,21 @@
     "Pauses every download in MacDM." : {
 
     },
+    "Peers" : {
+
+    },
+    "Peers for all torrents" : {
+
+    },
+    "Peers for each torrent" : {
+
+    },
+    "Peers from DHT" : {
+
+    },
+    "Peers from other peers" : {
+
+    },
     "Play a sound" : {
 
     },
@@ -1126,6 +1449,9 @@
 
     },
     "Power and Network" : {
+
+    },
+    "Prefer" : {
 
     },
     "Preparing “%@”…" : {
@@ -1141,6 +1467,12 @@
 
     },
     "Priority Change" : {
+
+    },
+    "Priority of %@" : {
+
+    },
+    "Private torrent" : {
 
     },
     "Processing" : {
@@ -1182,10 +1514,19 @@
     "Quit MacDM" : {
 
     },
+    "Randomise" : {
+
+    },
+    "Ratio" : {
+
+    },
     "Raw header instead" : {
 
     },
     "Read timeout" : {
+
+    },
+    "Reading the torrent…" : {
 
     },
     "Reading…" : {
@@ -1207,6 +1548,9 @@
 
     },
     "Regenerate Token…" : {
+
+    },
+    "Remember for this set" : {
 
     },
     "Remove" : {
@@ -1236,6 +1580,12 @@
     "Remove the feed “%@”?" : {
 
     },
+    "Remove the saved key" : {
+
+    },
+    "Remove this search source?" : {
+
+    },
     "Remove this window" : {
 
     },
@@ -1258,6 +1608,9 @@
 
     },
     "Replace the file" : {
+
+    },
+    "Require" : {
 
     },
     "Reset Host Profiles" : {
@@ -1293,7 +1646,22 @@
     "Reveal Data Folder" : {
 
     },
+    "Router" : {
+
+    },
+    "Run This Command" : {
+
+    },
+    "Run after each download" : {
+
+    },
     "SHA-256" : {
+
+    },
+    "SHA-256 of the file" : {
+
+    },
+    "SHA-256 to compare with, or empty" : {
 
     },
     "Safari" : {
@@ -1311,16 +1679,49 @@
     "Save to" : {
 
     },
+    "Saved. Type to replace" : {
+
+    },
     "Search" : {
 
     },
+    "Search %@" : {
+
+    },
+    "Search your sources" : {
+
+    },
     "Seconds ago" : {
+
+    },
+    "Seed finished torrents" : {
+
+    },
+    "Seeders" : {
+
+    },
+    "Seeding" : {
+
+    },
+    "Seeding — ratio %@" : {
+
+    },
+    "Seeds" : {
 
     },
     "Seen" : {
 
     },
     "Segment map" : {
+
+    },
+    "Select All" : {
+
+    },
+    "Select None" : {
+
+    },
+    "Send a message when a download ends" : {
 
     },
     "Separate downloads" : {
@@ -1371,6 +1772,9 @@
     "Shown as Chrome" : {
 
     },
+    "Shut Down" : {
+
+    },
     "Simultaneous downloads" : {
 
     },
@@ -1389,6 +1793,9 @@
     "Skipped: %@" : {
 
     },
+    "Sleep" : {
+
+    },
     "Smallest file to capture (MiB)" : {
 
     },
@@ -1396,6 +1803,9 @@
 
     },
     "Sort into category folders" : {
+
+    },
+    "Source" : {
 
     },
     "Sources" : {
@@ -1434,6 +1844,9 @@
     "Start Paused" : {
 
     },
+    "Start Seeding" : {
+
+    },
     "Start immediately" : {
 
     },
@@ -1446,13 +1859,55 @@
     "Status" : {
 
     },
+    "Stop" : {
+
+    },
+    "Stop Seeding" : {
+
+    },
+    "Stop when complete" : {
+
+    },
+    "Stopping…" : {
+
+    },
     "System proxy" : {
+
+    },
+    "Test" : {
 
     },
     "That is not a download link MacDM accepts." : {
 
     },
+    "That password was not right." : {
+
+    },
+    "The API key could not be read or saved." : {
+
+    },
+    "The API key was not accepted." : {
+
+    },
+    "The action for after all downloads could not be carried out." : {
+
+    },
+    "The address could not be saved. Try again." : {
+
+    },
+    "The address has changed, so the saved key will not be used. Type it again." : {
+
+    },
+    "The address is not a web address." : {
+
+    },
     "The browser connection could not be started. Try another port." : {
+
+    },
+    "The command could not be run." : {
+
+    },
+    "The command finished without printing anything." : {
 
     },
     "The cookies your browser handed over are sent with this download." : {
@@ -1465,6 +1920,9 @@
 
     },
     "The display may still sleep. A download that runs out of disk space waits, and starts again once there is room for the rest of it plus 100 MB." : {
+
+    },
+    "The download is not a torrent file." : {
 
     },
     "The download list could not be loaded. %@" : {
@@ -1483,6 +1941,15 @@
 
     },
     "The feed is larger than 10 MB." : {
+
+    },
+    "The file could not be read." : {
+
+    },
+    "The file does not match the SHA-256 you provided." : {
+
+    },
+    "The file matches." : {
 
     },
     "The import did not finish. Try again." : {
@@ -1506,6 +1973,18 @@
     "The replaced or skipped file goes to the Trash." : {
 
     },
+    "The reply could not be read." : {
+
+    },
+    "The reply is too large." : {
+
+    },
+    "The request limit has been reached." : {
+
+    },
+    "The search sources could not be read." : {
+
+    },
     "The server answered with status %lld." : {
 
     },
@@ -1518,13 +1997,43 @@
     "The settings were damaged, so MacDM starts with the default settings. The damaged file was kept as “%@” in the MacDM data folder." : {
 
     },
+    "The source answered with status %lld." : {
+
+    },
+    "The source could not be reached." : {
+
+    },
+    "The source could not be removed." : {
+
+    },
+    "The source could not be saved." : {
+
+    },
+    "The source did not answer in time." : {
+
+    },
+    "The source redirected to another address, which MacDM does not follow." : {
+
+    },
+    "The source reported error %lld." : {
+
+    },
     "The token could not be read." : {
+
+    },
+    "The torrent file could not be saved." : {
+
+    },
+    "The webhook accepted the test message." : {
 
     },
     "There are no web links in the selection." : {
 
     },
     "These settings arrive in a later update." : {
+
+    },
+    "This address is not a Torznab source." : {
 
     },
     "This data was written by a newer MacDM. You can look at your downloads, but changes will not be saved." : {
@@ -1536,10 +2045,19 @@
     "This link came from another app or a web page. It has not been contacted." : {
 
     },
+    "This link came from another app or a web page. Nobody has been asked about it. MacDM can ask peers and trackers for its files now, or when it starts." : {
+
+    },
     "This link is not an RSS or Atom feed." : {
 
     },
     "This server does not support resume. Pausing will restart the download." : {
+
+    },
+    "This source does not offer search." : {
+
+    },
+    "This torrent is already in your list. You can add its trackers to the one you have." : {
 
     },
     "Time Left" : {
@@ -1551,7 +2069,25 @@
     "Title" : {
 
     },
+    "Torrent" : {
+
+    },
+    "Torrent search asks only the sources listed here. Add the Torznab address of an indexer manager or tracker you use." : {
+
+    },
+    "Torrents" : {
+
+    },
+    "Torznab address" : {
+
+    },
     "Total connection budget" : {
+
+    },
+    "Total size" : {
+
+    },
+    "Trackers" : {
 
     },
     "Treat extra lines as" : {
@@ -1581,13 +2117,49 @@
     "Unlimited" : {
 
     },
+    "Until I stop it" : {
+
+    },
+    "Until a ratio" : {
+
+    },
     "Update Link" : {
 
     },
     "Update Link…" : {
 
     },
+    "Upload Speed" : {
+
+    },
+    "Upload and Seeding" : {
+
+    },
+    "Upload limit" : {
+
+    },
+    "Upload slots for each torrent" : {
+
+    },
+    "Upload speed" : {
+
+    },
+    "Upload speed %@" : {
+
+    },
+    "Uploaded" : {
+
+    },
+    "Uploaded for each byte downloaded" : {
+
+    },
     "Use Default" : {
+
+    },
+    "Use an https address. Plain http is only for this Mac and private network addresses." : {
+
+    },
+    "Use https. Plain http is allowed only for this Mac and private network addresses." : {
 
     },
     "User name" : {
@@ -1605,7 +2177,19 @@
     "Verified" : {
 
     },
+    "Verify" : {
+
+    },
+    "Verify Checksum" : {
+
+    },
     "Verify Checksum…" : {
+
+    },
+    "Verify checksums" : {
+
+    },
+    "Verify “%@”" : {
 
     },
     "Video" : {
@@ -1641,7 +2225,13 @@
     "Waiting for the schedule, which starts %@" : {
 
     },
+    "Waiting to seed" : {
+
+    },
     "Watch the clipboard for download links" : {
+
+    },
+    "Webhook" : {
 
     },
     "What to Capture" : {
@@ -1680,6 +2270,12 @@
     "You downloaded this before, so MacDM left it to your browser. “Download Again” gets another copy with MacDM; cancel it in the browser if you don’t need both." : {
 
     },
+    "Your Mac will shut down in 60 seconds." : {
+
+    },
+    "Your Mac will sleep in 60 seconds." : {
+
+    },
     "and %lld more…" : {
 
     },
@@ -1692,6 +2288,9 @@
     "limited to %@" : {
 
     },
+    "magnet link" : {
+
+    },
     "not set" : {
 
     },
@@ -1699,6 +2298,9 @@
 
     },
     "to" : {
+
+    },
+    "unar at %@" : {
 
     },
     "“%@” already exists in “%@”." : {
@@ -1710,6 +2312,9 @@
           }
         }
       }
+    },
+    "“%@” and its saved key are deleted." : {
+
     },
     "“%@” can't be found. It may have been moved or deleted." : {
 

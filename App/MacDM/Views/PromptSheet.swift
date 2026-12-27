@@ -65,7 +65,8 @@ struct PromptSheet: View {
         case .updateLink: "Update Link"
         case .addMirror: "Add Mirror"
         case .speedLimit: "Speed Limit"
-        case .torrentFiles, .verify: ""
+        case .torrentFiles: "Choose Files"
+        case .verify: "Verify Checksum"
         }
     }
 
