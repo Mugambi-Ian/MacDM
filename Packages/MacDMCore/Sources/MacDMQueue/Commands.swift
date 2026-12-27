@@ -5,6 +5,26 @@ import MacDMModels
 extension QueueController {
     // MARK: Adding
 
+    struct AddIndex {
+        /// By `duplicateKey` of the primary link.
+        var ids: [String: [Job.ID]] = [:]
+        var nextQueueIndex = 1
+
+        mutating func add(_ job: Job) {
+            if let url = job.primaryURL { ids[QueueController.duplicateKey(url), default: []].append(job.id) }
+            nextQueueIndex = max(nextQueueIndex, job.queueIndex + 1)
+        }
+    }
+
+    private func currentAddIndex() -> AddIndex {
+        if let addIndex { return addIndex }
+        var new = AddIndex()
+        for job in jobs.values { new.add(job) }
+        addIndex = new
+        return new
+    }
+
+    /// The archive set of the new job is worked out by `submit`, once for all.
     func accept(_ draft: JobDraft) -> AddOutcome {
         guard !isShutDown else { return .rejected(JobError(code: "shuttingDown", message: "MacDM is quitting.")) }
         if draft.torrent != nil { return acceptTorrent(draft) }
@@ -17,8 +37,7 @@ extension QueueController {
         // Taken as a file, a playlist would be a "completed" download without the video.
         if kind.isStream, !environment.streamingVideo { return .rejected(.streamingUnavailable) }
         if !draft.allowDuplicate {
-            let key = Self.duplicateKey(url)
-            let matches = orderedJobs().filter { $0.primaryURL.map(Self.duplicateKey) == key }
+            let matches = orderedJobs(currentAddIndex().ids[Self.duplicateKey(url)] ?? [])
             if let unfinished = matches.first(where: { $0.status != .completed }) {
                 return .duplicate(existing: unfinished.id)
             }
@@ -70,15 +89,18 @@ extension QueueController {
             totalBytes: draft.expectedSize.flatMap { $0 >= 0 ? $0 : nil },
             status: draft.startPaused ? .paused : .queued,
             category: draft.category, autoCategory: draft.category == nil, priority: draft.priority,
-            queueIndex: (jobs.values.map(\.queueIndex).max() ?? 0) + 1,
+            queueIndex: currentAddIndex().nextQueueIndex,
             connectionPolicy: draft.connectionPolicy ?? settings.defaultConnectionPolicy,
             speedLimit: draft.speedLimit.flatMap { $0 > 0 ? $0 : nil },
             request: request, expectedSHA256: hash, origin: draft.origin, postActions: draft.postActions,
             media: kind == .http || kind == .torrent ? nil : draft.media ?? MediaSelection(container: container))
+        var index = currentAddIndex()
+        addIndex = nil
+        index.add(job)
         jobs[id] = job
+        addIndex = index
         persist(job)
         emit(.jobChanged(job))
-        assignArchiveSets(in: destination)
         summaryChanged()
         return .added(id)
     }
@@ -160,9 +182,14 @@ extension QueueController {
     /// Set ids depend on which other names are bound for the same folder (spec/09 section 5.1).
     func assignArchiveSets(in directory: String) {
         let members = jobs.values.filter { $0.destinationDirectory == directory }
-        let names = members.map(\.name)
+        // Only names with the same base can belong together, so only those are compared.
+        var names: [String: [String]] = [:]
         for job in members {
-            let setID = ArchiveSet.setID(fileName: job.name, directory: directory, siblings: names)
+            if let base = ArchiveSet.identify(fileName: job.name)?.base { names[base.lowercased(), default: []].append(job.name) }
+        }
+        for job in members {
+            let base = ArchiveSet.identify(fileName: job.name)?.base.lowercased()
+            let setID = ArchiveSet.setID(fileName: job.name, directory: directory, siblings: base.flatMap { names[$0] } ?? [])
             change(job.id) { $0.archiveSetID = setID }
         }
     }

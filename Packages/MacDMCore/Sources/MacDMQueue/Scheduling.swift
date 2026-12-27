@@ -147,8 +147,12 @@ extension QueueController {
     }
 
     /// Priority descending, then manual order, then age.
-    func orderedJobs() -> [Job] {
-        jobs.values.sorted { a, b in
+    func orderedJobs() -> [Job] { Self.ordered(jobs.values) }
+
+    func orderedJobs(_ ids: [Job.ID]) -> [Job] { Self.ordered(ids.compactMap { jobs[$0] }) }
+
+    private static func ordered(_ jobs: some Sequence<Job>) -> [Job] {
+        jobs.sorted { a, b in
             if a.priority != b.priority { return a.priority > b.priority }
             if a.queueIndex != b.queueIndex { return a.queueIndex < b.queueIndex }
             if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
