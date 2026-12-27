@@ -157,7 +157,7 @@ Response validation, before any byte is written:
 
 | Check | On failure |
 |---|---|
-| Status is `206` | `200` means the resource changed or `If-Range` failed: raise `.resourceChanged`. Other codes: section 8. |
+| Status is `206` | `200` means the resource changed or `If-Range` failed: raise `.resourceChanged`; a sign-in page in its place: section 8.5. Other codes: section 8. |
 | `Content-Range` start equals `s.cursor` | `.protocolViolation`; mark source bad for 60 s. |
 | `Content-Range` total equals the job total | `.resourceChanged` for the primary; for a mirror, drop the mirror permanently. |
 | `Content-Encoding` absent or `identity` | `.protocolViolation`. |
@@ -266,6 +266,8 @@ The new link then is the job's link: the headers the owner typed and the whole `
 ### 8.5 Resource changed
 
 If the primary reports a different size or fails `If-Range`, the job fails with `.resourceChanged`. The UI offers "Restart from the beginning", which deletes the part file and sidecar after confirmation.
+
+A website whose session has ended often redirects the link to its sign-in page. A `200` of type HTML, of another size than the file, for a file whose type (or, before the first response of a run, whose name) says that it is no web page, is therefore not a changed file: the source has failed as with `403` (re-resolve once, then `.linkExpired`). The part file and the sidecar stay, and nothing of the page is written.
 
 ---
 

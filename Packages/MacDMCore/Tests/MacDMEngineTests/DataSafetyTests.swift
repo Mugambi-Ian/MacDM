@@ -130,4 +130,49 @@ private final class JumpingClock: Clock, Sendable {
         #expect(failure.message() == "The server keeps closing the connection before the file is complete.")
         #expect((3...7).contains(try server.requests().fetches.count))
     }
+
+    @Test func whatIsKnownNotToBeAPage() {
+        for name in ["a.zip", "a.part1.rar", "a.bin (2)"] { #expect(WebPage.isExcluded(contentType: nil, name: name)) }
+        for name in ["a.html", "a.HTM", "get.php", "a.html (2)", "a", ""] { #expect(!WebPage.isExcluded(contentType: nil, name: name)) }
+        // Some servers call everything HTML.
+        #expect(!WebPage.isExcluded(contentType: "text/html; charset=utf-8", name: "a.zip"))
+        #expect(WebPage.isExcluded(contentType: "application/zip", name: "get.php"))
+    }
+
+    /// The owner's session at the website has ended: every link now leads to its sign-in page.
+    @Test func aSignInPageIsNoChangedFile() async throws {
+        let server = try await TestServer()
+        let content = RangeContent(seed: 1, size: 8 * MiB)
+        let harness = try Harness(content: content)
+        var request = harness.request(server.url("a.bin", size: content.size, ["throttle": "\(MiB)"]))
+        request.name = "a.bin"
+        let state = try #require(await harness.run(request, pausingAt: 0.2).paused)
+        // On resume.
+        request.sources = [Source(url: server.url("b.bin", size: content.size, ["loginafter": "0"]))]
+        var outcome = await harness.run(request, resume: state)
+        #expect(outcome.failure == .linkExpired(host: "127.0.0.1"))
+        #expect(outcome.failedState?.segments == state.segments)
+        // A page that belongs there is a changed file.
+        var page = request
+        page.sources = [Source(url: server.url("b.html", size: 100))]
+        page.name = "a.html"
+        #expect(await harness.run(page, resume: state).failure == .resourceChanged)
+        #expect(await harness.run({ var other = request; other.sources = [Source(url: server.url("c.bin", size: 100))]; return other }(),
+                                  resume: state).failure == .resourceChanged)
+
+        // In the middle.
+        request.jobID = UUID()
+        request.sources = [Source(url: server.url("d.bin", size: content.size, ["loginafter": "3", "dropafter": "\(MiB)"]))]
+        request.connectionPolicy = .fixed(1)
+        outcome = await harness.run(request)
+        #expect(outcome.failure == .linkExpired(host: "127.0.0.1"))
+        #expect(try #require(outcome.failedState).receivedBytes > 0)
+
+        // At the start, when the browser has said how large the file is.
+        request.jobID = UUID()
+        request.expectedTotal = content.size
+        request.sources = [Source(url: server.url("e.bin", size: content.size, ["loginafter": "0"]))]
+        #expect(await harness.run(request).failure == .linkExpired(host: "127.0.0.1"))
+        harness.expectNoProblems()
+    }
 }

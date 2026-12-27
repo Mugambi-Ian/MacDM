@@ -83,6 +83,25 @@ struct Validators: Sendable, Equatable {
 
 // MARK: - File names
 
+/// Tells the sign-in page of a website from the file that a link used to lead to.
+enum WebPage {
+    private static let types: Set<String> = ["text/html", "application/xhtml+xml"]
+    /// Names of pages, and of the programs that make them.
+    private static let suffixes: Set<String> = ["html", "htm", "xhtml", "xht", "shtml", "mhtml", "php", "asp", "aspx", "jsp", "jspx", "cgi", "do"]
+
+    static func isPage(contentType: String?) -> Bool {
+        types.contains(contentType?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() ?? "")
+    }
+
+    /// Whether a file is known to be something else: by the type it came with or, without one, by its name.
+    static func isExcluded(contentType: String?, name: String) -> Bool {
+        if let contentType, !contentType.isEmpty { return !isPage(contentType: contentType) }
+        // A second part file of the same name has a number at its end.
+        let suffix = (name as NSString).pathExtension.lowercased().prefix { $0 != " " }
+        return !suffix.isEmpty && !suffixes.contains(String(suffix))
+    }
+}
+
 enum ResponseName {
     /// Section 2 step 5. The result is always safe to use as one path component.
     static func derive(disposition: String?, contentType: String?, finalURL: URL, originalURL: URL) -> String {

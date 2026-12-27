@@ -93,6 +93,7 @@ struct JobState: Sendable {
     var isRanged = false
     var isAdoptedFrom: AdoptionOrigin?
     var contentType: String?
+    var fileName = ""
     /// The source the others are compared with: the primary, unless it was dead from the start.
     var reference = 0
     var isRunning = false

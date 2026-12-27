@@ -233,6 +233,13 @@ final class JobRunner: @unchecked Sendable {
         try Task.checkCancellation()
         events.yield(.probed(probe))
 
+        // A link that now leads to a sign-in page says nothing about the file.
+        let savedName = saved.map { (($0.state.partPath as NSString).lastPathComponent as NSString).deletingPathExtension }
+        let fileName = savedName ?? (request.name.isEmpty ? probe.fileName : request.name)
+        if let known = saved?.state.total ?? request.expectedTotal, probe.isPage(insteadOf: known, name: fileName) {
+            throw EngineError.linkExpired(host: probe.finalURL.displayHost)
+        }
+
         var validators = probe.validators
         if let saved {
             guard probe.isRanged, probe.total == saved.state.total,
@@ -266,6 +273,7 @@ final class JobRunner: @unchecked Sendable {
         state.withLock { state in
             state.isRanged = probe.isRanged
             state.contentType = probe.contentType
+            state.fileName = fileName
             state.reference = probe.sourceIndex
             state.isAdoptedFrom = saved?.state.adoptedFrom
             state.sources = sources.enumerated().map { index, source in
@@ -563,7 +571,8 @@ final class JobRunner: @unchecked Sendable {
         let runtime = state.sources[source]
         return FetchPlan(entry: entry.id, sourceIndex: source, url: runtime.url,
                          range: state.isRanged ? entry.segment.cursor..<entry.segment.end : nil,
-                         total: state.map.total, validators: runtime.validators, isPrimary: source == state.reference)
+                         total: state.map.total, validators: runtime.validators, isPrimary: source == state.reference,
+                         excludesPages: WebPage.isExcluded(contentType: state.contentType, name: state.fileName))
     }
 
     // MARK: - Serving one connection
@@ -637,6 +646,7 @@ final class JobRunner: @unchecked Sendable {
             case .resourceChanged:
                 if plan.isPrimary { state.ending = .failed(.resourceChanged) } else { drop(&state, index, "it serves a different file") }
                 return .close
+            case .signInPage: return fatal(&state, plan, .linkExpired(host: plan.url.displayHost), now)
             case .tooManyRedirects: return fatal(&state, plan, .tooManyRedirects, now)
             case .protocolViolation(let detail):
                 engineLog.error("protocol violation from \(host, privacy: .private): \(detail, privacy: .public)")
@@ -811,8 +821,8 @@ final class JobRunner: @unchecked Sendable {
     }
 
     private func resolve(_ index: Int, after error: EngineError) async {
-        let (requests, original, known, part, map) = state.withLock { state in
-            (state.requests, state.sources[index].original, state.sources[index].validators, state.part, state.map)
+        let (requests, original, known, part, map, name, type) = state.withLock { state in
+            (state.requests, state.sources[index].original, state.sources[index].validators, state.part, state.map, state.fileName, state.contentType)
         }
         let prober = Prober(requests: requests, sessions: sessions, clock: clock, jitter: environment.jitter)
         let verdict: Result<ProbeResult, EngineError>
@@ -829,7 +839,8 @@ final class JobRunner: @unchecked Sendable {
                     }
                 }
             }
-            verdict = isSame ? .success(probe) : .failure(.resourceChanged)
+            let isPage = probe.isPage(insteadOf: map.total, name: name, contentType: type)
+            verdict = isSame ? .success(probe) : .failure(isPage ? .linkExpired(host: probe.finalURL.displayHost) : .resourceChanged)
         } catch let failure as EngineError {
             verdict = .failure(failure)
         } catch {
@@ -851,8 +862,8 @@ final class JobRunner: @unchecked Sendable {
             case .failure(.network):
                 state.sources[index].lastResolve = nil
                 state.sources[index].restingUntil = now + .seconds(5)
-            case .failure:
-                kill(&state, index, error, now)
+            case .failure(let failure):
+                if case .linkExpired = failure { kill(&state, index, failure, now) } else { kill(&state, index, error, now) }
             }
         }
     }
