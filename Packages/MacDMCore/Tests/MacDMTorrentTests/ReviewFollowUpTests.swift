@@ -530,7 +530,11 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
     }
 
     @Test func whomTheOwnerCannotAdd() async throws {
-        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        let client = try TestClient { _ in } environment: {
+            $0.tracker = FakeTracker { _, _ in noPeers }
+            // Asked before the guard of all tests, which would count the address below as one that was contacted.
+            $0.network.allowsPeer = { $0.isLoopback }
+        }
         let secret = TorrentFixture.single("secret.bin", size: 100_000, trackers: nowhere, isPrivate: true)
         let (open, _) = try await client.seed(pair), (closed, _) = try await client.seed(secret)
         for (address, port) in [("", 1), ("example.invalid", 1), ("1.2.3", 1), ("1", 1), ("127.0.0.1", 0), ("127.0.0.1", 65_536), ("127.0.0.1", -1), ("0.0.0.0", 1),
