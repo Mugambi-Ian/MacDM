@@ -458,7 +458,8 @@ actor TorrentStorage: QueueActor {
         }
         for index in layout.locations.indices { unlinkat(pads.descriptor, String(index), 0) }
         let root = try folder([layout.root], create: false)
-        guard unlinkat(root.descriptor, FileLayout.padDirectory, AT_REMOVEDIR) == 0 else {
+        // What somebody else has put there stays, and is no reason to fail.
+        guard unlinkat(root.descriptor, FileLayout.padDirectory, AT_REMOVEDIR) == 0 || errno == ENOTEMPTY else {
             throw StorageError(code: errno, path: FileLayout.padDirectory)
         }
     }

@@ -225,7 +225,8 @@ struct PiecePicker {
         guard !waiting.isEmpty else { return nil }
         var candidates: [PieceCandidate] = []
         // No piece is larger; which one it will be is not known yet.
-        guard cachedBytes == 0 || cachedBytes + Int(geometry.pieceLength) <= cacheLimit else { return nil }
+        let size = Int(geometry.pieceLength)
+        guard let abandoned = room(for: size, source, have) else { return nil }
         candidates.reserveCapacity(min(waiting.setCount, have.setCount))
         waiting.forEachCommon(have) { piece in
             guard excluded.isEmpty || !isExcluded(piece, source) else { return }
@@ -239,6 +240,7 @@ struct PiecePicker {
         }
         let piece = strategy.select(from: candidates, verifiedCount: verified.setCount)
         guard waiting[piece] else { return nil }
+        for piece in abandoned where cachedBytes > 0 && cachedBytes + size > cacheLimit { restart(piece) }
         waiting[piece] = false
         let count = geometry.blockCount(of: piece)
         counter += 1
@@ -247,6 +249,20 @@ struct PiecePicker {
         openBlocks += count
         cachedBytes += geometry.size(of: piece)
         return piece
+    }
+
+    /// What has to be given up before a piece of this size may be started; nil if that is not enough. If
+    /// the memory is full, these are started pieces that nobody works on and this source cannot continue,
+    /// those with the least in them first. Otherwise whoever sends a block of each piece and then chokes
+    /// would stop the others for good.
+    private func room(for size: Int, _ source: SourceID, _ have: Bitfield) -> [Int]? {
+        if cachedBytes == 0 || cachedBytes + size <= cacheLimit { return [] }
+        let idle = partials.filter { piece, partial in
+            !(have[piece] && mayUse(piece, source)) && partial.blocks.allSatisfy(\.requested.isEmpty)
+        }
+        let left = cachedBytes - idle.values.reduce(0) { $0 + $1.size }
+        guard left == 0 || left + size <= cacheLimit else { return nil }
+        return idle.sorted { ($1.value.missing, $0.value.order) < ($0.value.missing, $1.value.order) }.map(\.key)
     }
 
     private mutating func take(from piece: Int, _ source: SourceID, _ count: Int, _ result: inout [BlockRequest]) {

@@ -159,8 +159,10 @@ private struct SplitMix: RandomNumberGenerator {
             $0.network.observe = { use in uses.withLock { _ = $0.insert(use) } }
         }
         try await leecher.client.importBlocklist(try file(folder, "this Mac:::1-::1\nx:127.0.0.2-127.255.255.255\n"))
+        // The one read at the start may still be on its way; it is dropped.
+        await eventually { await !leecher.client.blocklistStatus().isBusy }
         let status = await leecher.client.blocklistStatus()
-        #expect(status.rangeCount == 2 && status.lastError == nil && status.updatedAt != nil && !status.isBusy)
+        #expect(status.rangeCount == 2 && status.lastError == nil && status.updatedAt != nil)
         let job = try await leecher.job(fixture)
         let log = EventLog(leecher.client.start(job, resume: false))
         let session = try #require(leecher.client.session(job.id))
