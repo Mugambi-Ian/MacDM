@@ -5,11 +5,13 @@ import MacDMModels
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var model: AppModel?
     private var handoff: HandoffReceiver?
+    private var sheetObserver: (any NSObjectProtocol)?
     static let quitPatience = Duration.seconds(20)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let model = Self.model else { return }
         NSApp.servicesProvider = ServiceProvider.shared
+        sheetObserver = Self.letSheetsBeQuit()
         if LoginLaunch.isLoginItem(NSAppleEventManager.shared().currentAppleEvent) {
             model.desktop?.suppressMainWindow()
         }
@@ -28,6 +30,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             #if DEBUG
             await Self.loadLaunchSample(model)
             #endif
+        }
+    }
+
+    /// By default a window with a sheet keeps the app from quitting, and with it the Mac from shutting
+    /// down. A browser can open the Add sheet while nobody is there.
+    static func letSheetsBeQuit(_ centre: NotificationCenter = .default) -> any NSObjectProtocol {
+        centre.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
+            nonisolated(unsafe) let object = note.object
+            MainActor.assumeIsolated {
+                guard let window = object as? NSWindow else { return }
+                // The sheet is attached once this notification has been delivered.
+                Task { for sheet in window.sheets { sheet.preventsApplicationTerminationWhenModal = false } }
+            }
         }
     }
 
