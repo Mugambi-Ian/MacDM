@@ -444,8 +444,11 @@ private func expectLeecherCompletes(_ fixture: TorrentFixture, from seeder: Test
         var log = EventLog(leecher.client.start(job, resume: false))
         let root = text(leecher.downloads) + "/album.macdmpart"
         await eventually { names(root).contains("one.bin.part") && names(root + "/disc") == ["two.bin.part"] }
-        var information = stat()
-        #expect(stat(root + "/disc/two.bin.part", &information) == 0 && Int64(information.st_blocks) * 512 >= 900_003)
+        // The name is there a moment before the space.
+        await eventually {
+            var information = stat()
+            return stat(root + "/disc/two.bin.part", &information) == 0 && Int64(information.st_blocks) * 512 >= 900_003
+        }
         // The first file is complete long before the second.
         await eventually { names(root).contains("one.bin") }
         #expect(names(root + "/disc") == ["two.bin.part"] || log.finished != nil)

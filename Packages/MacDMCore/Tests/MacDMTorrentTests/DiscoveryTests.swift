@@ -190,7 +190,9 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
                 return await condition()
             }
         }
-        await advance { await leecher.client.session(job.id)?.strikeCounts == [liar.port: 1] }
+        // The clock stands still while the answer is on its way: it must not be taken for silence.
+        await advance { !liar.requests.isEmpty }
+        await eventually { await leecher.client.session(job.id)?.strikeCounts == [liar.port: 1] }
         #expect(log.lastState == nil && TorrentFiles(paths: leecher.folder.paths).loadMetainfo(InfoHash(v1: Digest20(fixture.infoHash)!)) == nil)
         #expect(liar.requests == [0])
         ports.withLock { $0.append(honest) }
@@ -239,7 +241,11 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
                 return await condition()
             }
         }
-        await advance(.milliseconds(250)) { !silent.requests.isEmpty && !refusing.requests.isEmpty }
+        await advance(.milliseconds(250)) { !silent.requests.isEmpty || !refusing.requests.isEmpty }
+        // Both were called at the same moment. From here less than the time after which the silent one is
+        // asked again, however long the other takes to connect.
+        for _ in 0..<20 where silent.requests.isEmpty || refusing.requests.isEmpty { await clock.advance(by: .milliseconds(250)) }
+        await eventually { !silent.requests.isEmpty && !refusing.requests.isEmpty }
         #expect(silent.requests.count <= 4 && refusing.requests.count <= 4)
         #expect(log.lastState == nil)
         let good = try await ScriptedMetadataPeer.start(infoHash: metadata.hash, peerID: peerID(3), .serves(metadata.info))

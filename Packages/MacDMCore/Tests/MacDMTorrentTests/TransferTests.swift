@@ -171,6 +171,8 @@ import Testing
         await eventually { first.isOver }
         let kept = try #require(first.paused?.receivedBytes)
         #expect(kept > 8 * mebibyte && kept < fixture.totalLength)
+        // It counts what it sent until it knows that nobody listens any more.
+        await eventually { await seeder.client.torrentSnapshot(seeding.job.id)?.peers.isEmpty == true }
 
         TorrentFiles(paths: leecher.folder.paths).deleteResume(InfoHash(v1: Digest20(fixture.infoHash)!))
         let before = await seeder.client.torrentSnapshot(seeding.job.id)?.uploadedBytes ?? 0

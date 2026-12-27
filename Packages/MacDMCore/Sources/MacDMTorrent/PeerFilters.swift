@@ -20,7 +20,9 @@ actor BlocklistKeeper {
         var url: String?
     }
 
-    private enum Filter: Sendable { case off, loading, list(IPBlocklist) }
+    /// `unreadable`: there is a list, but nobody can say whom it blocks. Every peer is refused until there
+    /// is a good one, or the owner removes it or turns the blocklist off.
+    private enum Filter: Sendable { case off, loading, unreadable, list(IPBlocklist) }
 
     private let filter = Mutex(Filter.off)
     private let list: URL
@@ -35,7 +37,11 @@ actor BlocklistKeeper {
     private var address = ""
     private var record: Record?
     private var isBusy = 0
+    /// The load that is running. One that a newer list has overtaken is of no interest to anybody.
+    private var loadingGeneration: Int?
     private var lastError: BlocklistError?
+    /// Why the stored list cannot be used. Shown before anything else that went wrong.
+    private var unreadable: BlocklistError?
     private var loading: Task<Void, Never>?
     private var refreshing: Task<Void, Never>?
     private var lastAttempt: Date?
@@ -56,16 +62,25 @@ actor BlocklistKeeper {
         filter.withLock {
             switch $0 {
             case .off: false
-            case .loading: true
+            case .loading, .unreadable: true
             case .list(let list): list.contains(address)
+            }
+        }
+    }
+
+    nonisolated var isDecided: Bool {
+        filter.withLock {
+            switch $0 {
+            case .off, .list: true
+            case .loading, .unreadable: false
             }
         }
     }
 
     var status: BlocklistStatus {
         let record = record ?? loadRecord()
-        return BlocklistStatus(rangeCount: record?.rangeCount ?? 0, ignoredLines: record?.ignoredLines ?? 0, updatedAt: record?.updatedAt, isBusy: isBusy > 0,
-                               lastError: lastError)
+        return BlocklistStatus(rangeCount: record?.rangeCount ?? 0, ignoredLines: record?.ignoredLines ?? 0, updatedAt: record?.updatedAt, isBusy: isBusy > 0 || loadingGeneration == generation,
+                               lastError: unreadable ?? lastError, refusesEverybody: unreadable != nil)
     }
 
     /// Returns when the list is in use.
@@ -78,6 +93,7 @@ actor BlocklistKeeper {
             self.isEnabled = isEnabled
             loading?.cancel()
             generation += 1
+            unreadable = nil
             if isEnabled {
                 filter.withLock { $0 = .loading }
                 loading = Task { [generation] in await self.load(generation) }
@@ -105,11 +121,15 @@ actor BlocklistKeeper {
     }
 
     private func load(_ generation: Int) async {
-        isBusy += 1
-        defer { isBusy -= 1 }
-        let list = list
+        loadingGeneration = generation
+        defer { if loadingGeneration == generation { loadingGeneration = nil } }
+        let (list, recordFile) = (list, recordFile)
         let result = await Self.offActor { () throws(BlocklistError) -> IPBlocklist? in
-            guard FileManager.default.fileExists(atPath: list.path(percentEncoded: false)) else { return nil }
+            guard FileManager.default.fileExists(atPath: list.path(percentEncoded: false)) else {
+                // There was one.
+                guard FileManager.default.fileExists(atPath: recordFile.path(percentEncoded: false)) else { return nil }
+                throw .cannotRead
+            }
             return try IPBlocklist(try Self.read(list))
         }
         guard generation == self.generation, isEnabled else { return }
@@ -117,8 +137,8 @@ actor BlocklistKeeper {
         case .success(let found?): filter.withLock { $0 = .list(found) }
         case .success(nil): filter.withLock { $0 = .off }
         case .failure(let error):
-            lastError = error
-            filter.withLock { $0 = .off }
+            unreadable = error
+            filter.withLock { $0 = .unreadable }
         }
         record = loadRecord()
         changed()
@@ -186,6 +206,7 @@ actor BlocklistKeeper {
         } catch { throw .cannotSave }
         self.record = record
         lastError = nil
+        unreadable = nil
         guard isEnabled else { return }
         filter.withLock { $0 = .list(new) }
         changed()
@@ -193,16 +214,18 @@ actor BlocklistKeeper {
 
     func remove() {
         generation += 1
-        try? FileManager.default.removeItem(at: list)
+        // The record first: without it a missing list is no list, not a lost one.
         try? FileManager.default.removeItem(at: recordFile)
+        try? FileManager.default.removeItem(at: list)
         record = nil
         lastError = nil
+        unreadable = nil
         filter.withLock { $0 = .off }
     }
 
     private func refreshWeekly() async {
         while !Task.isCancelled {
-            let stored = record?.url == address ? record?.updatedAt : nil
+            let stored = record?.url == address && unreadable == nil ? record?.updatedAt : nil
             let next = max(stored.map { $0 + Self.refreshInterval } ?? .distantPast, lastAttempt.map { $0 + Self.retryInterval } ?? .distantPast)
             let wait = next.timeIntervalSince(now())
             // A clock that was set back must not put it off for ever.

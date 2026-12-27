@@ -41,7 +41,45 @@ writes.
 
 ## Performance
 
-@@PERF@@
+The benches run only when `MACDM_TORRENT_BENCH` is set; its value is the size of the transfer in MiB. Every line begins
+with `BENCH` and the load average (1, 5 and 15 minutes). One process for each, so that the memory of one does not count
+for the next:
+
+```
+export MACDM_TORRENT_BENCH=1024
+run() { swift test -c release -Xswiftc -enable-testing --no-parallel --package-path Packages/MacDMCore --filter "$1" 2>&1 | grep -E "BENCH|✘"; }
+run T69_transferAndRecheck    # creation, transfer and recheck, versions 1 and 2; needs 2 GiB of free space
+run T69_twoHundredPeers
+run T69_fiftyIdleTorrents     # 3 to 10 minutes: the listener takes ten peers a second
+run T69_largeTorrents
+run T69_savingFiftyThousandPieces
+run T69_choosingPieces
+MACDM_TORRENT_BENCH=1 swift test -c release -Xswiftc -enable-testing --package-path Packages/MacDMCore --filter T66_halfAMillion
+```
+
+**These figures were taken while other work kept the Mac (M1 Pro, 6 fast and 2 slow cores) at a load of 36 to 156.
+The first two are not settled and have to be measured on a quiet Mac.**
+
+| Measure | Required | Measured | State |
+|---|---|---|---|
+| Transfer, version 1, 1 GiB | 150 MiB/s | 211, 39, 90 MiB/s; about 8 s of processor time for both ends | Open |
+| Recheck, version 1, from the disk | 500 MiB/s | 97, 1,163 MiB/s; 0.85 s of processor time | Open |
+| Verification on all fast cores, not on a network queue | yes | Hash queue of its own; as many pieces at once as fast cores | Met (test) |
+| One write per piece, cache of 64 MiB, bounded read cache | yes | One `pwrite` per piece and file; 64 MiB for all torrents together; 16 MiB for reads of each torrent | Met (test) |
+| 200 peers at 20 MiB/s | under 100% of one core, 200 MB | 22% with the scripted peers, 59 MiB | Met |
+| 50 torrents with 20 peers each, idle | 4 wake-ups a second for each | 3.86 timers for each torrent, 0.24 processor wake-ups; 1,000 peers connected, 2.7% of one core, 102 MiB | Met |
+| 100,000 files or 50,000 pieces | 2 s | 333 ms, 13 ms; both together 317 ms | Met |
+| Resume data, 50,000 pieces | 10 ms, never on the network path | 0.5 ms with the files; 0.03 ms on the session's queue | Met |
+| 500,000 blocklist ranges (T66) | 1 s | 57 and 106 ms | Met |
+
+The transfer uses the same processor time each run, which points at the load and not at the client, but that is not
+proven. Creation ran at 1,200 to 6,500 MiB/s from a sparse file, which measures hashing and not the disk.
+
+Changed because of the measurements: choosing a piece among 50,000 took 9.3 ms and takes 0.27 ms; 100,000 files took
+3.6 to 6.5 s and take 0.33 s.
+
+In ordinary test runs: one write per piece, the bound of both caches, at most four timers a second for each torrent
+(manual clock), and hashing and saving off the network queue. Nothing there depends on the speed of the Mac.
 
 ## For the interface
 
@@ -77,18 +115,40 @@ a `message` that can be shown as it is.
 | Queue limits | `Settings.torrentMaxActiveDownloads`, `torrentMaxActiveSeeds`, `torrentMaxActive`, `torrentIgnoreSlow` |
 | Allocation, `.part` | `Settings.torrentPreallocation` (`.sparse`, `.full`), `torrentPartSuffix` |
 | Watch folder | `Settings.torrentWatchFolder` (empty: off), `torrentWatchFolderDeletes`; problems: `controller.watchFolderProblems() -> AsyncStream<WatchFolderProblem>` |
-| Proxy | `Settings.torrentUseProxy`; one sentence about what it does: `Settings.torrentProxyNote: String?` |
-| Blocklist | `Settings.torrentBlocklistEnabled`, `torrentBlocklistURL`; `client.blocklistStatus() async -> BlocklistStatus`; `client.importBlocklist(_ file: URL) async throws(BlocklistError)`; `client.refreshBlocklist() async throws(BlocklistError)`; `client.removeBlocklist() async` |
+| Proxy | `Settings.torrentUseProxy`; what it means, as things are set: `Settings.torrentProxyNote: String?` for torrents and `Settings.downloadProxyNote: String?` for ordinary downloads |
+| Blocklist | `Settings.torrentBlocklistEnabled`, `torrentBlocklistURL`; `client.blocklistStatus() async -> BlocklistStatus`; `client.importBlocklist(_ file: URL) async throws(BlocklistError)`; `client.refreshBlocklist() async throws(BlocklistError)`; `client.removeBlocklist() async`. While `BlocklistStatus.refusesEverybody` is true no torrent connects: show `lastError.message` prominently |
 | Bans | `client.bannedPeers() async -> [BannedPeer]`; `client.unban(_ address: String) async` |
 | Statistics | `client.torrentStatistics() async -> TorrentStatistics`; `client.resetTorrentStatistics() async` |
 
 After a change of settings: `controller.settingsDidChange() async`, as before.
 
-@@APP@@
+### In the app target
+
+`CoreStack` supplies the proxy password, blocklist downloads, and web seeds by the rules of the proxy. `QueueFacade` and
+`LiveQueue` belong to the interface package, which forwards the calls above and
+shows `refusesEverybody`. Still needed there: `downloadProxyNote` beside the proxy field.
 
 ## Checked by
 
-@@TESTS@@
+`MACDM_SKIP_UI_TESTS=1 scripts/test.sh` on the branch with `build/integration` merged, load average 15 to 41: exit 0,
+"All tests passed". Package: 1,145 tests in 90 suites passed. App unit tests: 327, passed. UI tests skipped. The benches are
+skipped there and were run by hand (see the table above).
+
+Earlier full runs of the same day, at load averages up to 175, failed in one to five tests each, seldom the same ones.
+What was found in the torrent tests:
+
+- `isBusy` of the blocklist stayed true after an import when the read at the start had been overtaken: a defect of the
+  client, fixed (`anImportIsOverWhenItReturns`).
+- The rest were tests that looked too early, or moved their clock on while something slow was under way. They now wait
+  for the state itself. One could wait for ever (`aPauseWhileTheFilesGetTheirNamesKeepsTheDownload`).
+- `T41_magnetOverUTPAlone` never connected in one full run (hybrid) and failed in an earlier one (v2). It did not happen
+  again in about ten later full runs or in 48 runs of eight copies at once, and its cause is **not known**. The test now says how
+  things stand when it happens.
+- `T16_requestFloodKeepsMemoryStable` judges the memory of the whole test process and now lets it settle first.
+
+Seen one to four times at high load, in other packages, and left as they are: `C6_slowLorisIsClosedWithinFiveSeconds`,
+`addingManyLinksToALongListIsQuick`, `manyZipFilesInOneFolderAreNotComparedWithEachOther`,
+`updateLinkKeepsOldSecretsFromTheNewSite`, `aSignInPageIsNoChangedFile`, `checksWaitForAUsableNetwork`.
 
 ## Not verified
 
@@ -101,5 +161,6 @@ After a change of settings: `controller.settingsDidChange() async`, as before.
 
 ## Known limits
 
-- Ordinary downloads through a SOCKS proxy with a password: the download engine cannot send the password. Torrents and
-  web seeds can. See `questions/WP34.md`.
+- Ordinary downloads cannot send a password to a SOCKS proxy (not in version 1): they fail. Torrents and web seeds can.
+- Each torrent may hold one piece whatever the others hold, so the write cache can exceed 64 MiB when many torrents with
+  large pieces download at once.
