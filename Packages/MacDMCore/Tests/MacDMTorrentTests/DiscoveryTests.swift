@@ -241,8 +241,10 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
                 return await condition()
             }
         }
-        // Less than the time after which the silent one is asked again, however long the other takes to connect.
-        for _ in 0..<20 { await clock.advance(by: .milliseconds(250)) }
+        await advance(.milliseconds(250)) { !silent.requests.isEmpty || !refusing.requests.isEmpty }
+        // Both were called at the same moment. From here less than the time after which the silent one is
+        // asked again, however long the other takes to connect.
+        for _ in 0..<20 where silent.requests.isEmpty || refusing.requests.isEmpty { await clock.advance(by: .milliseconds(250)) }
         await eventually { !silent.requests.isEmpty && !refusing.requests.isEmpty }
         #expect(silent.requests.count <= 4 && refusing.requests.count <= 4)
         #expect(log.lastState == nil)
