@@ -177,7 +177,7 @@ extension TorrentSession {
         if let content { peer.have = Bitfield(count: content.geometry.pieceCount) }
         sendPieces(to: peer)
         if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
-        if peer.capabilities.contains(.dht), content?.metainfo.isPrivate != true, let port = nodePort {
+        if peer.capabilities.contains(.dht), !isPrivate, let port = nodePort {
             send(.port(services.port().mapped ?? port), to: peer)
         }
         // Before the first block: a peer whose data contradicts the hashes is soon gone.
@@ -192,7 +192,7 @@ extension TorrentSession {
     /// The DHT bit only where the DHT is used.
     private var offeredCapabilities: PeerCapabilities {
         var offered = capabilities
-        if content?.metainfo.isPrivate == true || nodePort == nil { offered.remove(.dht) }
+        if isPrivate || nodePort == nil { offered.remove(.dht) }
         if identity.v2 == nil { offered.remove(.version2) }
         return offered
     }
@@ -392,10 +392,11 @@ extension TorrentSession {
         case .unchoke:
             peer.isChoking = false
             peer.fast?.refused = [:]
-            peer.lastBlock = now
         case .interested:
+            guard !peer.isInterested else { break }
             peer.isInterested = true
-            if peers.values.count(where: { !$0.amChoking }) < limits.uploadSlots { rechoke(now, isScheduled: false) }
+            // Who is unchoked already, or has everything, changes nothing.
+            if peer.amChoking, !peer.isSeed, peers.values.count(where: { !$0.amChoking }) < limits.uploadSlots { rechoke(now, isScheduled: false) }
         case .notInterested:
             peer.isInterested = false
         case .have(let piece): return receivedHave(piece, from: peer)
@@ -413,7 +414,7 @@ extension TorrentSession {
         case .piece(let index, let offset, let data):
             return receivedBlock(BlockRequest(piece: index, offset: offset, length: data.count), data, from: peer)
         case .port(let port):
-            if port != 0, content?.metainfo.isPrivate != true, let node = PeerAddress(ip: peer.stream.remote.ip, port: port) {
+            if port != 0, !isPrivate, let node = PeerAddress(ip: peer.stream.remote.ip, port: port) {
                 for source in services.peerSources { source.nodeOffered(node) }
             }
         case .extended(let id, let payload): return receivedExtended(id, payload, from: peer)
@@ -625,7 +626,9 @@ extension TorrentSession {
     func rechoke(_ now: Duration, isScheduled: Bool = true) {
         if isScheduled { nextChoke = now + Choker.interval }
         let interested = peers.values.filter { $0.isReady && $0.isInterested && !($0.isSeed) }.map {
-            Choker.Candidate(id: $0.id, rate: isComplete ? $0.upload.bytesPerSecond : $0.download.bytesPerSecond, isSnubbed: $0.isSnubbed)
+            Choker.Candidate(id: $0.id, rate: isComplete ? $0.upload.bytesPerSecond : $0.download.bytesPerSecond,
+                             // Of no meaning once nothing is expected from anybody.
+                             isSnubbed: !isComplete && $0.isSnubbed)
         }
         let chosen = choker.choose(interested, slots: limits.uploadSlots, now: now)
         for peer in peers.values where peer.isReady {
@@ -658,11 +661,14 @@ extension TorrentSession {
         return true
     }
 
+    /// What a block takes of the window: a read and a write cost memory however short they are.
+    private static func uploadCost(of block: BlockRequest) -> Int { max(block.length, PieceGeometry.blockSize) }
+
     private func upload(to peer: Peer) {
         guard let storage = content?.storage else { return }
         while !peer.isUploadDelayed, peer.uploading < Self.uploadWindow, !peer.uploads.isEmpty {
             let block = peer.uploads.removeFirst()
-            peer.uploading += block.length
+            peer.uploading += Self.uploadCost(of: block)
             storage.post { [weak self, id = peer.id] storage in
                 let result: Result<Data, StorageError>
                 do throws(StorageError) { result = .success(try storage.readForUpload(block)) } catch { result = .failure(error) }
@@ -683,7 +689,7 @@ extension TorrentSession {
     private func uploadRead(_ id: SourceID, _ block: BlockRequest, _ result: Result<Data, StorageError>) {
         guard let peer = peers[id] else { return }
         guard case .success(let data) = result else {
-            peer.uploading -= block.length
+            peer.uploading -= Self.uploadCost(of: block)
             reject(block, of: peer)
             if case .failure(let error) = result { uploadFailed(error) }
             return
@@ -703,7 +709,7 @@ extension TorrentSession {
             self?.post { session in
                 guard let peer = session.peers[id] else { return }
                 guard isOpen else { return session.disconnect(peer, .failed) }
-                peer.uploading -= block.length
+                peer.uploading -= Self.uploadCost(of: block)
                 session.upload(to: peer)
             }
         }

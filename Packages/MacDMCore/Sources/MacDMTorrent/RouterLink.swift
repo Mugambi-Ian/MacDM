@@ -147,13 +147,26 @@ struct HTTPReply: Sendable, Equatable {
     var body: Data
 
     static func parse(_ data: Data, isAtEnd: Bool) -> Parsed {
+        var data = data
+        // Only the answer after "100 Continue" counts. More than a few of those are no answer.
+        for _ in 0..<8 {
+            guard let result = parseOne(&data, isAtEnd: isAtEnd) else { continue }
+            return result
+        }
+        return .invalid
+    }
+
+    /// nil: that was an interim answer, and `data` is now what follows it.
+    private static func parseOne(_ data: inout Data, isAtEnd: Bool) -> Parsed? {
         guard let end = data.prefix(headLimit + 4).firstRange(of: Data("\r\n\r\n".utf8)) else { return data.count > headLimit ? .invalid : .incomplete }
         let lines = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
         let parts = lines[0].split(separator: " ", maxSplits: 2)
         guard parts.count >= 2, parts[0].hasPrefix("HTTP/1."), parts[1].utf8.count == 3, let status = Int(parts[1]), status >= 100 else { return .invalid }
         let rest = Data(data[end.upperBound...])
-        // Only the answer after "100 Continue" counts.
-        if status < 200 { return parse(rest, isAtEnd: isAtEnd) }
+        if status < 200 {
+            data = rest
+            return nil
+        }
 
         func value(_ name: String) -> String? {
             lines.dropFirst().lazy.compactMap { line in

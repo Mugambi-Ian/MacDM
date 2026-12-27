@@ -168,6 +168,7 @@ import Testing
         let first = EventLog(leecher.client.start(job, resume: false))
         await eventually { (first.progress.last?.received ?? 0) > 8 * mebibyte }
         await leecher.client.pause(job.id)
+        await eventually { first.isOver }
         let kept = try #require(first.paused?.receivedBytes)
         #expect(kept > 8 * mebibyte && kept < fixture.totalLength)
 
@@ -355,6 +356,7 @@ import Testing
         let log = EventLog(polite.client.start(job, resume: false))
         await eventually { await polite.client.torrentSnapshot(job.id)?.trackers.first?.status == .working }
         await polite.client.pause(job.id)
+        await eventually { log.isOver }
         #expect(log.paused != nil)
         #expect(tracker.announces().map(\.event) == ["started", "stopped"])
 
@@ -370,6 +372,7 @@ import Testing
         await stuck.client.shutDown()
         let elapsed = ContinuousClock.now - start
         #expect(elapsed >= .seconds(2.5) && elapsed < .seconds(3.5), "\(elapsed)")
+        await eventually { second.isOver }
         #expect(second.paused != nil)
         #expect(gate.all.map(\.request.event) == [.started, .stopped])
     }
