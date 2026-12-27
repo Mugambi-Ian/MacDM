@@ -63,10 +63,10 @@ enum PasswordAlert {
 
     static func alert(archiveName: String, previousWasWrong: Bool) -> (NSAlert, NSSecureTextField, NSButton) {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Password for “\(archiveName)”")
-        let help = String(localized: "MacDM hands the password to 7-Zip privately. If only unar is installed, other programs on this Mac can see it while unar runs.")
+        alert.messageText = String(localized: "“\(archiveName)” needs a password")
+        let help = String(localized: "Enter it to extract the archive. MacDM hands the password to 7-Zip privately. If only unar is installed, other programs on this Mac can see it while unar runs.")
         alert.informativeText = previousWasWrong
-            ? String(localized: "That password was not right.") + "\n\n" + help : help
+            ? String(localized: "That password was not right. Try again.") + "\n\n" + help : help
 
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 28, width: 280, height: 24))
         let remember = NSButton(checkboxWithTitle: String(localized: "Remember for this set"), target: nil, action: nil)
@@ -113,7 +113,7 @@ enum DuplicateAlert {
     static func alert(name: String, folder: String) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(localized: "“\(name)” already exists in “\(folder)”.")
-        alert.informativeText = String(localized: "The replaced or skipped file goes to the Trash.")
+        alert.informativeText = String(localized: "Keep both files, or only one of them. The replaced or skipped file goes to the Trash.")
         alert.addButton(withTitle: String(localized: "Keep Both"))
         alert.addButton(withTitle: String(localized: "Replace"))
         alert.addButton(withTitle: String(localized: "Skip"))

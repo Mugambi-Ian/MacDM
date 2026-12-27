@@ -75,7 +75,7 @@ extension InspectorModel {
             : String(localized: "Public")))
         if torrent.metadataComplete, torrent.pieceCount > 0 {
             about.append(line(.pieces, String(localized: "Pieces"), String(
-                localized: "\(torrent.pieceCount) pieces, \(Format.bytes(torrent.pieceLength)) each")))
+                localized: "\(torrent.pieceCount) pieces, \(Format.pieceLength(torrent.pieceLength)) each")))
         }
         if let comment = torrent.comment.flatMap(Self.plain) { about.append(line(.comment, String(localized: "Comment"), comment)) }
         if let creator = torrent.creator.flatMap(Self.plain) { about.append(line(.creator, String(localized: "Made with"), creator)) }

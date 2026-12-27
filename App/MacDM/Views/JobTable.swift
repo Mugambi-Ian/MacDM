@@ -113,13 +113,13 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { box in
                 TextCell(box: box) { Format.size($0) }
             }
-            .width(min: 142, ideal: 146)
+            .width(min: 128, ideal: 130)
             .customizationID(SortColumn.size.rawValue)
 
             TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { box in
                 ProgressCell(box: box)
             }
-            .width(min: 100, ideal: 104)
+            .width(min: 134, ideal: 140)
             .customizationID(SortColumn.progress.rawValue)
 
             TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { box in
@@ -131,7 +131,7 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { box in
                 TextCell(box: box) { Format.timeLeft($0.timeLeft) }
             }
-            .width(min: 86, ideal: 88)
+            .width(min: 76, ideal: 78)
             .customizationID(SortColumn.timeLeft.rawValue)
 
             TableColumn(TableColumnID.title(.connections), sortUsing: ColumnSort(column: .connections)) { box in

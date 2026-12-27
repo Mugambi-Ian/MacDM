@@ -9,7 +9,7 @@ Branch `worktree-agent-a04bbe9a34190d6e2`. The first pass is described first, th
 - **Inspector.** Comment, creator, date, both hashes, format; where peers come from; the exact piece map, pieces under way, availability; web seeds; a Speed tab with 30 minutes both ways; Open and a search field for files.
 - **Settings > Torrents.** Switches for uTP and local discovery. Local discovery stays on by default.
 - **Archives.** A failed extraction is notified (with "failed downloads" in the notification settings) and marked on the row, also in compact rows, with "Extract Again". A set's other parts say where it went. Settings asks to install MacDM again when its own 7-Zip is missing, and offers Homebrew's for other archives than RAR only.
-- **Main window.** Sidebar group Torrents (All, Seeding, Downloading, Paused, Errored; Command-6 to 9), columns Download Limit, Tracker and Completed On.
+- **Main window.** Sidebar group Torrents (All, Seeding, Downloading, Paused, Failed; Command-6 to 9), columns Download Limit, Tracker and Completed On.
 
 ## Defects seen on screen
 

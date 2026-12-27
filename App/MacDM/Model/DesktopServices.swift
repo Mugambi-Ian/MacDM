@@ -257,7 +257,8 @@ final class DesktopServices {
         // Nobody asked for an automatic add, so it does not open windows.
         guard !announce else { return }
         if let refusal {
-            model.alertMessage = refusal
+            model.alert = AppAlert(title: String(localized: "The copied link could not be added"),
+                                   detail: refusal + " " + String(localized: "Check the link, then copy it again."))
             showMainWindow()
         } else if !existing.isEmpty {
             model.show(existing)

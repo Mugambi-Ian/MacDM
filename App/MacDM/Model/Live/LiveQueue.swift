@@ -11,16 +11,20 @@ enum LaunchNotice: Sendable, Equatable {
     /// The settings could not be read. They were moved here and the defaults are used.
     case settingsReset(file: URL)
 
-    var message: String {
+    var alert: AppAlert {
         switch self {
         case .jobs(.recoveredFromBackup):
-            String(localized: "The download list was damaged. It was restored from the copy made at the last launch, so the newest changes may be missing.")
+            AppAlert(title: String(localized: "The download list was damaged"),
+                     detail: String(localized: "It was restored from the copy made at the last launch. Check it: the newest changes may be missing."))
         case .jobs(.startedEmpty(let file)):
-            String(localized: "The download list was damaged and could not be restored, so it starts empty. The damaged file was kept as “\(file.lastPathComponent)” in the MacDM data folder.")
+            AppAlert(title: String(localized: "The download list could not be restored"),
+                     detail: String(localized: "It was damaged, so the list starts empty. Add your downloads again. The damaged file was kept as “\(file.lastPathComponent)” in the MacDM data folder."))
         case .jobs(.readOnlyNewerSchema):
-            String(localized: "This data was written by a newer MacDM. You can look at your downloads, but changes will not be saved.")
+            AppAlert(title: String(localized: "This data is from a newer MacDM"),
+                     detail: String(localized: "You can look at your downloads, but changes will not be saved. Install the newest MacDM to change them."))
         case .settingsReset(let file):
-            String(localized: "The settings were damaged, so MacDM starts with the default settings. The damaged file was kept as “\(file.lastPathComponent)” in the MacDM data folder.")
+            AppAlert(title: String(localized: "The settings were damaged"),
+                     detail: String(localized: "MacDM starts with the default settings. Check them before you download. The damaged file was kept as “\(file.lastPathComponent)” in the MacDM data folder."))
         }
     }
 }

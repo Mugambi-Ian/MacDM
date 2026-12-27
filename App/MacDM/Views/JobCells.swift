@@ -24,7 +24,7 @@ struct NameCell: View {
                 if let note, !compact || row.isError || row.hasExtractionProblem || row.job.torrentFilesProblem != nil || row.isWorkingOnFiles || row.job.status == .waiting {
                     HStack(spacing: 6) {
                         if row.hasExtractionProblem || row.job.status == .completed && row.job.torrentFilesProblem != nil {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true).help(note)
                         }
                         Text(note)
                             .foregroundStyle(row.isError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
@@ -150,6 +150,14 @@ struct ProgressCell: View {
 
     var body: some View {
         let row = box.row
+        if let work = row.fileWorkText {
+            status(work).monospacedDigit()
+        } else {
+            state(row)
+        }
+    }
+
+    @ViewBuilder private func state(_ row: JobRow) -> some View {
         switch row.job.status {
         case .completed where row.torrent.map { $0.phase == .seeding && !$0.isQueuedForSeeding } == true:
             Label("Seeding", systemImage: "arrow.up.circle").foregroundStyle(.secondary).lineLimit(1)
@@ -159,7 +167,7 @@ struct ProgressCell: View {
         case .queued: status(String(localized: "Queued"))
         case .waiting: status(String(localized: "Waiting"))
         case .paused where row.received == 0: status(String(localized: "Paused"))
-        case .paused: bar(row, label: String(localized: "Paused")).tint(.secondary)
+        case .paused: bar(row.fraction, label: String(localized: "Paused"), word: String(localized: "Paused")).tint(.secondary)
         case .running: bar(row, label: String(localized: "Progress"))
         case .processing:
             bar(row.activity.stageFraction, label: String(localized: "Processing"))
@@ -174,10 +182,11 @@ struct ProgressCell: View {
         bar(row.fraction, label: label)
     }
 
-    private func bar(_ fraction: Double?, label: String) -> some View {
+    private func bar(_ fraction: Double?, label: String, word: String? = nil) -> some View {
         HStack(spacing: 6) {
             ProgressView(value: fraction)
                 .progressViewStyle(.linear)
+            if let word { Text(word).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
             Text(fraction.map(Format.percent) ?? Format.none)
                 .monospacedDigit()
                 .frame(width: 38, alignment: .trailing)

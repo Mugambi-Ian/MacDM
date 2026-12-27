@@ -25,7 +25,7 @@ final class AfterAllCoordinator {
     @ObservationIgnored var presentAlert: Alert = AfterAllAlert.ask
     /// The setting was used up, so the app's copy must say so too.
     @ObservationIgnored var settingWasReset: () -> Void = {}
-    @ObservationIgnored var tell: (String) -> Void = { _ in }
+    @ObservationIgnored var tell: (AppAlert) -> Void = { _ in }
     @ObservationIgnored private var statuses: [Job.ID: JobStatus] = [:]
     @ObservationIgnored private var alert: Task<Void, Never>?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
@@ -45,7 +45,7 @@ final class AfterAllCoordinator {
             actions: PostActions(settings: { (try? await settings.load()) ?? Settings() }, secrets: secrets),
             notifications: desktop.notifications)
         coordinator.settingWasReset = { [weak model] in model?.updateSettings { $0.afterAllDownloads = .none } }
-        coordinator.tell = { [weak model] in model?.alertMessage = $0 }
+        coordinator.tell = { [weak model] in model?.alert = $0 }
         desktop.cancelSleep = { [weak coordinator] in coordinator?.cancel() }
         coordinator.start { await queue.events() }
         return coordinator
@@ -108,9 +108,11 @@ final class AfterAllCoordinator {
         case .cancelled, .fired:
             end()
         case .denied:
-            tell(String(localized: "MacDM may not shut down your Mac. Allow it in System Settings > Privacy & Security > Automation, under MacDM, then choose the action again."))
+            tell(AppAlert(title: String(localized: "MacDM may not shut down your Mac"),
+                          detail: String(localized: "Allow it in System Settings > Privacy & Security > Automation, under MacDM, then choose the action again.")))
         case .failed:
-            tell(String(localized: "The action for after all downloads could not be carried out."))
+            tell(AppAlert(title: String(localized: "The action after all downloads failed"),
+                          detail: String(localized: "Your downloads are finished. Put your Mac to sleep or shut it down from the Apple menu.")))
         }
     }
 

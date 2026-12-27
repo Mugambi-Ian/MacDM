@@ -162,8 +162,8 @@ struct TorrentSettingsView: View {
     private var blocklist: some View {
         Section("Blocklist") {
             Toggle("Block the addresses in a list", isOn: model.setting(\.torrentBlocklistEnabled))
-            CommittedField(title: "Address", value: model.settings.torrentBlocklistURL, prompt: Text("None")) { status.setBlocklistAddress($0) }
-            note(String(localized: "With an address, the list is downloaded from there once a week."))
+            CommittedField(title: "Address", value: model.settings.torrentBlocklistURL, prompt: Text("None"),
+                           note: "With an address, the list is downloaded from there once a week.") { status.setBlocklistAddress($0) }
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(status.blocklistLines, id: \.self) { Text($0) }
             }
@@ -185,22 +185,28 @@ struct TorrentSettingsView: View {
 
     private var banned: some View {
         Section("Banned Peers") {
-            if status.banned.isEmpty {
-                Text("Nobody is banned.").foregroundStyle(.secondary)
-            } else {
+            LabeledContent {
+                if status.banned.isEmpty {
+                    Text("None")
+                } else {
+                    Button("Unban") {
+                        let chosen = bannedSelection
+                        bannedSelection = []
+                        Task { await status.unban(chosen) }
+                    }
+                    .disabled(bannedSelection.isEmpty)
+                }
+            } label: {
+                Text("Banned addresses")
+                Text("A peer that sends wrong data three times is kept out of all torrents until MacDM quits.")
+            }
+            if !status.banned.isEmpty {
                 List(status.banned, selection: $bannedSelection) { peer in
                     LabeledContent(peer.address) { Text(Format.ago(peer.bannedAt, now: RelativeClock.shared.now)) }
                 }
                 .frame(height: 110)
                 .accessibilityLabel("Banned Peers")
-                Button("Unban") {
-                    let chosen = bannedSelection
-                    bannedSelection = []
-                    Task { await status.unban(chosen) }
-                }
-                .disabled(bannedSelection.isEmpty)
             }
-            note(String(localized: "A peer that sends wrong data three times is kept out of all torrents until MacDM quits."))
         }
     }
 

@@ -66,8 +66,8 @@ struct TrackerValue: Equatable, Sendable {
                     value.state = .failed
                     value.error = reason
                 }
-                value.lastAnnounce = tracker.lastAnnounce.map { String(localized: "\(Format.timeLeft($0)) ago") } ?? Format.none
-                value.nextAnnounce = tracker.nextAnnounce.map(Format.timeLeft) ?? Format.none
+                value.lastAnnounce = tracker.lastAnnounce.map { String(localized: "\(Format.compact($0)) ago") } ?? Format.none
+                value.nextAnnounce = tracker.nextAnnounce.map(Format.compact) ?? Format.none
                 value.seeds = tracker.seeds
                 value.leechers = tracker.leechers
                 value.completed = tracker.completed

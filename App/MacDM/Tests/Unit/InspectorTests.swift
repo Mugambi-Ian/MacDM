@@ -283,7 +283,7 @@ struct InspectorTests {
 
         // Open: what is there is opened, and what is gone is said.
         inspector.openFiles([inner.id])
-        #expect(fixture.system.opened.isEmpty && fixture.model.alertMessage?.contains("a") == true)
+        #expect(fixture.system.opened.isEmpty && fixture.model.alert?.title.contains("a") == true)
         try Data("x".utf8).write(to: root.appending(path: "d/a"))
         inspector.openFiles([inner.id])
         #expect(fixture.system.opened.map(\.lastPathComponent) == ["a"])

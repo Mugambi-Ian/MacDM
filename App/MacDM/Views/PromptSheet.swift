@@ -49,6 +49,10 @@ struct PromptSheet: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                Text(prompt.kind == .speedLimit ? "Replaces the default limit in Settings > Speed & Schedule."
+                                                : "The upload limit in Settings > Torrents still applies.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             } else {
                 TextField("Link", text: $text, prompt: Text(verbatim: "https://"))
                     .labelsHidden()
@@ -97,7 +101,7 @@ struct PromptSheet: View {
             model.changeOptions(prompt.ids) { $0.uploadLimit = limit }
         case .renameTorrent:
             let name = text
-            Task { await model.changeFiles { try await $0.renameTorrent(id, to: name) } }
+            Task { await model.changeFiles(orSay: String(localized: "The torrent could not be renamed")) { try await $0.renameTorrent(id, to: name) } }
         case .torrentFiles, .verify: break
         }
         dismiss()

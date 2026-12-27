@@ -263,7 +263,7 @@ final class InspectorModel {
         let name = newFileName
         renamedFile = nil
         guard name != node.name else { return }
-        await app.changeFiles { try await $0.renameTorrentFile(id, file, to: name) }
+        await app.changeFiles(orSay: String(localized: "The file could not be renamed")) { try await $0.renameTorrentFile(id, file, to: name) }
     }
 
     /// Where the given rows are on the disk, for the finished ones.

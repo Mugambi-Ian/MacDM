@@ -7,6 +7,8 @@ struct CommittedField: View {
     let value: String
     var prompt: Text?
     var isSecure = false
+    /// A caption below the title.
+    var note: LocalizedStringKey?
     let commit: (String) -> String?
 
     @State private var draft = ""
@@ -41,7 +43,10 @@ struct CommittedField: View {
     }
 
     /// Keeps its own font where the text is monospaced.
-    private var label: some View { Text(title).font(.body) }
+    @ViewBuilder private var label: some View {
+        Text(title).font(.body)
+        if let note { Text(note) }
+    }
 
     private func save() {
         guard draft != value else {

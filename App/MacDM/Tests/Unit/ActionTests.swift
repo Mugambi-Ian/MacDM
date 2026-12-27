@@ -41,7 +41,7 @@ struct ActionTests {
         fixture.model.activate([done.id])
         // The file does not exist, so the owner is told instead.
         #expect(fixture.model.detailsID == nil)
-        #expect(fixture.model.alertMessage != nil)
+        #expect(fixture.model.alert != nil)
         fixture.model.preview([done.id])
         #expect(fixture.model.quickLookURL == URL(filePath: done.finalPath!))
     }

@@ -48,6 +48,7 @@ struct ViewPictures {
         minute(of: film, stage, at: 0.6, 6_300_000)
         try await details("details-torrentDownloading", film, stage)
         try await details("details-torrentSeeding", stage.job("Open Course Library"), stage)
+        try await details("details-notExtracted", stage.job("Photo Set.rar"), stage)
     }
 
     private func minute(of job: Job, _ stage: PictureStage, at fraction: Double, _ speed: Double) {
@@ -337,8 +338,9 @@ struct ViewPictures {
         try await Camera.takeSheet("alert-trash", then: { model.fileRemoval = Removal(ids: [done.id], affected: [done]) }) { window(model) }
         model.fileRemoval = nil
         try await Camera.takeSheet("alert-message", then: {
-            model.alertMessage = "The action for after all downloads could not be carried out."
+            model.alert = AppAlert(title: "The action after all downloads failed",
+                                   detail: "Your downloads are finished. Put your Mac to sleep or shut it down from the Apple menu.")
         }) { window(model) }
-        model.alertMessage = nil
+        model.alert = nil
     }
 }

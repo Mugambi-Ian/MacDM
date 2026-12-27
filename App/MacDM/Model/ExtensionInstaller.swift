@@ -2,13 +2,6 @@ import AppKit
 import MacDMCapture
 import MacDMModels
 
-/// Supplies the pairing token the browser extension asks for. The capture server is the real one.
-protocol PairingTokenProviding: Sendable {
-    func token() async throws -> String
-}
-
-extension CaptureServer: PairingTokenProviding {}
-
 /// A Chromium-family browser the unpacked extension can be loaded into.
 enum ChromiumBrowser: String, CaseIterable, Identifiable, Sendable {
     case chrome, brave, edge, arc
