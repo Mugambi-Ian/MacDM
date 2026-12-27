@@ -38,6 +38,14 @@ struct FileLayout: Sendable, Equatable {
         for (index, file) in zip(metainfo.visibleFiles, files) { paths[index] = file.path }
     }
 
+    /// `path`: the file or folder itself.
+    init(path: String, metainfo: Metainfo, files: [TorrentFile]) {
+        let url = URL(filePath: path, directoryHint: .notDirectory)
+        var directory = url.deletingLastPathComponent().path(percentEncoded: false)
+        if directory.count > 1, directory.hasSuffix("/") { directory.removeLast() }
+        self.init(directory: directory, root: url.lastPathComponent, metainfo: metainfo, files: files)
+    }
+
     init(directory: String, root: String, metainfo: Metainfo, wanted: [Bool]) {
         self.directory = directory
         self.root = root

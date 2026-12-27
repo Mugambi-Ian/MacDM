@@ -17,6 +17,9 @@ struct TorrentServices: Sendable {
     let peerSources: [any PeerSourcing]
     /// The torrent turned out to have these hashes. False when another job has it.
     let claimHashes: @Sendable (_ hash: InfoHash, _ job: Job.ID) -> Bool
+    let settings: @Sendable () -> Settings
+    /// Tests make single steps of a move fail.
+    let moveFault: @Sendable (TorrentMover.Step) throws(StorageError) -> Void
 }
 
 /// One active torrent: its peers, its pieces, its trackers (spec/13). All state is confined to one
@@ -70,7 +73,7 @@ actor TorrentSession: QueueActor {
 
     // MARK: State
 
-    private(set) var phase = Phase.preparing
+    var phase = Phase.preparing
     private var output: AsyncStream<JobEvent>.Continuation?
     private var checkFraction = 0.0
     /// The record on disk must keep asking for a check until one has run to its end.
@@ -128,7 +131,13 @@ actor TorrentSession: QueueActor {
     private var drainDeadline: Duration?
 
     private var ticker: Task<Void, Never>?
-    private var isStopping = false
+    var isStopping = false
+    /// The move that is going on.
+    var relocation: Relocation?
+    /// Kept in every record until the move is over.
+    var pendingMove: TorrentResume.Move?
+    /// Renames that are being made, by position in the list of files.
+    var formerPaths: [Int: [String]] = [:]
     private var hasEnded = false
     private var endWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -357,9 +366,10 @@ actor TorrentSession: QueueActor {
     private func open(_ metainfo: Metainfo) async throws {
         guard !isStopping else { return }
         let isSeedingJob = job.status == .completed
+        let moveFault = services.moveFault
         let files = services.files
         let hash = infoHash
-        let resume = trustsResume ? await Self.offQueue { files.loadResume(hash) } : nil
+        let resume = trustsResume ? await Self.offQueue { files.loadResume(hash)?.settled(metainfo, moveFault) } : nil
         if let resume {
             uploaded = max(uploaded, resume.uploaded)
             downloaded = max(downloaded, resume.downloaded)
@@ -368,25 +378,37 @@ actor TorrentSession: QueueActor {
         }
         schedule.merge(metainfo.trackers, now: now)
 
-        let selection = TorrentContent.selection(metainfo, saved: job.torrent?.files)
+        // The record knows the newest names: it is written before the job is.
+        let saved = job.torrent?.files.isEmpty == false ? job.torrent?.files : nil
+        let selection = TorrentContent.selection(metainfo, saved: saved.map { resume?.merged($0) ?? $0 })
         guard selection.contains(where: \.wanted) else { throw EngineError.invalidTorrent("No file is selected.") }
         let wanted = TorrentContent.wanted(metainfo, selection)
+        let settings = services.settings()
 
         var directory = job.destinationDirectory
         let root: String
         if isSeedingJob {
-            guard let final = job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
+            guard var final = job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
+            // They were moved, and the app stopped before the job knew.
+            if let path = resume?.path, resume?.isComplete == true, path != final, !Self.exists(final), Self.exists(path) { final = path }
             let url = URL(filePath: final, directoryHint: .notDirectory)
             directory = url.deletingLastPathComponent().path(percentEncoded: false)
             root = url.lastPathComponent
         } else {
-            root = try await partName(metainfo, resume)
+            if let resume, let partial = resume.partialElsewhere(than: directory) { directory = partial }
+            root = try await partName(metainfo, resume, in: directory)
         }
-        var layout = FileLayout(directory: directory, root: root, metainfo: metainfo, wanted: wanted)
+        var layout = FileLayout(directory: directory, root: root, metainfo: metainfo, files: selection)
+        for (index, file) in zip(metainfo.visibleFiles, resume?.files ?? []) where !layout.isSingleFile {
+            if let former = file.formerPath, TorrentContent.isSafe(former) { layout.former[index] = former }
+        }
+        if settings.torrentPartSuffix, !isSeedingJob { layout.suffixed = layout.suffixable }
         if layout.directory.count > 1, layout.directory.hasSuffix("/") { layout.directory.removeLast() }
-        let storage = TorrentStorage(geometry: PieceGeometry(metainfo), layout: layout, isWritable: !isSeedingJob)
+        let geometry = PieceGeometry(metainfo)
+        let storage = TorrentStorage(geometry: geometry, layout: layout, isWritable: !isSeedingJob, preallocation: settings.torrentPreallocation)
         let present: [Bool]
-        do {
+        do throws(StorageError) {
+            if !isSeedingJob, let resume, !resume.needsCheck, try await Self.isDataMissing(resume, storage, geometry, wanted) { throw StorageError(code: ENOENT, path: root) }
             present = try await storage.prepare()
         } catch {
             if error.isMissing, error.path.isEmpty {
@@ -399,6 +421,9 @@ actor TorrentSession: QueueActor {
         guard !isStopping else { return await storage.closeFiles() }
         content = TorrentContent(metainfo: metainfo, files: selection, storage: storage, path: layout.rootPath,
                                  isFinished: isSeedingJob, strategy: strategy)
+        // Renames that were announced but never made are taken back.
+        let paths = await storage.layout.paths
+        for (visible, index) in metainfo.visibleFiles.enumerated() where !layout.isSingleFile { content?.setPath(paths[index], ofFile: visible) }
 
         updateOrder()
         // Trust the record only as far as the files it speaks of are there.
@@ -417,9 +442,12 @@ actor TorrentSession: QueueActor {
         } else if zip(metainfo.files, present).contains(where: { !$0.isPadding && $1 }) {
             try await check(present)
         }
+        await forgetAbandoned()
+        await dropSuffixes()
         guard !isStopping, let content else { return }
 
-        if !isSeedingJob {
+        // With full allocation the space is taken already.
+        if !isSeedingJob, settings.torrentPreallocation == .sparse {
             let needed = content.wantedTotal - content.received
             if let available = await storage.availableBytes(), needed > available {
                 throw EngineError.insufficientDiskSpace(needed: needed, available: available)
@@ -455,8 +483,8 @@ actor TorrentSession: QueueActor {
     }
 
     /// The name of the partial file or folder. Another torrent with the same name gets another one.
-    private func partName(_ metainfo: Metainfo, _ resume: TorrentResume?) async throws -> String {
-        let directory = job.destinationDirectory.hasSuffix("/") ? String(job.destinationDirectory.dropLast()) : job.destinationDirectory
+    private func partName(_ metainfo: Metainfo, _ resume: TorrentResume?, in directory: String) async throws -> String {
+        let directory = directory.hasSuffix("/") ? String(directory.dropLast()) : directory
         if let resume, !resume.isComplete, resume.path.hasPrefix(directory + "/"), resume.path.hasSuffix(FileName.partSuffix),
            !resume.path.dropFirst(directory.count + 1).contains("/") {
             return String(resume.path.dropFirst(directory.count + 1))
@@ -473,6 +501,45 @@ actor TorrentSession: QueueActor {
     }
 
     private func finalName(_ metainfo: Metainfo) -> String { job.explicitName ? FileName.sanitise(job.name) : metainfo.name }
+
+    /// What was downloaded has gone. Beginning again is for the owner to decide.
+    private nonisolated static func isDataMissing(_ resume: TorrentResume, _ storage: TorrentStorage, _ geometry: PieceGeometry,
+                                                  _ wanted: [Bool]) async throws(StorageError) -> Bool {
+        guard let pieces = Bitfield(count: geometry.pieceCount, wire: resume.pieces), pieces.setCount > 0 else { return false }
+        for (index, isThere) in try await storage.survey().enumerated() where wanted[index] && !isThere {
+            // At the edges a piece may have been fetched for a neighbour.
+            for piece in geometry.pieces(ofFile: index).map(Array.init) ?? [] where pieces[piece] {
+                if geometry.spans(offset: geometry.offset(of: piece), length: geometry.size(of: piece)).allSatisfy({ $0.file == index }) { return true }
+            }
+        }
+        return false
+    }
+
+    private nonisolated static func exists(_ path: String) -> Bool {
+        var information = stat()
+        return lstat(path, &information) == 0
+    }
+
+    /// The pieces shared with files that were left out are not all there once the pads are gone. They
+    /// are not wanted, and nobody is told of them.
+    private func forgetAbandoned() async {
+        guard let content, content.isFinished, !content.metainfo.isSingleFile, content.files.contains(where: { !$0.wanted }) else { return }
+        guard let present = try? await content.storage.survey(), let current = self.content else { return }
+        let wanted = TorrentContent.wanted(current.metainfo, current.files)
+        var pieces: Set<Int> = []
+        for index in wanted.indices where !wanted[index] && !present[index] {
+            pieces.formUnion(current.geometry.pieces(ofFile: index).map(Array.init) ?? [])
+        }
+        self.content?.forget(pieces.sorted())
+    }
+
+    /// Files that are complete get their real names.
+    private func dropSuffixes() async {
+        guard let content, !content.isFinished else { return }
+        let suffixed = await content.storage.layout.suffixed
+        guard !suffixed.isEmpty else { return }
+        for index in content.completeFiles.intersection(suffixed) { try? await content.storage.dropSuffix(index) }
+    }
 
     /// For the client: where this session keeps its files.
     var partialPath: String? { content?.path }
@@ -529,12 +596,13 @@ actor TorrentSession: QueueActor {
         phase = previous
         isCheckUnfinished = false
         setVerified(verified)
+        await forgetAbandoned()
         await save()
     }
 
     /// "Check Files": verifies everything again. Peers come back afterwards.
     func recheck() async {
-        guard let content, [.downloading, .seeding].contains(phase) else { return }
+        guard let content, relocation == nil, [.downloading, .seeding].contains(phase) else { return }
         phase = .checking
         checkFraction = 0
         isCheckUnfinished = true
@@ -666,6 +734,7 @@ actor TorrentSession: QueueActor {
         let wanted = content?.wantedTotal ?? 0
         let phase: TorrentProgress.Phase = switch phase {
         case .metadata: .gettingMetadata
+        case _ where relocation != nil: .moving(relocation?.fraction ?? 0)
         case .preparing: content == nil && job.torrent?.metadataComplete == false ? .gettingMetadata : .checking(0)
         case .checking: .checking(checkFraction)
         case .downloading, .finishing: .downloading
@@ -847,6 +916,8 @@ actor TorrentSession: QueueActor {
         guard !isStopping, content != nil else { return }
         content?.path = path
         content?.isFinished = true
+        await forgetAbandoned()
+        guard !isStopping else { return }
         schedule.downloadCompleted(now)
         let bytes = content?.wantedTotal ?? 0
         let elapsed = (now - startedAt).seconds
@@ -910,7 +981,7 @@ actor TorrentSession: QueueActor {
         if path != content.path || awaitsNewPath {
             let url = URL(filePath: path, directoryHint: .notDirectory)
             let layout = FileLayout(directory: url.deletingLastPathComponent().path(percentEncoded: false), root: url.lastPathComponent,
-                                    metainfo: content.metainfo, wanted: TorrentContent.wanted(content.metainfo, content.files))
+                                    metainfo: content.metainfo, files: content.files)
             let storage = TorrentStorage(geometry: content.geometry, layout: layout, isWritable: false)
             let wanted = TorrentContent.wanted(content.metainfo, content.files)
             guard let present = try? await storage.prepare(), !zip(wanted, present).contains(where: { $0 && !$1 }) else {
@@ -1007,17 +1078,21 @@ actor TorrentSession: QueueActor {
     }
 
     /// Files first, then the record, so that it never promises pieces a crash could lose.
-    private func save(needsCheck: Bool = false) async {
-        guard let content else { return }
+    func save(needsCheck: Bool = false) async {
+        guard let record = record(needsCheck: needsCheck), let content else { return }
+        let error = await content.storage.checkpoint(record, for: infoHash, in: services.files)
+        if let error, !isStopping { await end(end(for: error)) }
+    }
+
+    func record(needsCheck: Bool = false) -> TorrentResume? {
+        guard let content else { return nil }
         var addresses = known.filter { $0.value.hasConnected }.map(\.key)
         addresses += known.filter { !$0.value.hasConnected && $0.value.failures == 0 }.map(\.key)
-        let resume = TorrentResume(
+        return TorrentResume(
             infoHash: infoHash.hex, jobID: job.id, pieces: content.picker.verified.data, needsCheck: needsCheck, path: content.path,
-            isComplete: content.isFinished, files: content.files.map { TorrentResume.File(wanted: $0.wanted, priority: $0.priority) },
+            isComplete: content.isFinished, files: content.files.enumerated().map { TorrentResume.File(wanted: $1.wanted, priority: $1.priority, path: $1.path, formerPath: formerPaths[$0]) },
             uploaded: uploaded, downloaded: downloaded, seededSeconds: seededSeconds,
-            peers: addresses.prefix(TorrentResume.maximumPeers).map(\.description))
-        let error = await content.storage.checkpoint(resume, for: infoHash, in: services.files)
-        if let error, !isStopping { await end(end(for: error)) }
+            peers: addresses.prefix(TorrentResume.maximumPeers).map(\.description), move: pendingMove)
     }
 
     // MARK: Ending
@@ -1055,6 +1130,7 @@ actor TorrentSession: QueueActor {
         activeSources = []
         disconnectAll()
         handlers = []
+        await endRelocation()
 
         if case .seedingDone(let reason) = end { seedingState = .stopped(reason) }
         var deletes = false

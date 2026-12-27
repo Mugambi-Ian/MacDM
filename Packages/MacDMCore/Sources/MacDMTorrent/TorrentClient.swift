@@ -29,6 +29,7 @@ public struct TorrentEnvironment: Sendable {
     var tracker: (any TrackerAnnouncing)?
     /// Where the router is. nil: the real one, or none at all when `network` knows only this Mac.
     var forwarding: ForwardingNetwork?
+    var moveFault: @Sendable (TorrentMover.Step) throws(StorageError) -> Void = { (_) throws(StorageError) in }
 
     public init(paths: AppPaths, settings: @escaping @Sendable () -> Settings, network: NetworkPolicy,
                 clock: any Clock<Duration> = ContinuousClock(),
@@ -68,9 +69,9 @@ public final class TorrentClient: TorrentDownloading {
         var hasWarnedAboutPort = false
     }
 
-    private let environment: TorrentEnvironment
+    let environment: TorrentEnvironment
     private let time: TimeSource
-    private let files: TorrentFiles
+    let files: TorrentFiles
     private let budget: ConnectionBudget
     private let globalDownload: TokenBucket
     private let globalUpload: TokenBucket
@@ -205,10 +206,7 @@ public final class TorrentClient: TorrentDownloading {
         let hash = InfoHash(v1: digest)
         if !resume.isComplete, resume.path.hasSuffix(FileName.partSuffix), let data = files.loadMetainfo(hash),
            let metainfo = try? Metainfo(torrentFile: data, isStored: true) {
-            let url = URL(filePath: resume.path, directoryHint: .notDirectory)
-            let wanted = TorrentContent.wanted(metainfo, metainfo.state().files)
-            let layout = FileLayout(directory: url.deletingLastPathComponent().path(percentEncoded: false), root: url.lastPathComponent,
-                                    metainfo: metainfo, wanted: wanted)
+            let layout = FileLayout(path: resume.path, metainfo: metainfo, files: TorrentContent.selection(metainfo, saved: resume.merged(metainfo.state().files)))
             let storage = TorrentStorage(geometry: PieceGeometry(metainfo), layout: layout, isWritable: true)
             await storage.deletePartial()
             await storage.closeFiles()
@@ -295,6 +293,7 @@ public final class TorrentClient: TorrentDownloading {
     // MARK: Sessions
 
     func session(_ id: Job.ID) -> TorrentSession? { state.withLock { $0.entries[id]?.session } }
+    func ending(_ id: Job.ID) -> TorrentSession? { state.withLock { $0.ending[id] } }
     var portStatus: PortStatus { state.withLock { $0.port } }
     var connectionCount: Int { budget.total }
     var activeIDs: [Job.ID] { state.withLock { Array($0.entries.keys) } }
@@ -332,7 +331,8 @@ public final class TorrentClient: TorrentDownloading {
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
             extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: (dht.map { [$0] } ?? []) + environment.peerSources,
-            claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false })
+            claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false }, settings: environment.settings,
+            moveFault: environment.moveFault)
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,
                               seedPolicy: settings.torrentSeedPolicy, capabilities: environment.capabilities,

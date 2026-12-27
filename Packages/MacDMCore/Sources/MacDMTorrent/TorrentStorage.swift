@@ -149,15 +149,53 @@ actor TorrentStorage: QueueActor {
         guard let source = found else { return }
         let from = try folder(Array(source.dropLast()), create: false)
         let to = try folder(Array(target.dropLast()), create: true)
-        guard renameatx_np(from.descriptor, source[source.count - 1], to.descriptor, target[target.count - 1], UInt32(RENAME_EXCL)) == 0
+        guard Self.renameExclusively(from.descriptor, source[source.count - 1], to.descriptor, target[target.count - 1])
         else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
     }
 
     /// The file is complete: it gets its real name.
     func dropSuffix(_ index: Int) throws(StorageError) {
-        guard isWritable, layout.suffixed.remove(index) != nil else { return }
+        guard isWritable, directory != nil, layout.suffixed.remove(index) != nil else { return }
         try place(index)
     }
+
+    /// Never replaces anything. Volumes that cannot promise that in one step (exFAT) are asked first.
+    static func renameExclusively(_ from: Int32, _ old: String, _ to: Int32, _ new: String) -> Bool {
+        if renameatx_np(from, old, to, new, UInt32(RENAME_EXCL)) == 0 { return true }
+        guard errno == ENOTSUP || errno == EINVAL else { return false }
+        var information = stat()
+        if fstatat(to, new, &information, AT_SYMLINK_NOFOLLOW) == 0 {
+            errno = EEXIST
+            return false
+        }
+        return renameat(from, old, to, new) == 0
+    }
+
+    // MARK: Moving
+
+    /// One rename of the whole torrent. Nothing is read or written here meanwhile, and files that are
+    /// open stay open.
+    func relocate(_ mover: TorrentMover) throws(StorageError) {
+        for (index, file) in files where file.isDirty { try sync(file, index) }
+        try mover.transferNow()
+        try adopt(mover.target)
+    }
+
+    func undo(_ mover: TorrentMover) throws(StorageError) {
+        try mover.undoNow()
+        try adopt(mover.source)
+    }
+
+    /// The files are there as well, or only there.
+    func adopt(_ target: FileLayout) throws(StorageError) {
+        files = [:]
+        layout.directory = target.directory
+        layout.root = target.root
+        try openDirectory()
+    }
+
+    /// For a storage that was not prepared.
+    func openForRenaming() throws(StorageError) { if directory == nil { try openDirectory() } }
 
     /// Changes the last part of the path of a file. The caller has made sure that the name is free
     /// within the torrent; one that is taken on disk is an error, and nothing has changed then.
@@ -169,13 +207,24 @@ actor TorrentStorage: QueueActor {
         guard let target = layout.components(index), target != source, try existsAt(source) else { return }
         do throws(StorageError) {
             let folder = try folder(Array(source.dropLast()), create: false)
-            guard renameatx_np(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1], UInt32(RENAME_EXCL)) == 0
+            guard Self.renameExclusively(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1])
                 || Self.isSameName(source, target) && renameat(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1]) == 0
             else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
         } catch {
             layout = before
             throw error
         }
+    }
+
+    func hasFile(_ components: [String]) throws(StorageError) -> Bool { try size(of: components) != nil }
+
+    /// For a torrent that is not active: the file is at `place`, which can also be among the pads.
+    func rename(_ index: Int, from place: [String], to path: [String]) throws(StorageError) {
+        if place.count > 1, place[1] == FileLayout.padDirectory, place != [layout.root] + layout.paths[index] { return }
+        let isSuffixed = place == FileLayout.suffixed([layout.root] + layout.paths[index])
+        if isSuffixed { layout.suffixed.insert(index) } else { layout.suffixed.remove(index) }
+        layout.locations[index] = .payload
+        try rename(index, to: path)
     }
 
     /// Only upper and lower case differ, so the file in the way is the file itself.
@@ -376,7 +425,7 @@ actor TorrentStorage: QueueActor {
         guard let directory else { throw StorageError(code: EBADF, path: "") }
         var final = name
         var attempt = 0
-        while layout.root != final, renameatx_np(directory.descriptor, layout.root, directory.descriptor, final, UInt32(RENAME_EXCL)) != 0 {
+        while layout.root != final, !Self.renameExclusively(directory.descriptor, layout.root, directory.descriptor, final) {
             attempt += 1
             guard errno == EEXIST, attempt < 1_000 else { throw StorageError(code: errno, path: final) }
             final = FileName.deduplicated(name, in: URL(filePath: layout.directory, directoryHint: .isDirectory))

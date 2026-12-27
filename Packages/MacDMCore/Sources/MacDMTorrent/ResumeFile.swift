@@ -42,6 +42,35 @@ struct TorrentResume: Codable, Sendable, Equatable {
     var peers: [String] = []
     var move: Move?
 
+    /// After a crash: was the move carried out? Where both places have the torrent, the old one counts;
+    /// it is complete until the record says otherwise. A copy that was not finished is deleted.
+    func settled(_ metainfo: Metainfo, _ fault: @escaping @Sendable (TorrentMover.Step) throws(StorageError) -> Void = { (_) throws(StorageError) in }) -> TorrentResume {
+        guard let move else { return self }
+        var result = self
+        result.move = nil
+        var information = stat()
+        let isAtSource = lstat(move.from, &information) == 0
+        if !isAtSource, lstat(move.to, &information) == 0 { result.path = move.to } else { result.path = move.from }
+        if isAtSource, metainfo.state().files.count == files.count {
+            let names = result.merged(metainfo.state().files)
+            let layout = FileLayout(path: move.to, metainfo: metainfo, files: names)
+            TorrentMover(source: layout, target: layout, lengths: metainfo.files.map(\.length)).deleteTemporary()
+        }
+        return result
+    }
+
+    /// The folder of the partial download when it is not `directory`: it was moved, and the app stopped
+    /// before the job knew.
+    func partialElsewhere(than directory: String) -> String? {
+        guard !isComplete, path.hasPrefix("/"), path.hasSuffix(FileName.partSuffix), pieces.contains(where: { $0 != 0 }) else { return nil }
+        let folder = (path as NSString).deletingLastPathComponent
+        var information = stat()
+        guard URL(filePath: folder).standardizedFileURL != URL(filePath: directory).standardizedFileURL, lstat(path, &information) == 0 else { return nil }
+        // Both: the owner chose another folder, and it has begun there.
+        guard lstat((directory as NSString).appendingPathComponent((path as NSString).lastPathComponent), &information) != 0 else { return nil }
+        return folder
+    }
+
     /// The files as the job has them, under the names that this record knows.
     func merged(_ selection: [TorrentFile]) -> [TorrentFile] {
         guard files.count == selection.count else { return selection }

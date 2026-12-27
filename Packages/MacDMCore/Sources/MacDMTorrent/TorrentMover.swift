@@ -55,20 +55,36 @@ final class TorrentMover: Sendable {
         return try result.get()
     }
 
+    /// Whether one rename is enough.
+    func isOnOneVolume() async throws(StorageError) -> Bool {
+        try await run { () throws(StorageError) in
+            try self.fault(.open)
+            return try Self.isSameVolume(try Self.open(self.source.directory), try Self.open(self.target.directory))
+        }
+    }
+
+    private static func isSameVolume(_ from: Folder, _ to: Folder) throws(StorageError) -> Bool {
+        var (a, b) = (stat(), stat())
+        guard fstat(from.descriptor, &a) == 0, fstat(to.descriptor, &b) == 0 else { throw StorageError(code: errno, path: "") }
+        return a.st_dev == b.st_dev
+    }
+
     /// Puts the files in their new place and leaves the old ones, unless one rename did it all.
     /// Throws with `ECANCELED` when cancelled, and with `EEXIST` when something has the new name.
     func transfer() async throws(StorageError) { try await run { () throws(StorageError) in try self.transferNow() } }
 
-    /// The new place could not be recorded: everything is as it was before. False when even that failed;
-    /// the files are then at the new place.
+    /// False when that failed.
     func undo() async -> Bool { (try? await run { () throws(StorageError) in try self.undoNow() }) != nil }
+
+    /// Called right before the new place is recorded.
+    func willRecord() throws(StorageError) { try fault(.record) }
 
     /// Deletes the files that were copied, and folders that are empty then. What the owner put there stays.
     /// Returns false when something could not be deleted.
     func deleteSource() async -> Bool { (try? await run { () throws(StorageError) in try self.deleteNow() }) ?? false }
 
     /// What a move that was interrupted by a crash has left at the new place.
-    func deleteTemporary() async { _ = try? await run { () throws(StorageError) in self.removeCopy(try Self.open(self.target.directory)) } }
+    func deleteTemporary() { if let folder = try? Self.open(target.directory) { removeCopy(folder) } }
 
     // MARK: Folders
 
@@ -105,13 +121,11 @@ final class TorrentMover: Sendable {
 
     // MARK: Moving
 
-    private func transferNow() throws(StorageError) {
+    func transferNow() throws(StorageError) {
         try fault(.open)
         let from = try Self.open(source.directory)
         let to = try Self.open(target.directory)
-        var (a, b) = (stat(), stat())
-        guard fstat(from.descriptor, &a) == 0, fstat(to.descriptor, &b) == 0 else { throw StorageError(code: errno, path: "") }
-        if a.st_dev == b.st_dev {
+        if try Self.isSameVolume(from, to) {
             try fault(.rename)
             guard !cancel.isSet else { throw StorageError(code: ECANCELED, path: "") }
             if Self.rename(source.root, from, target.root, to) {
@@ -127,7 +141,7 @@ final class TorrentMover: Sendable {
             try copy(from, to)
             try fault(.publish)
             guard !cancel.isSet else { throw StorageError(code: ECANCELED, path: "") }
-            guard renameatx_np(to.descriptor, temporaryRoot, to.descriptor, target.root, UInt32(RENAME_EXCL)) == 0
+            guard TorrentStorage.renameExclusively(to.descriptor, temporaryRoot, to.descriptor, target.root)
             else { throw StorageError(code: errno, path: target.root) }
             fsync(to.descriptor)
         } catch {
@@ -138,7 +152,7 @@ final class TorrentMover: Sendable {
 
     /// A name that differs only in case is taken by the file itself on most volumes.
     private static func rename(_ old: String, _ from: Folder, _ new: String, _ to: Folder) -> Bool {
-        if renameatx_np(from.descriptor, old, to.descriptor, new, UInt32(RENAME_EXCL)) == 0 { return true }
+        if TorrentStorage.renameExclusively(from.descriptor, old, to.descriptor, new) { return true }
         guard errno == EEXIST, old != new, TorrentStorage.isSameName([old], [new]) else { return false }
         var (a, b) = (stat(), stat())
         guard fstatat(from.descriptor, old, &a, AT_SYMLINK_NOFOLLOW) == 0, fstatat(to.descriptor, new, &b, AT_SYMLINK_NOFOLLOW) == 0,
@@ -154,6 +168,7 @@ final class TorrentMover: Sendable {
         try fault(.create)
         var information = stat()
         guard fstatat(to.descriptor, target.root, &information, AT_SYMLINK_NOFOLLOW) != 0 else { throw StorageError(code: EEXIST, path: target.root) }
+        try checkSpace(from)
         // From an attempt that a crash has ended.
         removeCopy(to)
         if !target.isSingleFile, mkdirat(to.descriptor, temporaryRoot, 0o755) != 0 { throw StorageError(code: errno, path: target.root) }
@@ -217,6 +232,21 @@ final class TorrentMover: Sendable {
         }
     }
 
+    private func checkSpace(_ from: Folder) throws(StorageError) {
+        let volume = URL(filePath: target.directory, directoryHint: .isDirectory)
+        guard let available = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity, available > 0 else { return }
+        var needed: Int64 = 0
+        for index in source.locations.indices {
+            guard let path = source.components(index), let parent = try? Self.folder(path.dropLast(), in: from, create: false) else { continue }
+            var information = stat()
+            if fstatat(parent.descriptor, path[path.count - 1], &information, AT_SYMLINK_NOFOLLOW) == 0 {
+                // Holes are not copied.
+                needed += min(Int64(information.st_size), Int64(information.st_blocks) * 512)
+            }
+        }
+        guard needed <= Int64(available) else { throw StorageError(code: ENOSPC, path: "") }
+    }
+
     private static func isZero(_ data: UnsafeRawBufferPointer) -> Bool {
         guard let start = data.baseAddress, data.count > 0 else { return true }
         return data[0] == 0 && memcmp(start, start + 1, data.count - 1) == 0
@@ -248,7 +278,9 @@ final class TorrentMover: Sendable {
 
     // MARK: Undoing and deleting
 
-    private func undoNow() throws(StorageError) {
+    /// The new place could not be recorded: everything is as it was before. When even that fails the
+    /// files are at the new place.
+    func undoNow() throws(StorageError) {
         try fault(.undo)
         let to = try Self.open(target.directory)
         if didRename.load(ordering: .relaxed) {
@@ -256,7 +288,7 @@ final class TorrentMover: Sendable {
             guard Self.rename(target.root, to, source.root, from) else { throw StorageError(code: errno, path: source.root) }
             return
         }
-        guard renameatx_np(to.descriptor, target.root, to.descriptor, temporaryRoot, UInt32(RENAME_EXCL)) == 0
+        guard TorrentStorage.renameExclusively(to.descriptor, target.root, to.descriptor, temporaryRoot)
         else { throw StorageError(code: errno, path: target.root) }
         removeCopy(to)
     }

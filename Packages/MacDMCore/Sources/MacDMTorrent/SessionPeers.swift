@@ -506,6 +506,7 @@ extension TorrentSession {
             let guilty = Set(accused.filter { $0.block < digests.count && $0.digest != digests[$0.block] }.map(\.source))
             for source in guilty { strike(source) }
         }
+        nameCompletedFiles(piece)
         for peer in peers.values where peer.isReady { send(.have(piece), to: peer) }
         if self.content?.picker.isComplete == true {
             for peer in peers.values where peer.isReady { updateInterest(peer) }
@@ -552,7 +553,12 @@ extension TorrentSession {
             peer.ignoredRequests += 1
             return peer.ignoredRequests <= Self.maximumUploadQueue
         }
-        guard content.picker.verified[block.piece] else { return false }
+        guard content.picker.verified[block.piece] else {
+            // Once complete, the pieces shared with files that were left out are gone, but it was told of them.
+            guard content.isFinished else { return false }
+            peer.ignoredRequests += 1
+            return peer.ignoredRequests <= Self.maximumUploadQueue
+        }
         // It was not told of this piece, but there is no harm in asking.
         guard superSeeder?.mayRequest(block.piece, peer.id) != false else {
             peer.ignoredRequests += 1

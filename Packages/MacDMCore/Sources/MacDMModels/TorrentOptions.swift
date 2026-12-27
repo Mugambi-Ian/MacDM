@@ -67,3 +67,34 @@ public enum TorrentPreallocation: String, Codable, Sendable, CaseIterable {
     /// All of the space is taken before the download begins.
     case full
 }
+
+/// Why the files of a torrent could not be moved, renamed, found or deleted. Nothing has changed then.
+public enum TorrentFilesError: Error, Sendable, Equatable {
+    /// Not now: the torrent is busy, is gone, or has no files yet.
+    case notAvailable
+    case cancelled
+    case invalidName
+    /// Something with this name is there already.
+    case nameTaken(String)
+    case folderMissing(String)
+    /// The files are not where they should be, or have other sizes.
+    case filesMissing
+    case diskFull
+    case permissionDenied(String)
+    case disk(errno: Int32)
+
+    /// For an alert.
+    public var message: String {
+        switch self {
+        case .notAvailable: "This is not possible right now."
+        case .cancelled: "Cancelled."
+        case .invalidName: "This name is not valid."
+        case .nameTaken(let name): "\u{201C}\(name)\u{201D} already exists there."
+        case .folderMissing(let path): "The folder \u{201C}\(path)\u{201D} does not exist."
+        case .filesMissing: "The files of this torrent are not there, or have other sizes."
+        case .diskFull: "There is not enough free space there."
+        case .permissionDenied(let path): "MacDM may not write to \u{201C}\(path)\u{201D}."
+        case .disk(let code): "The disk reported an error: \(String(cString: strerror(code)))."
+        }
+    }
+}

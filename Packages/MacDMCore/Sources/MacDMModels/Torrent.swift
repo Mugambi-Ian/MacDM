@@ -234,6 +234,8 @@ public struct TorrentProgress: Sendable, Equatable {
         case gettingMetadata
         /// "Checking files…", 0...1.
         case checking(Double)
+        /// "Moving files…", 0...1.
+        case moving(Double)
         case downloading
         case seeding
         case stopping
@@ -394,6 +396,24 @@ public protocol TorrentDownloading: Sendable {
     func setOptions(_ id: Job.ID, _ options: TorrentOptions) async
     /// nil when the torrent is not active.
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
+
+    // The files of a torrent (spec/13 section 20.12). `job` is the job as it is now; it may be active
+    // when it seeds, but a download must be paused first. All throw `TorrentFilesError` and have changed
+    // nothing then. They return the state to keep; `TorrentState.path` says where the torrent is now.
+
+    /// Moves everything into `directory`, or gives the finished file or folder the name `name`, or both.
+    /// Cancelling the task undoes what was done so far.
+    func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState
+    /// Gives one file inside the torrent another name. Also while it downloads.
+    func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState
+    /// The files were moved by somebody else and are at `path`, or in the folder `path`. They are checked
+    /// when the torrent starts next.
+    func locateFiles(_ job: Job, at path: String) async throws -> TorrentState
+    /// A completed torrent gets other files: it becomes a partial download again, in the same folder.
+    func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState
+    /// What belongs to the torrent on disk: its folder, or single files when there is more in it.
+    func filesOnDisk(_ job: Job) async -> [URL]
+
     func settingsDidChange() async
     func shutDown() async
     /// Bytes per second; nil means none. Like `Downloading.setLimits`.
@@ -408,6 +428,11 @@ extension TorrentDownloading {
     public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async {}
     public func networkDidChange() async {}
     public func setOptions(_ id: Job.ID, _ options: TorrentOptions) async {}
+    public func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func filesOnDisk(_ job: Job) async -> [URL] { [] }
     public func checkpoint() async {}
 }
 
