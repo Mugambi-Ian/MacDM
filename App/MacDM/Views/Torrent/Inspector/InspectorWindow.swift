@@ -2,7 +2,7 @@ import MacDMModels
 import SwiftUI
 
 enum InspectorTab: String, CaseIterable, Identifiable {
-    case general, trackers, peers, files, pieces
+    case general, trackers, peers, files, pieces, speed
 
     var id: String { rawValue }
     static let storageKey = "torrentInspectorTab"
@@ -15,6 +15,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .peers: String(localized: "Peers")
         case .files: String(localized: "Files")
         case .pieces: String(localized: "Pieces")
+        case .speed: String(localized: "Speed")
         }
     }
 
@@ -30,6 +31,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 struct InspectorWindow: View {
     @State private var inspector: InspectorModel
     @AppStorage(InspectorTab.storageKey) private var tab = InspectorTab.general
+    @Environment(\.undoManager) private var undoManager
 
     init(model: AppModel) {
         _inspector = State(initialValue: InspectorModel(app: model))
@@ -45,6 +47,8 @@ struct InspectorWindow: View {
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
+            .onAppear { inspector.undoManager = undoManager }
+            .onChange(of: undoManager) { inspector.undoManager = undoManager }
             .onChange(of: inspector.job) { inspector.jobDidChange() }
             .navigationTitle(inspector.job?.name ?? String(localized: "Torrent Info"))
     }
@@ -98,6 +102,7 @@ struct InspectorContent: View {
         case .peers: InspectorPeersTab(inspector: inspector)
         case .files: InspectorFilesTab(inspector: inspector)
         case .pieces: InspectorPiecesTab(inspector: inspector)
+        case .speed: InspectorSpeedTab(inspector: inspector)
         }
     }
 }

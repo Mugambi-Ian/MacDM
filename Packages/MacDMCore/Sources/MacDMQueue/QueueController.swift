@@ -360,6 +360,7 @@ public actor QueueController: DraftAccepting, JobInserting {
                 $0.completedAt = nil
                 $0.lastError = nil
                 $0.warnings = []
+                $0.extraction = nil
                 $0.verification = .none
                 if $0.torrent != nil {
                     $0.torrent?.seeding = .notStarted

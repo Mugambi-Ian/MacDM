@@ -155,6 +155,7 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
         // 7-Zip leaves links out, and says nothing of it.
         let links = archive.items.count { if case .link = $0 { true } else { false } }
         #expect(outcome.warnings == (links > 0 ? ["Links in the archive that were left out: \(links)."] : []), "\(archive.name)")
+        #expect(outcome.job?.extraction?.problem == outcome.warnings.first, "\(archive.name)")
         let expected = archive.items.filter { if case .link = $0 { false } else { true } }
         #expect(try await world.items(base(archive.name)) == sorted(expected), "\(archive.name)")
     }

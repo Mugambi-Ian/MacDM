@@ -11,7 +11,7 @@ struct GeneralSettingsView: View {
             Section {
                 LabeledContent("Download folder") {
                     HStack {
-                        PathControl(path: model.settings.downloadDirectory)
+                        FolderLabel(path: model.settings.downloadDirectory)
                         Button("Choose…") { choosingFolder = true }
                     }
                 }
@@ -26,9 +26,10 @@ struct GeneralSettingsView: View {
             Section {
                 Toggle("Compact rows", isOn: model.setting(\.compactRows))
                 Toggle("Keep running when the window closes", isOn: model.setting(\.keepRunningWhenWindowCloses))
-                Stepper(value: model.setting(\.removeCompletedAfterDays, in: SettingsRange.removeAfterDays),
-                        in: SettingsRange.removeAfterDays) {
-                    LabeledContent("Remove completed downloads") { Text(removalText) }
+                Picker("Remove completed downloads", selection: model.setting(\.removeCompletedAfterDays, in: SettingsRange.removeAfterDays)) {
+                    ForEach(RemovalChoice.days(including: model.settings.removeCompletedAfterDays), id: \.self) {
+                        Text(RemovalChoice.title($0)).tag($0)
+                    }
                 }
             }
             MenuBarAndLoginSettings(model: model)
@@ -38,12 +39,17 @@ struct GeneralSettingsView: View {
             if case .success(let url) = result { model.setDownloadDirectory(url.path(percentEncoded: false)) }
         }
     }
+}
 
-    private var removalText: String {
-        switch model.settings.removeCompletedAfterDays {
+enum RemovalChoice {
+    /// A number of days that was set in another way stays on the list.
+    static func days(including current: Int) -> [Int] { Set([0, 1, 7, 14, 30, 90, 365, current]).sorted() }
+
+    static func title(_ days: Int) -> String {
+        switch days {
         case 0: String(localized: "Never")
         case 1: String(localized: "After 1 day")
-        case let days: String(localized: "After \(days) days")
+        default: String(localized: "After \(days) days")
         }
     }
 }

@@ -34,8 +34,15 @@ struct AfterDownloadSettingsView: View {
             if let extractor = state.extractor {
                 LabeledContent("Extractor") { Text(extractor).textSelection(.enabled) }
             }
-            if state.needsSevenZip {
-                Text("Install 7-Zip to extract RAR archives")
+            if state.sevenZip != .fine {
+                Label("MacDM’s own copy of 7-Zip is missing or damaged. Install MacDM again to restore it: RAR archives need it.",
+                      systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if state.sevenZip == .missing {
+                Text("Until then, 7-Zip from Homebrew can extract other kinds of archives, but not RAR.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 LabeledContent {
                     Button("Copy", systemImage: "doc.on.doc") { state.copyInstallCommand() }
                 } label: {

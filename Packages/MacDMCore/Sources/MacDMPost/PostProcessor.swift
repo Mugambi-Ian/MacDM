@@ -58,6 +58,23 @@ public actor PostProcessor: PostProcessing {
         public var folder: URL
     }
 
+    /// An archive that was to be extracted after its download and was not.
+    public struct ExtractionFailure: Sendable, Equatable {
+        public var jobID: Job.ID
+        public var setID: String
+        public var archiveName: String
+        /// For the owner. Without links or full paths.
+        public var message: String
+    }
+
+    /// Every automatic extraction that fails from now on. The answer to "Extract" is in its own events.
+    public nonisolated func extractionFailures() -> AsyncStream<ExtractionFailure> { services.extractionFailures.stream() }
+
+    /// Whether the 7-Zip at `path` can decompress RAR, which copies from elsewhere often cannot.
+    public static func unpacksRar(sevenZip path: String) async -> Bool {
+        await SevenZipCapability.shared.unpacksRar(Extractor(kind: .sevenZip, path: path, clock: ContinuousClock()))
+    }
+
     /// Every extraction from now on.
     public nonisolated func extractions() -> AsyncStream<Extraction> { services.extractions.stream() }
 
@@ -91,8 +108,12 @@ public actor PostProcessor: PostProcessing {
                 if case .extracted(let folder, _, let warnings, _) = outcome {
                     await services.coordinator.release(setID, extracted: true)
                     warnings.forEach { context.warn($0) }
+                    context.job.extraction = ExtractionResult(folder: folder, warnings: warnings)
                     if let problem = try await services.announceExtraction(
-                        context, archive: source.first.lastPathComponent, folder: folder) { context.warn(problem) }
+                        context, archive: source.first.lastPathComponent, folder: folder) {
+                        context.warn(problem)
+                        context.job.extraction?.add(problem)
+                    }
                     services.extractions.send(Extraction(
                         jobID: context.job.id, setID: setID, archiveName: source.first.lastPathComponent, folder: folder))
                     continuation.yield(.done(context.job))
@@ -161,6 +182,7 @@ public struct PostEnvironment: Sendable {
 struct PostServices: Sendable {
     let coordinator = ExtractionCoordinator()
     let extractions = Broadcast<PostProcessor.Extraction>()
+    let extractionFailures = Broadcast<PostProcessor.ExtractionFailure>()
     var availableSpace: @Sendable (URL) -> Int64?
     /// Set by tests, which must not run a shell with the owner's environment.
     var command: PostCommandRunner?

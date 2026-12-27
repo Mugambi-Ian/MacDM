@@ -5,10 +5,19 @@ struct InspectorFilesTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // One file needs no search.
+            if inspector.files.files.count > 1 {
+                TextField("Search Files", text: $inspector.fileSearch, prompt: Text("Search Files"))
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("inspector.files.search")
+                    .padding(8)
+            }
             table
                 .overlay {
                     if inspector.files.roots.isEmpty {
                         ContentUnavailableView("The Files Are Not Known Yet", systemImage: "doc.questionmark")
+                    } else if inspector.shownFiles.isEmpty {
+                        ContentUnavailableView.search(text: inspector.fileSearch)
                     }
                 }
             Divider()
@@ -17,6 +26,8 @@ struct InspectorFilesTab: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button("Open") { inspector.openFiles(inspector.fileSelection) }
+                    .disabled(!inspector.canReveal(inspector.fileSelection))
                 Button("Reveal in Finder") { inspector.revealFiles(inspector.fileSelection) }
                     .disabled(!inspector.canReveal(inspector.fileSelection))
             }
@@ -44,7 +55,7 @@ struct InspectorFilesTab: View {
                     Text(node.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(node.name)
+                        .help(inspector.files.path(node))
                         .foregroundStyle(node.mark == .none ? .secondary : .primary)
                 }
             }
@@ -65,7 +76,7 @@ struct InspectorFilesTab: View {
             }
             .width(min: 70, ideal: 90)
         } rows: {
-            OutlineGroup(inspector.files.roots, children: \.children) { TableRow($0) }
+            OutlineGroup(inspector.shownFiles, children: \.children) { TableRow($0) }
         }
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Download") { inspector.setWanted(true, ids) }
@@ -75,10 +86,12 @@ struct InspectorFilesTab: View {
             Menu("Priority") { priorityChoices(ids, current: nil) }
                 .disabled(!editable || ids.isEmpty)
             Divider()
+            Button("Open") { inspector.openFiles(ids) }
+                .disabled(!inspector.canReveal(ids))
             Button("Reveal in Finder") { inspector.revealFiles(ids) }
                 .disabled(!inspector.canReveal(ids))
         } primaryAction: { ids in
-            inspector.revealFiles(ids)
+            inspector.openFiles(ids)
         }
         .onKeyPress(.space) {
             guard editable, !inspector.fileSelection.isEmpty else { return .ignored }

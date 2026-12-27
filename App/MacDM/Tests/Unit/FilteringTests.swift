@@ -88,7 +88,7 @@ struct FilteringTests {
         }
         #expect(TableSort(rawValue: "") == .queueOrder)
         #expect(TableSort(rawValue: "bogus:a").column == nil)
-        for item in SidebarItem.library + Category.allCases.map(SidebarItem.category) {
+        for item in SidebarItem.filters + Category.allCases.map(SidebarItem.category) {
             #expect(SidebarItem(rawValue: item.rawValue) == item)
         }
     }
