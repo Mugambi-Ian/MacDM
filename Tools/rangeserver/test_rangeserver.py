@@ -146,6 +146,10 @@ class RangeServerTests(unittest.TestCase):
         response, _ = self.get(self.path(size=100, badrange=1), Range="bytes=10-19")
         self.assertEqual(response.getheader("Content-Range"), "bytes 11-19/100")
 
+    def test_maxrange(self):
+        response, body = self.get(self.path(size=100, maxrange=5), Range="bytes=10-19")
+        self.assertEqual((response.status, response.getheader("Content-Range"), len(body)), (206, "bytes 10-14/100", 5))
+
     def test_signed_redirect_expires(self):
         first, _ = self.get(self.path(size=500, seed=3, redirect="signed", ttl=1))
         self.assertEqual(first.status, 302)

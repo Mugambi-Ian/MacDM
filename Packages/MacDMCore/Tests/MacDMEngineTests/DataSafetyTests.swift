@@ -1,0 +1,116 @@
+import Foundation
+@testable import MacDMEngine
+import MacDMModels
+import MacDMTestSupport
+import Synchronization
+import Testing
+
+/// Real time that can jump ahead, as it does while the Mac sleeps, and that remembers its long sleeps.
+private final class JumpingClock: Clock, Sendable {
+    struct Instant: InstantProtocol {
+        var offset: Duration
+        func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Duration { other.offset - offset }
+        static func < (a: Instant, b: Instant) -> Bool { a.offset < b.offset }
+    }
+
+    private let start = ContinuousClock.now
+    private let jumped = Mutex(Duration.zero)
+    private let long = Mutex<[Duration]>([])
+    private let skipsLongSleeps: Bool
+
+    init(skipsLongSleeps: Bool = false) { self.skipsLongSleeps = skipsLongSleeps }
+
+    var now: Instant { Instant(offset: start.duration(to: .now) + jumped.withLock { $0 }) }
+    var minimumResolution: Duration { .zero }
+    var longSleeps: [Duration] { long.withLock { $0 } }
+    func jump(by duration: Duration) { jumped.withLock { $0 += duration } }
+
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+        let duration = now.duration(to: deadline)
+        // The engine's own rhythm is 250 ms; anything longer is a back-off.
+        if duration > .milliseconds(500) {
+            long.withLock { $0.append(duration) }
+            if skipsLongSleeps { return }
+        }
+        try await ContinuousClock().sleep(for: duration)
+    }
+}
+
+@Suite(.serialized) struct DataSafetyTests {
+    /// Same address, same size, other content, and no validators that would tell.
+    @Test func aFileChangedWithoutAnySignIsNoticedOnResume() async throws {
+        let server = try await TestServer()
+        let harness = try Harness()
+        let content = RangeContent(seed: 1, size: 8 * MiB)
+        let file = server.staticDirectory.appending(path: "a.bin")
+        try content.data(0..<content.size).write(to: file)
+        let request = harness.request(server.staticURL("a.bin", ["noetag": "1", "nolastmodified": "1", "throttle": "\(MiB)"]))
+        let state = try #require(await harness.run(request, pausingAt: 0.2).paused)
+        #expect(state.receivedBytes > 0)
+        try RangeContent(seed: 2, size: content.size).data(0..<content.size).write(to: file)
+        #expect(await harness.run(request, resume: state).failure == .resourceChanged)
+        // Nothing was added to the saved bytes, and the right file can still be continued.
+        try content.data(0..<content.size).write(to: file)
+        let outcome = await harness.run(request, resume: state)
+        #expect(try sha256(try #require(outcome.finished).partPath) == content.sha256)
+    }
+
+    /// The owner removes a download just after pausing it.
+    @Test func removingWhilePausingLeavesNoFiles() async throws {
+        let server = try await TestServer()
+        for _ in 0..<5 {
+            let harness = try Harness()
+            let request = harness.request(server.url("a.bin", size: 20 * MiB, ["throttle": "\(MiB)"]))
+            let id = request.jobID
+            var isDone = false
+            _ = await harness.run(request) { event in
+                guard case .progress(let progress) = event, !isDone, progress.received > 0 else { return }
+                isDone = true
+                let pausing = Task { await harness.engine.pause(id) }
+                while await harness.engine.snapshot(id) != nil, !Task.isCancelled {
+                    await harness.engine.cancel(id, deletePartFile: true)
+                }
+                await pausing.value
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: harness.path) == [])
+            #expect(try harness.store.load(id) == nil)
+        }
+    }
+
+    /// Some servers answer a long range with a piece of it, which is correct HTTP and no error.
+    @Test func shorterRangesThanAskedForAreNoError() async throws {
+        let server = try await TestServer()
+        let content = RangeContent(seed: 1, size: 2 * MiB)
+        let clock = JumpingClock(skipsLongSleeps: true)
+        let harness = try Harness(content: content, clock: clock)
+        let request = harness.request(server.url("a.bin", size: content.size, ["maxrange": "65536"]), policy: .fixed(2))
+        let outcome = await harness.run(request)
+        #expect(try sha256(try #require(outcome.finished).partPath) == content.sha256)
+        #expect(clock.longSleeps == [])
+        harness.expectNoProblems()
+    }
+
+    /// On waking, the engine's timer can fire before the system says that the Mac is awake.
+    @Test func timeAsleepIsNotAStall() async throws {
+        let server = try await TestServer()
+        let clock = JumpingClock()
+        let harness = try Harness(clock: clock)
+        let request = harness.request(server.url("a.bin", size: 32 * MiB, ["throttle": "\(MiB)"]), policy: .fixed(1))
+        var ticks: Int?
+        let outcome = await harness.run(request) { event in
+            guard case .progress(let progress) = event else { return }
+            if progress.received > 0 { server.stop() }
+            if let count = ticks {
+                ticks = count + 1
+                if count == 4 { Task { await harness.engine.pause(request.jobID) } }
+            } else if progress.received > 0, progress.connectionsActive == 0 {
+                ticks = 0
+                clock.jump(by: .seconds(3600))
+            }
+        }
+        #expect(ticks != nil)
+        #expect(outcome.failure == nil)
+        #expect(outcome.paused != nil)
+    }
+}
