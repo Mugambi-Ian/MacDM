@@ -512,4 +512,17 @@ private let piece = 256 * 1024
         let job = try await h.job()
         #expect(job.destinationDirectory == path(fixture.media) && job.finalPath == nil && !job.name.contains("/"))
     }
+
+    @Test func anUnfinishedFileThatNobodyWantsKeepsItsOwnName() async throws {
+        try folder.write(to: fixture.media)
+        try FileManager.default.moveItem(at: fixture.media.appending(path: "Album/c.bin"), to: fixture.media.appending(path: "Album/c.bin.!qB"))
+        try fixture.addQBittorrent(folder, Fixture.resume(folder, at: fixture.media, pieces: [0, 1, 2, 3], [
+            "file_priority": .list([.integer(4), .integer(4), .integer(0)])]))
+        let h = Harness(fixture)
+        #expect(try await h.importAll().imported == [.finishedTorrent: 1])
+        let job = try await h.job()
+        #expect(job.torrent?.files.map(\.path) == [["a.bin"], ["sub", "b.bin"], ["c.bin"]])
+        // It seeds, without the piece that ends in the file nobody wants.
+        #expect(try await h.check(job) == 3 * Int64(piece))
+    }
 }

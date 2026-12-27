@@ -213,7 +213,8 @@ struct OtherAppResolver {
             guard let file = present[index], file.directory == first.directory, file.path.count > 1, file.path[0] == root else { return nil }
         }
         let names = torrent.files.indices.map { index -> [String] in
-            if let path = present[index]?.path ?? renamed[index], path.count > 1, path[0] == root { return Array(path.dropFirst()) }
+            // One that is not complete, which nobody wants here, is called what it will be called.
+            if let path = present[index].flatMap({ $0.isNamed ? $0.path : nil }) ?? renamed[index], path.count > 1, path[0] == root { return Array(path.dropFirst()) }
             return torrent.files[index].rawPath
         }
         guard Set(names.map { $0.joined(separator: "/").lowercased().precomposedStringWithCanonicalMapping }).count == names.count else { return nil }
