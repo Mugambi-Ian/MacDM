@@ -46,8 +46,13 @@ final class Exchange: NSObject, URLSessionDataDelegate, Sendable {
     /// The body is not read when `bodyLimit` is 0.
     static func get(_ url: URL, range: Range<Int64>?, bodyLimit: Int = 0, requests: RequestFactory,
                     sessions: SessionMaker) async throws(Failure) -> Reply {
-        let exchange = Exchange(requests: requests, sessions: sessions, range: range, bodyLimit: bodyLimit)
-        return try await exchange.run(url).get()
+        // Again only when the proxy asks for its password, which it does once for each address; a chain
+        // of redirects has no more addresses than this.
+        for _ in 0..<SessionMaker.maximumRedirects {
+            let reply = try await Exchange(requests: requests, sessions: sessions, range: range, bodyLimit: bodyLimit).run(url).get()
+            guard requests.proxyLogin?.isWorthAnotherTry(after: reply.response) == true else { return reply }
+        }
+        throw .tooManyRedirects
     }
 
     private func run(_ url: URL) async -> Result<Reply, Failure> {

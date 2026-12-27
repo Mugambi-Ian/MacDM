@@ -138,7 +138,7 @@ public class LoopbackGuard: URLProtocol {
 
     override public class func canInit(with request: URLRequest) -> Bool {
         guard let host = request.url?.host() else { return false }
-        return !["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
+        return !["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) && !host.hasSuffix(".localhost")
     }
 
     override public class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

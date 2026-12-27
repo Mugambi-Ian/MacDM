@@ -109,10 +109,10 @@ struct RequestSetup {
         }
         let origin = sources.first?.url ?? URL(filePath: "/")
         if let authorization = secrets.authorization { credentials.insert(.init(origin: origin, authorization: authorization), at: 0) }
-        requests = RequestFactory(jar: CookieJar(seed: secrets.cookie, origin: origin), credentials: credentials, context: request.request,
-                                  userAgent: settings.userAgent)
         sessions = SessionMaker(factory: environment.sessionFactory, settings: settings,
                                 proxyPassword: settings.proxy.isEmpty ? nil : try? environment.secrets.get(.proxyPassword))
+        requests = RequestFactory(jar: CookieJar(seed: secrets.cookie, origin: origin), credentials: credentials, context: request.request,
+                                  userAgent: settings.userAgent, proxyLogin: sessions.proxyLogin())
     }
 }
 
