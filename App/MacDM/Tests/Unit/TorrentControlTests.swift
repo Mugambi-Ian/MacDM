@@ -166,6 +166,19 @@ struct TorrentControlTests {
         #expect(Format.pieceLength(16_384).hasPrefix("16"))
     }
 
+    /// An option that is still on its way does not put the old value of Force Start back.
+    @Test func forceStartWaitsForItsTurn() async throws {
+        let model = Fixture().model
+        let job = torrent()
+        await model.queue.insert([job])
+        model.changeOptions([job.id]) { $0.inOrder = true }
+        let before = model.optionChanges
+        model.forceStart([job.id], true)
+        #expect(model.optionChanges != before)
+        await model.optionChanges?.value
+        #expect(await model.queue.allJobs().first?.torrent?.options.inOrder == true)
+    }
+
     /// Every new view is built and drawn once, without a window.
     @Test func theNewViewsLayOut() {
         let fixture = Fixture()
@@ -220,7 +233,12 @@ struct TorrentControlLiveTests {
         #expect(form.state == .done(output, seeds: true) && form.problem == nil)
         await app.wait { app.model.boxes.count == 1 }
         let id = try app.only()
-        await app.wait { app.model.boxes[id]?.row.torrent?.phase == .seeding }
+        // The row says so as soon as it begins; the client itself takes a moment longer.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while await app.model.queue.torrentSnapshot(id)?.phase != .seeding, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await app.wait { app.job(id)?.torrent?.seeding.isActive == true }
         return (id, folder, output)
     }
 
@@ -309,6 +327,10 @@ struct TorrentControlLiveTests {
         try Data("one:203.0.113.0-203.0.113.9\ntwo:198.51.100.1-198.51.100.2\nnonsense\n".utf8).write(to: file)
         app.system.choices = [file]
         await settings.importBlocklist()
+        for _ in 0..<1_000 where settings.blocklist.isBusy {
+            try await Task.sleep(for: .milliseconds(10))
+            await settings.refresh()
+        }
         #expect(settings.blocklist.rangeCount == 2 && settings.blocklist.ignoredLines == 1 && settings.importProblem == nil)
         #expect(settings.blocklistLines.first?.hasPrefix("2 address ranges, ignored lines: 1") == true)
 

@@ -54,7 +54,11 @@ extension AppModel {
 
     func forceStart(_ ids: [Job.ID], _ isForced: Bool) {
         let queue = queue
-        Task { await queue.forceStart(ids, isForced) }
+        // In turn with the other options: one of those that is on its way would put the old value back.
+        optionChanges = Task { [previous = optionChanges] in
+            await previous?.value
+            await queue.forceStart(ids, isForced)
+        }
     }
 
     // MARK: Files

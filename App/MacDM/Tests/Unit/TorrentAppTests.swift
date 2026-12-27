@@ -262,7 +262,9 @@ struct TorrentAppTests {
         let removal = try #require(app.model.fileRemoval)
         await app.model.confirmRemoveAndDelete(removal)
         await app.wait { app.model.boxes.isEmpty }
-        #expect(app.system.recycled.map(app.path) == [path])
+        // Through the client, which knows what is the torrent's.
+        #expect(app.system.recycled.isEmpty && !FileManager.default.fileExists(atPath: path))
+        #expect(app.files(in: app.actions.trash).count == 1)
         await app.wait { !app.files(in: app.paths.torrentsDirectory).contains { $0.hasPrefix(fixture.infoHashHex) } }
 
         // An unfinished one takes its partial files along.
