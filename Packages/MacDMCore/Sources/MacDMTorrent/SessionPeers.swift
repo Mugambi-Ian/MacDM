@@ -617,11 +617,14 @@ extension TorrentSession {
         return true
     }
 
+    /// What a block takes of the window: a read and a write cost memory however short they are.
+    private static func uploadCost(of block: BlockRequest) -> Int { max(block.length, PieceGeometry.blockSize) }
+
     private func upload(to peer: Peer) {
         guard let storage = content?.storage else { return }
         while !peer.isUploadDelayed, peer.uploading < Self.uploadWindow, !peer.uploads.isEmpty {
             let block = peer.uploads.removeFirst()
-            peer.uploading += block.length
+            peer.uploading += Self.uploadCost(of: block)
             storage.post { [weak self, id = peer.id] storage in
                 let result: Result<Data, StorageError>
                 do throws(StorageError) { result = .success(try storage.readForUpload(block)) } catch { result = .failure(error) }
@@ -642,7 +645,7 @@ extension TorrentSession {
     private func uploadRead(_ id: SourceID, _ block: BlockRequest, _ result: Result<Data, StorageError>) {
         guard let peer = peers[id] else { return }
         guard case .success(let data) = result else {
-            peer.uploading -= block.length
+            peer.uploading -= Self.uploadCost(of: block)
             reject(block, of: peer)
             if case .failure(let error) = result { uploadFailed(error) }
             return
@@ -661,7 +664,7 @@ extension TorrentSession {
             self?.post { session in
                 guard let peer = session.peers[id] else { return }
                 guard isOpen else { return session.disconnect(peer, .failed) }
-                peer.uploading -= block.length
+                peer.uploading -= Self.uploadCost(of: block)
                 session.upload(to: peer)
             }
         }

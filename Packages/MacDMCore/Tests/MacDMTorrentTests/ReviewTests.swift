@@ -122,6 +122,24 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
 @Suite(.serialized) struct ReviewTests {
     // MARK: Hostile peers
 
+    /// The window for uploads counted bytes only, so that blocks of one byte filled it with half a million
+    /// disk reads and writes to a peer that never reads.
+    @Test func tinyRequestsAreLimitedToo() async throws {
+        let fixture = TorrentFixture.single("tiny.bin", size: mebibyte, trackers: nowhere)
+        let client = try TestClient(clock: ManualClock(), environment: { $0.tracker = FakeTracker.peers { [] } })
+        let (job, _) = try await client.seed(fixture)
+        let session = try #require(client.client.session(job.id))
+        let greedy = PlayedStream(2, takesWrites: false)
+        await session.connect(greedy, fixture)
+        greedy.say(ScriptedPeer.frame(2))
+        await eventually { await session.isUnchoked(greedy) }
+        greedy.say((0..<900).map { ScriptedPeer.frame(6, payload(0, $0, 1)) }.reduce(Data(), +))
+        await eventually { greedy.messages.count { $0.id == 7 } >= 32 }
+        await eventually { await session.waitingUploads(greedy) + greedy.messages.count { $0.id == 7 } == 900 }
+        #expect(greedy.messages.count { $0.id == 7 } == 32)
+        await client.client.shutDown()
+    }
+
     // MARK: Data
 
 }
