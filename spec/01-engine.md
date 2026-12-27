@@ -259,6 +259,8 @@ Many hosts redirect to a signed URL that expires. When a segment gets `401`, `40
 
 When the original URL itself has expired, the owner pastes a fresh one (`replaceSource`). The engine probes it; it is accepted only if total size matches and validators do not contradict. Progress is kept. On mismatch the call throws `.sourceMismatch` and nothing changes.
 
+The new link then is the job's link: the headers the owner typed and the whole `Referer` go to it, and no longer to the old one (section 10 item 6). Cookies and the sign-in do not move. They belong to the origin (scheme, host, and port; `http` may become `https` on the usual ports) they were given for: a link to another origin is checked without them, and once it is accepted they are deleted from the job and the secret store. A user name and password in the new link are stored as the job's new sign-in.
+
 ### 8.5 Resource changed
 
 If the primary reports a different size or fails `If-Range`, the job fails with `.resourceChanged`. The UI offers "Restart from the beginning", which deletes the part file and sidecar after confirmation.
@@ -313,7 +315,7 @@ Jobs on non-ranged sources restart from zero after any interruption. `JobProgres
 3. `Authorization` from the job is sent to the original host only. It is stripped when a redirect changes the host, matching `URLSession` and browser behaviour.
 4. URL user-info (`https://user:pass@host/`) is converted to a Basic `Authorization` header and removed from the URL before any logging or storage. This also holds for the address in a redirect: its user-info is used for requests to exactly that address while the job runs, is not sent to any other, and is not stored.
 5. HTTP authentication challenges are not answered interactively in version 1: a `401` without stored credentials fails the source with `.authenticationRequired`, and the UI offers to enter a user name and password, stored as a secret.
-6. Custom headers from the job are applied last and may override User-Agent and Referer, but never `Range`, `If-Range`, `Accept-Encoding`, or `Host`. They are sent only to the origin (scheme, host, and port; `http` may become `https` on the usual ports) of the link the job was added for and of the mirrors the owner added. A request to any other host, after a redirect or for a stream piece, goes without them, and its `Referer` is reduced to the origin (`https://site.example/`).
+6. Custom headers from the job are applied last and may override User-Agent and Referer, but never `Range`, `If-Range`, `Accept-Encoding`, or `Host`. They are sent only to the origin (scheme, host, and port; `http` may become `https` on the usual ports) of the job's link (the one it was added for, or the new one after "Update link") and of the mirrors the owner added. A request to any other host, after a redirect or for a stream piece, goes without them, and its `Referer` is reduced to the origin (`https://site.example/`).
 7. Server trust: system default evaluation only. No option to ignore certificate errors in version 1.
 
 ---

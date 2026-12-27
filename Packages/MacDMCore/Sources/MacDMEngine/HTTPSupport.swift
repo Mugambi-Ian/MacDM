@@ -166,6 +166,12 @@ extension URL {
         return !(origin.scheme?.lowercased() == "https" && scheme?.lowercased() != "https")
     }
 
+    /// Same host and port. Moving from http to https on the usual ports keeps the secrets.
+    package func keepsSecrets(of origin: URL) -> Bool {
+        guard accepts(secretsOf: origin) else { return false }
+        return effectivePort == origin.effectivePort || (origin.effectivePort == 80 && effectivePort == 443)
+    }
+
     /// `https://host:port/`; nil for anything but a web address.
     fileprivate var originOnly: String? {
         guard isWebURL, var parts = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return nil }
@@ -207,6 +213,13 @@ final class CookieJar: Sendable {
             return Entry(name: name, value: parts[1].trimmingCharacters(in: .whitespacesAndNewlines), setBy: origin, secureOnly: false)
         }
         entries = OSAllocatedUnfairLock(initialState: pairs)
+    }
+
+    private init(_ entries: [Entry]) { self.entries = OSAllocatedUnfairLock(initialState: entries) }
+
+    /// A copy without the cookies of the site of `origin`.
+    func forgetting(_ origin: URL) -> CookieJar {
+        CookieJar(entries.withLock { $0 }.filter { !origin.keepsSecrets(of: $0.setBy) })
     }
 
     /// Takes the `Set-Cookie` headers of a response from `url`.
@@ -327,7 +340,7 @@ struct RequestFactory: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         request.httpShouldHandleCookies = false
         request.setValue(context.userAgent ?? userAgent, forHTTPHeaderField: "User-Agent")
-        let isOwn = origins.contains { Self.sameOrigin(url, $0) }
+        let isOwn = origins.contains { url.keepsSecrets(of: $0) }
         if let referer = context.referer?.separatingUserInfo().url, let text = isOwn ? referer.absoluteString : referer.originOnly {
             request.setValue(text, forHTTPHeaderField: "Referer")
         }
@@ -336,7 +349,7 @@ struct RequestFactory: Sendable {
             request.setValue(header.value, forHTTPHeaderField: header.name)
         }
         if let cookie = jar.header(for: url) { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
-        if let credential = credentials.first(where: { Self.sameOrigin(url, $0.origin) }) {
+        if let credential = credentials.first(where: { url.keepsSecrets(of: $0.origin) }) {
             request.setValue(credential.authorization, forHTTPHeaderField: "Authorization")
         } else if let authorization = redirectLogins.authorization(for: url) {
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
@@ -348,19 +361,17 @@ struct RequestFactory: Sendable {
         return request
     }
 
-    /// Same host and port. Moving from http to https on the usual ports keeps the credential.
-    private static func sameOrigin(_ url: URL, _ origin: URL) -> Bool {
-        guard url.accepts(secretsOf: origin) else { return false }
-        return url.effectivePort == origin.effectivePort || (origin.effectivePort == 80 && url.effectivePort == 443)
-    }
-
     /// "Update Link": the new address takes over the old one's standing as an original host.
-    /// Existing secrets are not sent to a different host.
+    /// The secrets of the old one stay with it, and are forgotten when the new one is another site.
     func movingSecrets(from old: URL, to new: URL, authorization: String?) -> RequestFactory {
         var result = self
         result.origins = origins.map { $0 == old ? new : $0 }
+        if !new.keepsSecrets(of: old) {
+            result.jar = jar.forgetting(old)
+            result.credentials.removeAll { $0.origin == old }
+        }
         if let authorization {
-            result.credentials.removeAll { Self.sameOrigin(old, $0.origin) || Self.sameOrigin(new, $0.origin) }
+            result.credentials.removeAll { old.keepsSecrets(of: $0.origin) || new.keepsSecrets(of: $0.origin) }
             result.credentials.insert(Credential(origin: new, authorization: authorization), at: 0)
         }
         return result

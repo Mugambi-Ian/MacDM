@@ -203,28 +203,31 @@ extension QueueController {
 
         if let run = runs[id] {
             guard run.phase == .downloading, run.backend == .http else { throw EngineError.jobAlreadyRunning }
-            // The engine reads the secret while it checks the new link, so put it back on failure.
-            let saved = try secretStore.get(.jobAuthorization(id))
-            try storeAuthorization(authorization, for: id)
+            // Before the engine saves the new link: a crash in between must not leave the old secrets
+            // with it. The link keeps its sign-in here, which the engine needs for the check.
+            let saved = try secretStore.jobSecrets(id)
+            let secrets = Self.secrets(saved, from: old, to: url, authorization: authorization)
+            try secretStore.setJobSecrets(secrets, for: id)
             do {
-                try await engine.replaceSource(id, old: old, new: url)
+                try await engine.replaceSource(id, old: old, new: newURL.absoluteURL)
             } catch {
-                try? secretStore.set(saved, for: .jobAuthorization(id))
+                try? secretStore.setJobSecrets(saved, for: id)
                 throw error
             }
-            setPrimary(url, of: id, authorization: authorization)
+            setPrimary(url, of: id, secrets)
             return
         }
+
+        let saved = try secretStore.jobSecrets(id)
+        let secrets = Self.secrets(saved, from: old, to: url, authorization: authorization)
 
         // Media pieces are checked against the new playlist by the media downloader itself.
         guard job.kind == .http else {
-            try storeAuthorization(authorization, for: id)
-            setPrimary(url, of: id, authorization: authorization)
+            try secretStore.setJobSecrets(secrets, for: id)
+            setPrimary(url, of: id, secrets)
             return
         }
 
-        var secrets = try secretStore.jobSecrets(id)
-        secrets.authorization = authorization ?? secrets.authorization
         var request = JobRequest(job: job)
         request.sources = [Source(url: url)]
         request.inlineSecrets = secrets
@@ -243,14 +246,24 @@ extension QueueController {
                                       lastModified: probe.lastModified)
             if state.sources.isEmpty { state.sources = [source] } else { state.sources[0] = source }
             state.updatedAt = Date.now.roundedToMilliseconds
-            try storeAuthorization(authorization, for: id)
-            try resumeStore.save(state)
+            try secretStore.setJobSecrets(secrets, for: id)
+            do { try resumeStore.save(state) } catch {
+                try? secretStore.setJobSecrets(saved, for: id)
+                throw error
+            }
         } else {
             // Nothing to compare: the sidecar must not vouch for the link, so that the engine compares
             // the bytes themselves when the download goes on.
-            try storeAuthorization(authorization, for: id)
+            try secretStore.setJobSecrets(secrets, for: id)
         }
-        setPrimary(url, of: id, authorization: authorization)
+        setPrimary(url, of: id, secrets)
+    }
+
+    /// What goes with the new link: a sign-in and cookies stay with the site they were given for.
+    private static func secrets(_ saved: JobSecrets, from old: URL, to new: URL, authorization: String?) -> JobSecrets {
+        var result = new.keepsSecrets(of: old) ? saved : JobSecrets()
+        result.authorization = authorization ?? result.authorization
+        return result
     }
 
     /// nil when the server offers nothing to compare. The same rules as the engine's: strong tags
@@ -262,14 +275,11 @@ extension QueueController {
         return nil
     }
 
-    private func storeAuthorization(_ value: String?, for id: Job.ID) throws {
-        if let value { try secretStore.set(value, for: .jobAuthorization(id)) }
-    }
-
-    private func setPrimary(_ url: URL, of id: Job.ID, authorization: String?) {
+    private func setPrimary(_ url: URL, of id: Job.ID, _ secrets: JobSecrets) {
         change(id) {
             if $0.sources.isEmpty { $0.sources = [Source(url: url)] } else { $0.sources[0] = Source(url: url) }
-            if authorization != nil { $0.request.hasAuthorization = true }
+            $0.request.hasCookie = secrets.cookie != nil
+            $0.request.hasAuthorization = secrets.authorization != nil
         }
     }
 
