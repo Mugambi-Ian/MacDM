@@ -168,6 +168,26 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
         await client.client.shutDown()
     }
 
+    /// Each `interested` made the client choose anew among all peers.
+    @Test func repeatedInterestIsNoNews() async throws {
+        let fixture = TorrentFixture.single("interest.bin", size: mebibyte, trackers: nowhere)
+        let client = try TestClient(clock: ManualClock(), environment: { $0.tracker = FakeTracker.peers { [] } })
+        let (job, _) = try await client.seed(fixture)
+        let session = try #require(client.client.session(job.id))
+        let (first, second) = (PlayedStream(2), PlayedStream(3))
+        await session.connect(first, fixture)
+        await session.connect(second, fixture)
+        first.say(ScriptedPeer.frame(2))
+        await eventually { await session.isUnchoked(first) }
+        // Shows whether a choice was made.
+        await session.markInterested(second)
+        first.say(ScriptedPeer.frame(2) + ScriptedPeer.frame(20, Data([0]) + Data("de".utf8)))
+        first.say(ScriptedPeer.frame(3))
+        await eventually { await !session.isInterested(first) }
+        #expect(await !session.isUnchoked(second))
+        await client.client.shutDown()
+    }
+
     // MARK: Data
 
 }
