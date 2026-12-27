@@ -4,6 +4,10 @@ import MacDMTestSupport
 import Testing
 @testable import MacDMTorrent
 
+private struct NoTCP: StreamConnecting {
+    func stream(to address: PeerAddress) -> (any ByteStream)? { nil }
+}
+
 // IPv6 over `::1` (spec/13 sections 20.5 and 20.6). No IPv6 network is used or needed.
 @Suite(.serialized) struct IPv6Tests {
     private static let here = "::1"
@@ -33,11 +37,11 @@ import Testing
 
     @Test func T51_transferOverUTP() async throws {
         let fixture = TorrentFixture.single("six utp.bin", size: 2 * mebibyte, trackers: [["http://127.0.0.1:9/a"]])
-        // The seeder has no TCP listener the leecher knows of: only uTP is tried.
         let seeder = try TestClient({ $0.torrentUTPEnabled = true }, environment: noTracker)
         try await seeder.seed(fixture)
         let port = try #require(seeder.client.portStatus.listening)
         let leecher = try TestClient({ $0.torrentUTPEnabled = true }, environment: {
+            $0.connector = NoTCP()
             $0.tracker = FakeTracker { _, _ in AnnounceResponse(interval: 1_800, peers: [PeerAddress(host: Self.here, port: port)!]) }
         })
         let job = try await leecher.job(fixture)
