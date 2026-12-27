@@ -97,6 +97,24 @@ struct ViewPictures {
                 InspectorContent(inspector: inspector, tab: .constant(tab))
             }
         }
+        inspector.peerSelection = Set(inspector.peers.rows.prefix(1).map(\.id))
+        try await Camera.take("inspector-peersSelected", width: 760, height: .fixed(520)) {
+            InspectorContent(inspector: inspector, tab: .constant(.peers))
+        }
+        try await Camera.takeSheet("alert-banPeer", then: { inspector.askToBan(inspector.peerSelection) }) {
+            InspectorContent(inspector: inspector, tab: .constant(.peers))
+        }
+        inspector.peerBan = nil
+        inspector.trackerSelection = Set(inspector.trackers.rows.filter { $0.value.state == .refused }.map(\.id))
+        try await Camera.take("inspector-trackersNotAsked", width: 760, height: .fixed(520)) {
+            InspectorContent(inspector: inspector, tab: .constant(.trackers))
+        }
+        inspector.trackerSelection = []
+        for (name, address, port) in [("empty", "", ""), ("filled", "203.0.113.7", "6881"), ("invalid", "peer.example.com", "6881")] {
+            var entry = PeerEntry()
+            (entry.address, entry.port) = (address, port)
+            try await Camera.take("addPeer-\(name)", width: 400) { AddPeerSheet(inspector: inspector, entry: entry) }
+        }
         inspector.fileSearch = "film"
         try await Camera.take("inspector-filesSearch", width: 760, height: .fixed(520)) {
             InspectorContent(inspector: inspector, tab: .constant(.files))

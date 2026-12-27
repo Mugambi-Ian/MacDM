@@ -18,6 +18,15 @@ struct InspectorTrackersTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding([.horizontal, .top], 8)
             }
+            if let reason = inspector.trackerReason {
+                Text(reason)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding([.horizontal, .top], 8)
+            }
             buttons.padding(8)
         }
         .sheet(isPresented: $isAdding) { AddTrackersSheet(inspector: inspector) }

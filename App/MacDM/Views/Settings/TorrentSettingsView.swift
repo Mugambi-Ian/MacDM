@@ -198,7 +198,7 @@ struct TorrentSettingsView: View {
                 }
             } label: {
                 Text("Banned addresses")
-                Text("A peer that sends wrong data three times is kept out of all torrents until MacDM quits.")
+                Text("Peers you ban, and peers that send wrong data three times, are kept out of all torrents until MacDM quits.")
             }
             if !status.banned.isEmpty {
                 List(status.banned, selection: $bannedSelection) { peer in

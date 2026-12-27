@@ -51,7 +51,15 @@ Files are named `<view>-<state>-<light|dark>.png`; `Lower` in a name is the same
 - Not drawn: the tab bar of the Settings window, glass, popover arrows, and the colours of an active window (tints and sidebar text look grey).
 - The pictures led to corrections in the list, details, inspector, Add, Create Torrent, menu bar, search, feeds, Settings and quit warning. One was a layout loop in the legend of the peer flags that ended the app.
 
+## Third pass
+
+- One word for one state ("Failed", "Paused", "Moving 35%"), alerts with a title and a next step (`AppAlert`), piece sizes in binary units through `Format.pieceLength`, a tracker table that fits 760 points, captions inside their rows, and notes that say what the proxy covers.
+- Peers tab: "Add Peer…" and "Ban Peer" (button and row menu, asked first), through `TorrentFacade.addPeer` and `banPeer`. A peer added by hand has the source "Added by you".
+- Trackers tab and details: a tracker that is not asked because it is on this Mac or the local network says so ("Not asked", with the whole reason under the table). The client reports it as `failed` with a fixed sentence, which `TrackerValue.refusal` repeats; a test fails when the two differ.
+
 ## For the torrent reviewer
+
+Written before the follow-up of the review, which has dealt with these points.
 
 A stored blocklist that cannot be read **leaves the filter off** (`BlocklistKeeper.load`), so every peer is let in. The integrator decided the opposite. Settings tells the truth today ("may not be blocked"). When the client refuses everybody, set `BlocklistStatus.refusesEverybody`; the wording for it is there and tested. Also, `lastError` does not say whether the stored list or a later download failed, so Settings cannot be exact about "damaged".
 
@@ -63,8 +71,6 @@ Check Files on a seeding torrent whose folder is gone ends as "damaged", not "fi
 
 ## Left out
 
-- Ban Peer and Add Peer: the client has no public call for either.
-- Unban is tested only as far as an empty list: no peer can be banned from outside the client.
 - Create Torrent: cancelling is not tested in the app (the queue's own tests do).
 - A torrent's peers and slots are not in the menus.
 

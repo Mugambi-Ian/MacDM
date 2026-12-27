@@ -59,6 +59,9 @@ final class InspectorModel {
     var shownAddresses: [String: String] = [:]
     /// Why the tracker list was not changed. Never contains an address.
     var trackerProblem: String?
+    /// Why a peer was not added.
+    var peerProblem: String?
+    var peerBan: PeerBan?
     @ObservationIgnored var isChangingTrackers = false { didSet { allow(job) } }
     @ObservationIgnored var trackerRowToSelect: String?
     @ObservationIgnored weak var undoManager: UndoManager?
@@ -150,6 +153,8 @@ final class InspectorModel {
         fileSearch = ""
         hideAddresses()
         trackerProblem = nil
+        peerProblem = nil
+        peerBan = nil
         trackerRowToSelect = nil
         if numbers != nil { numbers = nil }
         apply(nil)
