@@ -191,6 +191,15 @@ final class NotificationService {
             body: URL(filePath: folder).lastPathComponent, category: .extracted, path: folder))
     }
 
+    /// Counts as a failed download in the settings.
+    func watchFolderFailed(_ notice: WatchFolderNotice) {
+        guard settings().notifyOnFailure else { return }
+        post(NotificationMessage(
+            identifier: "watch-folder-\(notice.fileName ?? "")",
+            title: notice.fileName == nil ? notice.title : String(localized: "Torrent Not Added"),
+            body: [notice.fileName, notice.message].compactMap(\.self).joined(separator: "\n"), category: .showInApp), isFailure: true)
+    }
+
     /// The download is complete, but not what the owner wanted of it. Counts as a failure in the settings.
     func extractionFailed(_ problem: String, setID: String, jobID: Job.ID) {
         guard settings().notifyOnFailure else { return }

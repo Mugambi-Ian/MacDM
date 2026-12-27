@@ -28,6 +28,8 @@ final class TorrentForm {
     private(set) var existing: Job.ID?
     let files = TorrentFiles()
     var seeding = SeedingChoice()
+    /// Files that are there already are taken as they are.
+    var skipsCheck = false
 
     private var url: URL?
     private var preview: TorrentPreview?
@@ -54,6 +56,7 @@ final class TorrentForm {
         guard var state = preview(of: url)?.state else { return nil }
         if state.metadataComplete { state.files = files.files }
         state.seedPolicy = seeding.policy
+        state.options.skipsCheck = skipsCheck
         return state
     }
 
@@ -244,6 +247,19 @@ struct SeedingChoice: Equatable {
             kind = .minutes
             minutes = value
         case .forever: kind = .forever
+        }
+    }
+
+    /// For a menu; other values are set in the inspector.
+    static let menu: [SeedPolicy?] = [nil, .stopWhenComplete, .untilRatio(1), .untilRatio(2), .untilMinutes(24 * 60), .forever]
+
+    static func title(_ policy: SeedPolicy?) -> String {
+        switch policy {
+        case nil: String(localized: "Default")
+        case .stopWhenComplete: String(localized: "Stop when complete")
+        case .untilRatio(let ratio): String(localized: "Until the ratio is \(Format.ratio(ratio))")
+        case .untilMinutes(let minutes): String(localized: "For \(Format.timeLeft(.seconds(minutes * 60)))")
+        case .forever: String(localized: "Until I stop it")
         }
     }
 

@@ -29,7 +29,7 @@ enum LaunchNotice: Sendable, Equatable {
 actor LiveQueue: QueueFacade {
     private static let log = Logger(subsystem: "local.macdm.app", category: "launch")
 
-    private let stack: CoreStack
+    let stack: CoreStack
     private var notices: [LaunchNotice] = []
 
     init(stack: CoreStack) { self.stack = stack }

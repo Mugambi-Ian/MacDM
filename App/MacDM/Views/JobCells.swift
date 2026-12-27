@@ -21,9 +21,9 @@ struct NameCell: View {
                     .truncationMode(.middle)
                     .help(row.job.name)
                 // Why a download waits is shown in compact rows too: it looks stuck otherwise.
-                if let note, !compact || row.isError || row.hasExtractionProblem || row.job.status == .waiting {
+                if let note, !compact || row.isError || row.hasExtractionProblem || row.job.torrentFilesProblem != nil || row.isWorkingOnFiles || row.job.status == .waiting {
                     HStack(spacing: 6) {
-                        if row.hasExtractionProblem {
+                        if row.hasExtractionProblem || row.job.status == .completed && row.job.torrentFilesProblem != nil {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
                         }
                         Text(note)
@@ -35,6 +35,12 @@ struct NameCell: View {
                                 .buttonStyle(.link)
                                 .fixedSize()
                                 .accessibilityIdentifier("row.startAnyway")
+                        }
+                        if row.isWorkingOnFiles {
+                            link("Stop", "row.stopFileWork", .stopFileWork)
+                        } else if row.job.torrentFilesProblem != nil {
+                            link("Locate…", "row.locate", .locate)
+                            link("Download Again", "row.downloadAgain", .downloadAgain)
                         }
                         if row.wasNotExtracted, JobAction.extract.isEnabled(for: [ActionItem(row.job)]) {
                             Button("Extract Again") { model.perform(.extract, on: [box.id]) }
@@ -59,6 +65,13 @@ struct NameCell: View {
         ), arrowEdge: .bottom) {
             DetailsView(model: model, box: box)
         }
+    }
+
+    private func link(_ title: LocalizedStringKey, _ identifier: String, _ action: JobAction) -> some View {
+        Button(title) { model.perform(action, on: [box.id]) }
+            .buttonStyle(.link)
+            .fixedSize()
+            .accessibilityIdentifier(identifier)
     }
 }
 
@@ -126,6 +139,7 @@ struct ProgressCell: View {
         switch row.job.status {
         case .completed where row.torrent.map { $0.phase == .seeding && !$0.isQueuedForSeeding } == true:
             Label("Seeding", systemImage: "arrow.up.circle").foregroundStyle(.secondary).lineLimit(1)
+        case .completed where row.torrent?.isQueuedForSeeding == true: status(String(localized: "Queued for seeding"))
         case .completed: status(String(localized: "Completed"))
         case .failed: status(String(localized: "Failed")).foregroundStyle(.red)
         case .queued: status(String(localized: "Queued"))

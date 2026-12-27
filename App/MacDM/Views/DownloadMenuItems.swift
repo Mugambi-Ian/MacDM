@@ -50,7 +50,7 @@ struct DownloadMenuItems: View {
         button("Download Again", .downloadAgain)
         // Plain keys only while the table has the focus, so that they still edit text elsewhere.
         button("Remove", .remove, model.isTableFocused ? KeyboardShortcut(.delete, modifiers: []) : nil)
-        button("Remove and Delete File…", .removeAndDelete,
+        button("Remove and Move Data to Trash…", .removeAndDelete,
                model.isTableFocused ? KeyboardShortcut(.delete, modifiers: .command) : nil)
         if inMenuBar {
             Divider()
@@ -77,8 +77,10 @@ struct DownloadMenuItems: View {
 
     private var targets: [Job.ID] { items.map(\.id) }
 
-    private var speedLimitMenu: some View {
-        Menu("Set Speed Limit") {
+    private var speedLimitMenu: some View { speedLimitItems(title: "Set Speed Limit") }
+
+    private func speedLimitItems(title: LocalizedStringKey) -> some View {
+        Menu(title) {
             let current = common(\.speedLimit)
             choice(String(localized: "None"), isOn: current == .some(nil)) { model.update(targets, .speedLimit(nil)) }
             ForEach(LimitChoices.presets, id: \.self) { limit in
@@ -115,17 +117,69 @@ struct DownloadMenuItems: View {
 
     private var torrentMenu: some View {
         Menu("Torrent") {
+            option("Force Start", .forceStart, isOn: \.isForced)
             button("Start Seeding", .startSeeding)
             button("Stop Seeding", .stopSeeding)
+            seedingMenu
+            option("Super-Seeding", .superSeeding, isOn: \.superSeeding)
+                .help("Shows each piece to one peer at a time, so that a new torrent spreads with little upload.")
+            Divider()
+            limitMenu
+            toggle("Download in Order", \.inOrder)
+            toggle("First and Last Pieces First", \.firstAndLastFirst)
             Divider()
             button("Choose Files…", .chooseFiles)
+            button("Set Location…", .setLocation)
+            button("Rename…", .rename)
+            button("Locate…", .locate)
             button("Check Files", .recheck)
+            button("Stop Checking or Moving", .stopFileWork)
+            Divider()
             button("Ask Trackers for More Peers", .reannounce)
             Divider()
             button("Copy Magnet Link", .copyMagnet)
             button("Copy Info Hash", .copyInfoHash)
         }
         .disabled(!items.contains { $0.kind == .torrent })
+    }
+
+    /// A command that is on or off.
+    private func option(_ title: LocalizedStringKey, _ action: JobAction, isOn value: KeyPath<TorrentOptions, Bool>) -> some View {
+        Toggle(title, isOn: Binding(get: { common { $0.options?[keyPath: value] } == .some(true) }, set: { _ in model.perform(action, on: ids) }))
+            .disabled(!action.isEnabled(for: items))
+    }
+
+    private func toggle(_ title: LocalizedStringKey, _ value: WritableKeyPath<TorrentOptions, Bool> & Sendable) -> some View {
+        let isOn = common { $0.options?[keyPath: value] } == .some(true)
+        return Toggle(title, isOn: Binding(get: { isOn }, set: { _ in model.changeOptions(targets) { $0[keyPath: value] = !isOn } }))
+            .disabled(!JobAction.torrentOptions.isEnabled(for: items))
+    }
+
+    private var limitMenu: some View {
+        Menu("Limit") {
+            let upload = common { $0.options?.uploadLimit }
+            speedLimitItems(title: "Download Limit")
+            Menu("Upload Limit") {
+                choice(String(localized: "None"), isOn: upload == .some(nil)) { model.changeOptions(targets) { $0.uploadLimit = nil } }
+                ForEach(LimitChoices.presets, id: \.self) { limit in
+                    choice(Format.speed(Double(limit)), isOn: upload == .some(limit)) { model.changeOptions(targets) { $0.uploadLimit = limit } }
+                }
+                Button("Custom…") { model.perform(.uploadLimit, on: ids) }
+            }
+            Divider()
+            toggle("Ignore the Limits for All Downloads", \.ignoresGlobalLimits)
+        }
+        .disabled(!JobAction.torrentOptions.isEnabled(for: items))
+    }
+
+    private var seedingMenu: some View {
+        Menu("Seed") {
+            let current = common { $0.seedPolicy }
+            ForEach(SeedingChoice.menu, id: \.self) { policy in
+                choice(SeedingChoice.title(policy), isOn: current == .some(policy)) { model.update(targets, .seedPolicy(policy)) }
+            }
+        }
+        .disabled(!JobAction.torrentOptions.isEnabled(for: items))
     }
 
     private var categoryMenu: some View {

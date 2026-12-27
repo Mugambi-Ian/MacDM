@@ -261,7 +261,7 @@ struct InspectorTests {
         #expect(folder.mark == .all)
     }
 
-    @Test func aCompletedTorrentCannotBeChangedAndItsFilesCanBeRevealed() async throws {
+    @Test func aCompletedTorrentKeepsAFileAndItsFilesCanBeRevealed() async throws {
         let directory = try TemporaryDirectory()
         let root = directory.url.appending(path: "Album", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root.appending(path: "d"), withIntermediateDirectories: true)
@@ -269,7 +269,7 @@ struct InspectorTests {
                                               TorrentFile(path: ["b"], length: 5, wanted: false)])
         job.finalPath = root.path(percentEncoded: false)
         let (fixture, inspector) = setUp(job)
-        #expect(!inspector.canChooseFiles && inspector.files.roots[0].isFinished)
+        #expect(inspector.canChooseFiles && inspector.files.roots[0].isFinished)
         inspector.setWanted(false, [inspector.files.roots[0].id])
         #expect(inspector.files.selectedCount == 1)
         let ids = Set(inspector.files.roots.map(\.id))

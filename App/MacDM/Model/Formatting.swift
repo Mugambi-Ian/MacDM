@@ -30,6 +30,9 @@ enum Format {
         return row.total.map(bytes) ?? none
     }
 
+    /// A power of two, so that it reads "16 KB" and not "16.4 KB".
+    static func pieceLength(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .memory)) }
+
     static func timeLeft(_ duration: Duration?) -> String {
         guard let duration else { return none }
         let allowed: Set<Duration.UnitsFormatStyle.Unit> = duration < .seconds(60) ? [.seconds] : [.days, .hours, .minutes]

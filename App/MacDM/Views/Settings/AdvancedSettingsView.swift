@@ -11,10 +11,8 @@ struct AdvancedSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Stepper(value: model.setting(\.stallTimeout, in: SettingsRange.stallTimeout),
-                        in: SettingsRange.stallTimeout, step: 30) {
-                    LabeledContent("Stall timeout") { Text("\(model.settings.stallTimeout) seconds").monospacedDigit() }
-                }
+                NumberField(title: "Stall timeout", value: model.setting(\.stallTimeout), range: SettingsRange.stallTimeout,
+                            step: 30, unit: "seconds")
             } footer: {
                 Text("A download that receives no data for this long is reported as stalled.")
             }
