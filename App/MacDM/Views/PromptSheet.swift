@@ -15,7 +15,11 @@ struct PromptSheet: View {
     }
 
     private var isValid: Bool {
-        prompt.kind == .speedLimit ? unit.bytesPerSecond(text) != nil : url != nil
+        switch prompt.kind {
+        case .speedLimit, .uploadLimit: unit.bytesPerSecond(text) != nil
+        case .renameTorrent: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default: url != nil
+        }
     }
 
     var body: some View {
@@ -31,7 +35,11 @@ struct PromptSheet: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
-            if prompt.kind == .speedLimit {
+            if prompt.kind == .renameTorrent {
+                TextField("Name", text: $text)
+                    .labelsHidden()
+                    .accessibilityLabel("Name")
+            } else if prompt.kind == .speedLimit || prompt.kind == .uploadLimit {
                 HStack {
                     TextField("Speed limit", text: $text)
                         .labelsHidden()
@@ -58,6 +66,9 @@ struct PromptSheet: View {
         .textFieldStyle(.roundedBorder)
         .padding(20)
         .frame(width: 420)
+        .onAppear {
+            if prompt.kind == .renameTorrent { text = prompt.ids.first.flatMap { model.boxes[$0]?.row.job.name } ?? "" }
+        }
     }
 
     private var title: LocalizedStringKey {
@@ -65,6 +76,8 @@ struct PromptSheet: View {
         case .updateLink: "Update Link"
         case .addMirror: "Add Mirror"
         case .speedLimit: "Speed Limit"
+        case .uploadLimit: "Upload Limit"
+        case .renameTorrent: "Rename"
         case .torrentFiles: "Choose Files"
         case .verify: "Verify Checksum"
         }
@@ -79,6 +92,12 @@ struct PromptSheet: View {
             if let url { model.addMirror(id, url) }
         case .speedLimit:
             model.update(prompt.ids, .speedLimit(unit.bytesPerSecond(text)))
+        case .uploadLimit:
+            let limit = unit.bytesPerSecond(text)
+            model.changeOptions(prompt.ids) { $0.uploadLimit = limit }
+        case .renameTorrent:
+            let name = text
+            Task { await model.changeFiles { try await $0.renameTorrent(id, to: name) } }
         case .torrentFiles, .verify: break
         }
         dismiss()

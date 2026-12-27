@@ -23,13 +23,19 @@ Options (any combination)
   badrange=1           Content-Range starts one byte too high
   maxrange=BYTES       answer a longer range request with its first BYTES bytes, as a correct 206
   full200=1            answer a range request with 200 and the whole body
-  after=N              badrange and full200 start after N requests for this name
+  after=N              badrange, full200 and failfirst start after N requests for this name
   redirect=signed      302 to a tokenised URL that turns into 403 after ttl=SECONDS (default 5)
   corrupt=1            different bytes, same size
   disposition=V        Content-Disposition
   type=V               Content-Type
   auth=basic:USER:PASS 401 without those credentials
   cookie=NAME:VALUE    403 without that cookie
+  gzip=1               the body compressed, with Content-Encoding, whatever Accept-Encoding says;
+                       implies norange. The log's byte range counts the bytes before compression
+  gzip=label           only the header: what some servers do with a file that is a .gz already
+  retryafter=SECONDS   with status or failfirst: that Retry-After header
+  failstatus=CODE      with failfirst: this status instead of 500
+  loginafter=N         after N requests for this name, 302 to a sign-in page (200, text/html)
   status=CODE          always this status, no useful body
   failfirst=N          500 for the first N requests for this name
   swapafter=N&swapwith=NAME  /static/ only: another file of --static after N requests for this name
@@ -51,6 +57,7 @@ sent: method, path, query, range, headers (lowercase names), status, first, last
 import argparse
 import base64
 import email.utils
+import gzip
 import hashlib
 import hmac
 import json
@@ -124,6 +131,18 @@ class StaticFile:
         self.file.close()
 
 
+class Bytes:
+    def __init__(self, data):
+        self.data = data
+        self.size = len(data)
+
+    def read(self, offset, length):
+        return self.data[offset:offset + length]
+
+    def close(self):
+        pass
+
+
 def content_hash(resource):
     digest = hashlib.sha256()
     offset = 0
@@ -190,6 +209,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if kind == "hash" and name:
                 self.plain(200, content_hash(self.generated(options)))
+            elif parts.path == "/login":
+                self.record(200)
+                body = b"<!DOCTYPE html><title>Sign in</title>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             elif kind in ("f", "static") and name:
                 self.serve(kind, name, options)
             else:
@@ -253,7 +280,7 @@ class Handler(BaseHTTPRequestHandler):
             if wanted not in [pair.strip() for pair in self.headers.get("Cookie", "").split(";")]:
                 return self.plain(403)
         if "status" in options:
-            return self.plain(int(options["status"]))
+            return self.plain(int(options["status"]), headers=self.retry_after(options))
         if options.get("redirect") == "signed" and not self.check_token(options):
             return
 
@@ -268,8 +295,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.plain(503, headers=[("Retry-After", "1")])
         self.key = key
         try:
-            if count <= int(options.get("failfirst", 0)):
-                return self.plain(500)
+            if 0 < count - int(options.get("after", 0)) <= int(options.get("failfirst", 0)):
+                return self.plain(int(options.get("failstatus", 500)), headers=self.retry_after(options))
+            if "loginafter" in options and count > int(options["loginafter"]):
+                return self.plain(302, headers=[("Location", "/login")])
             if kind == "static" and "swapwith" in options and count > int(options.get("swapafter", 0)):
                 name = options["swapwith"]
             resource = self.static_file(name) if kind == "static" else self.generated(options)
@@ -281,6 +310,10 @@ class Handler(BaseHTTPRequestHandler):
                 resource.close()
         finally:
             self.release()
+
+    @staticmethod
+    def retry_after(options):
+        return [("Retry-After", options["retryafter"])] if "retryafter" in options else []
 
     def release(self):
         """Gives back this response's maxconns slot, once."""
@@ -333,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.plain(304, headers=headers[1:])
 
         misbehaves = count > int(options.get("after", 0))
-        ranged = not (on("norange") or on("chunked"))
+        ranged = not (on("norange") or on("chunked") or on("gzip"))
         wanted = parse_range(self.headers.get("Range"), resource.size) if ranged and not (on("full200") and misbehaves) else None
         if_range = self.headers.get("If-Range")
         if wanted and if_range and (if_range.startswith("W/") or if_range not in (etag, modified)):
@@ -350,10 +383,17 @@ class Handler(BaseHTTPRequestHandler):
             shown = first + 1 if on("badrange") and misbehaves else first
             headers.append(("Content-Range", "bytes %d-%d/%d" % (shown, last, resource.size)))
         length = last - first + 1
+        if on("gzip"):
+            compressed = gzip.compress(resource.read(0, resource.size), 1)
+            resource.close()
+            resource = Bytes(compressed)
+            headers.append(("Content-Encoding", "gzip"))
+        elif options.get("gzip") == "label":
+            headers.append(("Content-Encoding", "gzip"))
         if on("chunked"):
             headers.append(("Transfer-Encoding", "chunked"))
         else:
-            headers.append(("Content-Length", str(length)))
+            headers.append(("Content-Length", str(resource.size if on("gzip") else length)))
 
         status = 206 if wanted else 200
         self.record(status, *((first, last) if length else (None, None)))
@@ -363,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(key, value.replace("\r", "").replace("\n", "").encode("utf-8").decode("latin-1"))
         self.end_headers()
         if self.command != "HEAD":
-            self.send_body(resource, first, length, options, on("chunked"))
+            self.send_body(resource, first, resource.size if on("gzip") else length, options, on("chunked"))
 
     def send_body(self, resource, offset, length, options, chunked):
         rate = int(options.get("throttle", 0))

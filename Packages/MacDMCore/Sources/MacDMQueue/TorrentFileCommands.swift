@@ -187,6 +187,10 @@ extension QueueController {
         Task {
             guard let files = self.jobs[id]?.torrent?.files, self.jobs[id]?.status == .completed, !self.isShutDown else { return }
             do { try await self.reopen(id, files) } catch {
+                if let path = self.jobs[id]?.finalPath, !FileManager.default.fileExists(atPath: path) {
+                    // Nothing is there to repair. The owner may know where it went.
+                    return self.change(id) { $0.torrent?.seeding = .stopped(.filesMissing) }
+                }
                 self.addWarning((error as? TorrentFilesError ?? .notAvailable).message, to: id)
             }
         }

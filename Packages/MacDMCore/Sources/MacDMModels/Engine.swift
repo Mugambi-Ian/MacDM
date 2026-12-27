@@ -524,6 +524,9 @@ public enum EngineError: Error, Sendable, Equatable {
         }
     }
 
+    /// The detail of the violation that has a message of its own.
+    package static let brokenOff = "the server closes the connection before the end of the file"
+
     /// The queue retries such a failure once, after 5 minutes (spec/04 section 2).
     public var isTransient: Bool { self == .stalled }
 
@@ -537,6 +540,7 @@ public enum EngineError: Error, Sendable, Equatable {
         case .permissionDenied: "MacDM is not allowed to save in this folder. Choose another folder."
         case .destinationMissing: "The destination folder no longer exists. Choose another folder."
         case .resourceChanged: "The file on the server changed. Download it again from the beginning?"
+        case .protocolViolation(Self.brokenOff): "The server keeps closing the connection before the file is complete."
         case .protocolViolation: "The server sent an invalid response."
         case .httpStatus(let status, _): "The server answered with error \(status)."
         case .linkExpired: "This link has expired. Get a new link from the website and choose Update Link."

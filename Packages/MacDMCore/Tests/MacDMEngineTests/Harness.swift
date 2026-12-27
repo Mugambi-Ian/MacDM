@@ -143,6 +143,19 @@ final class Harness: Sendable {
         }
     }
 
+    /// Pauses as soon as something has arrived, at a speed that leaves minutes to do it.
+    func runSlowlyAndPause(_ request: JobRequest) async -> ResumeState? {
+        var slow = request
+        slow.speedLimit = 32 * 1024
+        var isPausing = false
+        let state = await run(slow) { event in
+            guard case .progress(let progress) = event, !isPausing, progress.received > 0 else { return }
+            isPausing = true
+            Task { await self.engine.pause(request.jobID) }
+        }.paused
+        return state.flatMap { $0.receivedBytes > 0 ? $0 : nil }
+    }
+
     func expectNoProblems(sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(store.problems == [], sourceLocation: sourceLocation)
         // The guard's own test in MacDMModelsTests trips it on purpose, in the same process.

@@ -10,9 +10,37 @@ protocol SystemActing {
     func pasteboardText() -> String?
     /// Moves files to the Trash; returns the ones that could not be moved.
     func recycle(_ urls: [URL]) async -> [URL]
+    /// An open panel on the window in front. nil: cancelled.
+    func choose(_ choice: FileChoice) async -> URL?
+    /// A save panel, which has asked before anything is replaced.
+    func chooseOutput(_ name: String) async -> URL?
 }
 
 struct WorkspaceActions: SystemActing {
+    func choose(_ choice: FileChoice) async -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = choice.kind != .file
+        panel.canChooseFiles = choice.kind != .folder
+        panel.canCreateDirectories = choice.kind == .folder
+        panel.allowsMultipleSelection = false
+        if let prompt = choice.prompt { panel.prompt = prompt }
+        if let message = choice.message { panel.message = message }
+        if let directory = choice.directory { panel.directoryURL = URL(filePath: directory, directoryHint: .isDirectory) }
+        return await Self.ask(panel) ? panel.url : nil
+    }
+
+    func chooseOutput(_ name: String) async -> URL? {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.allowedContentTypes = [.torrent]
+        return await Self.ask(panel) ? panel.url : nil
+    }
+
+    private static func ask(_ panel: NSSavePanel) async -> Bool {
+        if let window = NSApp.keyWindow { return await panel.beginSheetModal(for: window) == .OK }
+        return panel.runModal() == .OK
+    }
+
     func open(_ url: URL) {
         NSWorkspace.shared.open(url)
     }

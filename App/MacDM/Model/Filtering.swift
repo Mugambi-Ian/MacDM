@@ -135,12 +135,12 @@ extension Category {
 
 enum SortColumn: String, CaseIterable, Sendable {
     case name, size, progress, speed, timeLeft, connections, added, category, host, priority
-    case seeds, peers, ratio, uploaded, uploadSpeed, downloadLimit, tracker, completedOn
+    case seeds, peers, ratio, uploaded, uploadSpeed, downloadLimit, tracker, completedOn, availability, uploadLimit
 
     /// Changes while a download runs, so the order is refreshed periodically.
     var isVolatile: Bool { Self.volatile.contains(self) }
     private static let volatile: Set<SortColumn> = [
-        .size, .progress, .speed, .timeLeft, .connections, .seeds, .peers, .ratio, .uploaded, .uploadSpeed,
+        .size, .progress, .speed, .timeLeft, .connections, .seeds, .peers, .ratio, .uploaded, .uploadSpeed, .availability,
     ]
 }
 
@@ -203,6 +203,8 @@ struct TableSort: Equatable, Sendable {
         case .uploaded: return order(a.uploaded ?? -1, b.uploaded ?? -1)
         case .uploadSpeed: return order(a.uploadSpeed ?? -1, b.uploadSpeed ?? -1)
         case .downloadLimit: return order(a.job.speedLimit ?? .max, b.job.speedLimit ?? .max)
+        case .availability: return order(a.availability ?? -1, b.availability ?? -1)
+        case .uploadLimit: return order(a.uploadLimit ?? .max, b.uploadLimit ?? .max)
         case .tracker: return (a.trackerHost ?? "").localizedStandardCompare(b.trackerHost ?? "")
         case .completedOn: return order(a.job.completedAt ?? .distantFuture, b.job.completedAt ?? .distantFuture)
         }

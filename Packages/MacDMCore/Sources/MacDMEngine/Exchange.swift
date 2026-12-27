@@ -222,6 +222,12 @@ struct Prober: Sendable {
 
 extension ProbeResult {
     var validators: Validators { Validators(etag: etag, lastModified: lastModified) }
+
+    /// Whether the link leads to a web page and not to the file, which had `total` bytes. The name and
+    /// type are those the file is known by.
+    func isPage(insteadOf total: Int64?, name: String, contentType known: String? = nil) -> Bool {
+        WebPage.isPage(contentType: contentType) && WebPage.isExcluded(contentType: known, name: name) && (total == nil || self.total != total)
+    }
 }
 
 /// Reads a small range for comparison with another source or with the part file.

@@ -29,7 +29,7 @@ enum LaunchNotice: Sendable, Equatable {
 actor LiveQueue: QueueFacade {
     private static let log = Logger(subsystem: "local.macdm.app", category: "launch")
 
-    private let stack: CoreStack
+    let stack: CoreStack
     private var notices: [LaunchNotice] = []
 
     init(stack: CoreStack) { self.stack = stack }
@@ -74,15 +74,24 @@ actor LiveQueue: QueueFacade {
         return notices
     }
 
-    /// Stops and checkpoints every download, then writes everything that is still in memory.
+    /// Stops and checkpoints every download, then writes everything that is still in memory. `save` tells
+    /// whether that worked.
     func shutDown() async {
         await controller.shutDown()
+        try? await save()
+    }
+
+    func save() async throws {
+        var problem: (any Error)?
         do { try await stack.settings.flush() } catch {
             Self.log.error("Settings were not saved: \(error, privacy: .private)")
+            problem = error
         }
         do { try await stack.jobs.flush() } catch {
             Self.log.error("The download list was not saved: \(error, privacy: .private)")
+            problem = error
         }
+        if let problem { throw problem }
     }
 
     private func refreshSettings() async {

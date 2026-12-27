@@ -97,7 +97,7 @@ Probe timeout: `settings.connectTimeout` (default 15 s) to first byte.
 | `connectionProxyDictionary` | from settings if a proxy is set, else system default |
 | `httpAdditionalHeaders` | `Accept-Encoding: identity` |
 
-3. `Accept-Encoding: identity` is mandatory on ranged requests. A compressed response would make byte offsets meaningless.
+3. `Accept-Encoding: identity` is mandatory on ranged requests. A compressed response would make byte offsets meaningless. A server that compresses anyway is treated as one without ranges and of unknown size: its `Content-Length`, total, and ranges count compressed bytes, while what is saved, counted, and checked against a checksum is the file after decompression. A file that is itself a `.gz` or `.tgz` (by the name in the response) is saved as it is, even if the server calls its compression a `Content-Encoding`. Any other type labelled that way, such as `.svgz`, is saved decompressed, as browsers do.
 4. Data arrives through `URLSessionDataDelegate.urlSession(_:dataTask:didReceive:)` on a serial `OperationQueue` owned by the connection. `URLSession.bytes` is not used (too slow per byte).
 5. A connection handles one segment at a time. When its segment ends it asks the planner for more work (section 5) and reuses its session.
 6. Idle connections with no work are invalidated with `finishTasksAndInvalidate()`.
@@ -157,7 +157,7 @@ Response validation, before any byte is written:
 
 | Check | On failure |
 |---|---|
-| Status is `206` | `200` means the resource changed or `If-Range` failed: raise `.resourceChanged`. Other codes: section 8. |
+| Status is `206` | `200` means the resource changed or `If-Range` failed: raise `.resourceChanged`; a sign-in page in its place: section 8.5. Other codes: section 8. |
 | `Content-Range` start equals `s.cursor` | `.protocolViolation`; mark source bad for 60 s. |
 | `Content-Range` total equals the job total | `.resourceChanged` for the primary; for a mirror, drop the mirror permanently. |
 | `Content-Encoding` absent or `identity` | `.protocolViolation`. |
@@ -249,7 +249,9 @@ Two token buckets: one global (shared by all jobs), one per job. Either may be a
 
 Per connection: 1, 2, 4, 8, 16, 30, 30... seconds, with plus or minus 20 percent jitter. The sequence resets after the connection has written 1 MiB successfully. A segment that failed is returned to the unassigned pool so another connection can take it.
 
-Stall rule: if no connection has written a byte for `settings.stallTimeout` (default 120 s) and every connection is in back-off, the job fails with `.stalled`. Otherwise the job keeps trying indefinitely.
+Stall rule: if no connection has written a byte for `settings.stallTimeout` (default 120 s) and every connection is in back-off, the job fails with `.stalled`. Otherwise the job keeps trying indefinitely. While the engine waits because a `Retry-After` asked it to, no stall time passes: the count starts when that wait is over. This holds for 5 such waits without a byte in between, so that a server that only ever refuses still ends in `.stalled`.
+
+A source without ranges starts from the first byte on every try, so what a broken response brought is no progress. After 5 responses that ended before the file did, with the back-off above between them, the job fails: with `.protocolViolation` and the message "The server keeps closing the connection before the file is complete.", or with `.stalled` if the last one fell silent instead.
 
 ### 8.3 Re-resolve
 
@@ -259,9 +261,13 @@ Many hosts redirect to a signed URL that expires. When a segment gets `401`, `40
 
 When the original URL itself has expired, the owner pastes a fresh one (`replaceSource`). The engine probes it; it is accepted only if total size matches and validators do not contradict. Progress is kept. On mismatch the call throws `.sourceMismatch` and nothing changes.
 
+The new link then is the job's link: the headers the owner typed and the whole `Referer` go to it, and no longer to the old one (section 10 item 6). Cookies and the sign-in do not move. They belong to the origin (scheme, host, and port; `http` may become `https` on the usual ports) they were given for: a link to another origin is checked without them, and once it is accepted they are deleted from the job and the secret store. A user name and password in the new link are stored as the job's new sign-in.
+
 ### 8.5 Resource changed
 
 If the primary reports a different size or fails `If-Range`, the job fails with `.resourceChanged`. The UI offers "Restart from the beginning", which deletes the part file and sidecar after confirmation.
+
+A website whose session has ended often redirects the link to its sign-in page. A `200` of type HTML, of another size than the file, for a file whose type (or, before the first response of a run, whose name) says that it is no web page, is therefore not a changed file: the source has failed as with `403` (re-resolve once, then `.linkExpired`). The part file and the sidecar stay, and nothing of the page is written.
 
 ---
 
@@ -272,7 +278,7 @@ If the primary reports a different size or fails `If-Range`, the job fails with 
 Every 2 s while a job runs, and on pause, on quit, and before sleep:
 
 1. Under the job lock, copy all segments (`snapshot`).
-2. `fsync(fd)`.
+2. `F_BARRIERFSYNC` on the part file (`fsync` where the file system lacks it): its bytes reach the drive before anything written later. It is not `F_FULLFSYNC`; see spec/02 section 4.1.
 3. Write the resume sidecar atomically with `snapshot` (not the current cursors).
 
 Because every byte below each snapshot cursor was written before the `fsync`, the sidecar never claims bytes that are not durable. Cursors on disk can lag reality by up to 2 s of data, which is re-downloaded after a crash. They can never lead it.
@@ -313,7 +319,7 @@ Jobs on non-ranged sources restart from zero after any interruption. `JobProgres
 3. `Authorization` from the job is sent to the original host only. It is stripped when a redirect changes the host, matching `URLSession` and browser behaviour.
 4. URL user-info (`https://user:pass@host/`) is converted to a Basic `Authorization` header and removed from the URL before any logging or storage. This also holds for the address in a redirect: its user-info is used for requests to exactly that address while the job runs, is not sent to any other, and is not stored.
 5. HTTP authentication challenges are not answered interactively in version 1: a `401` without stored credentials fails the source with `.authenticationRequired`, and the UI offers to enter a user name and password, stored as a secret.
-6. Custom headers from the job are applied last and may override User-Agent and Referer, but never `Range`, `If-Range`, `Accept-Encoding`, or `Host`. They are sent only to the origin (scheme, host, and port; `http` may become `https` on the usual ports) of the link the job was added for and of the mirrors the owner added. A request to any other host, after a redirect or for a stream piece, goes without them, and its `Referer` is reduced to the origin (`https://site.example/`).
+6. Custom headers from the job are applied last and may override User-Agent and Referer, but never `Range`, `If-Range`, `Accept-Encoding`, or `Host`. They are sent only to the origin (scheme, host, and port; `http` may become `https` on the usual ports) of the job's link (the one it was added for, or the new one after "Update link") and of the mirrors the owner added. A request to any other host, after a redirect or for a stream piece, goes without them, and its `Referer` is reduced to the origin (`https://site.example/`).
 7. Server trust: system default evaluation only. No option to ignore certificate errors in version 1.
 
 ---

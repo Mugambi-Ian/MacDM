@@ -1,6 +1,7 @@
 """Self-test: python3 Tools/rangeserver/test_rangeserver.py"""
 
 import base64
+import gzip
 import hashlib
 import http.client
 import json
@@ -194,6 +195,26 @@ class RangeServerTests(unittest.TestCase):
         self.assertEqual(self.get(path + "?status=500")[0].status, 500)
         for bad in ("/static/none", "/static/../secret.txt", "/static/%2e%2e/secret.txt", "/static/%2Fetc/hosts"):
             self.assertEqual(self.get(bad)[0].status, 404, bad)
+
+    def test_compressed_replies(self):
+        path = self.path(size=100000)
+        plain = self.get(path)[1]
+        for extra in ("", "&chunked=1"):
+            response, body = self.get(path + "&gzip=1" + extra, Range="bytes=0-9", Accept_Encoding="identity")
+            self.assertEqual((response.status, response.getheader("Content-Encoding")), (200, "gzip"))
+            self.assertEqual(gzip.decompress(body), plain)
+
+    def test_sign_in_page_and_retry_after(self):
+        path = self.path(size=1000, loginafter=1)
+        self.assertEqual(self.get(path)[0].status, 200)
+        response, _ = self.get(path)
+        self.assertEqual((response.status, response.getheader("Location")), (302, "/login"))
+        response, _ = self.get("/login")
+        self.assertEqual((response.status, response.getheader("Content-Type")), (200, "text/html; charset=utf-8"))
+        path = "/f/another?" + urlencode({"size": 1000, "failfirst": 1, "failstatus": 503, "retryafter": 9})
+        response, _ = self.get(path)
+        self.assertEqual((response.status, response.getheader("Retry-After")), (503, "9"))
+        self.assertEqual(self.get(path)[0].status, 200)
 
     def test_head_errors_and_log(self):
         path = self.path(size=1000)

@@ -7,6 +7,7 @@ struct InspectorGeneralTab: View {
     var body: some View {
         if let row = inspector.row {
             Form {
+                TorrentFilesStatus(model: inspector.app, row: row)
                 header(row)
                 ForEach(inspector.generalSections) { section in
                     Section(section.title) {
@@ -31,11 +32,6 @@ struct InspectorGeneralTab: View {
                     Section("Web Seeds") {
                         ForEach(inspector.webSeeds) { WebSeedLine(seed: $0) }
                     }
-                }
-                Section("Seeding") {
-                    SeedingPicker(title: "Seeding", choice: Binding(
-                        get: { SeedingChoice(row.job.torrent?.seedPolicy) },
-                        set: { inspector.app.update(row.id, .seedPolicy($0.policy)) }))
                 }
             }
             .formStyle(.grouped)

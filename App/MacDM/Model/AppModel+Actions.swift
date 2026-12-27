@@ -11,7 +11,7 @@ struct Removal: Identifiable, Equatable {
 
 /// A small sheet asking for one value.
 struct Prompt: Identifiable, Equatable {
-    enum Kind: Equatable { case updateLink, addMirror, speedLimit, torrentFiles, verify }
+    enum Kind: Equatable { case updateLink, addMirror, speedLimit, torrentFiles, verify, uploadLimit, renameTorrent }
     let id = UUID()
     var kind: Kind
     var ids: [Job.ID]
@@ -113,10 +113,15 @@ extension AppModel {
         case .moveBottom: move(targets, before: nil)
         case .downloadAgain:
             let again = items.filter { $0.status == .completed || $0.status == .failed }.map(\.id)
-            command { await $0.restart(again) }
+            let torrents = items.filter { $0.filesProblem != nil }.map(\.id)
+            command { queue in
+                // Keeps what is still there.
+                for id in torrents { await queue.downloadTorrentAgain(id) }
+                await queue.restart(again.filter { !torrents.contains($0) })
+            }
         case .remove: requestRemove(ids)
         case .removeAndDelete:
-            let completed = items.filter { $0.finalPath != nil }.map(\.id)
+            let completed = items.filter { $0.finalPath != nil || $0.hasTorrentFiles }.map(\.id)
             fileRemoval = Removal(ids: completed, affected: jobs(completed))
         case .verify: prompt = Prompt(kind: .verify, ids: targets)
         case .extract: extract(items.filter(\.isArchive).map(\.id))
@@ -131,7 +136,21 @@ extension AppModel {
         case .chooseFiles: prompt = Prompt(kind: .torrentFiles, ids: targets)
         case .recheck: command { await $0.recheck(targets) }
         case .reannounce: command { await $0.reannounce(targets) }
-        case .connections, .priority, .category: break  // submenus
+        case .forceStart:
+            let torrents = items.filter { $0.options != nil }
+            forceStart(torrents.map(\.id), !torrents.allSatisfy { $0.options?.isForced == true })
+        case .uploadLimit: prompt = Prompt(kind: .uploadLimit, ids: targets)
+        case .superSeeding:
+            let seeds = items.filter { $0.status == .completed && $0.seeding == .on }
+            let isOn = !seeds.allSatisfy { $0.options?.superSeeding == true }
+            changeOptions(seeds.map(\.id)) { $0.superSeeding = isOn }
+        case .setLocation:
+            let torrents = items.filter { $0.options != nil && $0.filesProblem != .missing }.map(\.id)
+            Task { await chooseLocation(torrents) }
+        case .rename: prompt = Prompt(kind: .renameTorrent, ids: targets)
+        case .locate: Task { await locate(targets[0]) }
+        case .stopFileWork: stopFileWork(targets)
+        case .torrentOptions, .connections, .priority, .category: break  // submenus
         }
     }
 
@@ -274,13 +293,21 @@ extension AppModel {
 
     func confirmRemoveAndDelete(_ removal: Removal) async {
         fileRemoval = nil
-        let files = removal.affected.compactMap { $0.finalPath.map { URL(filePath: $0) } }
+        // Others may have put files into a torrent's folder, so the client says what is the torrent's.
+        let torrents = removal.affected.filter { $0.kind == .torrent }
+        let others = removal.affected.filter { $0.kind != .torrent }
+        let files = others.compactMap { $0.finalPath.map { URL(filePath: $0) } }
         let failed = await system.recycle(files)
         let kept = Set(failed.map { $0.path(percentEncoded: false) })
-        let gone = removal.affected.filter { !kept.contains($0.finalPath ?? "") }.map(\.id)
+        let gone = others.filter { !kept.contains($0.finalPath ?? "") }.map(\.id)
         await queue.remove(gone, partFile: .delete)
-        if let first = failed.first {
-            alertMessage = String(localized: "“\(first.lastPathComponent)” could not be moved to the Trash. It is still in your list.")
+        let stayed = torrents.isEmpty ? [] : await queue.removeWithData(torrents.map(\.id))
+        let names = failed.map(\.lastPathComponent) + torrents.filter { stayed.contains($0.id) }.map(\.name)
+        if names.count > 1 {
+            let list = names.prefix(5).map { "“\($0)”" }.joined(separator: "\n") + (names.count > 5 ? "\n…" : "")
+            alertMessage = String(localized: "\(names.count) downloads could not be moved to the Trash. They are still in your list.") + "\n" + list
+        } else if let first = names.first {
+            alertMessage = String(localized: "“\(first)” could not be moved to the Trash. It is still in your list.")
         }
     }
 

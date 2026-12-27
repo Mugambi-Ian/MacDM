@@ -2,7 +2,7 @@ import MacDMModels
 import SwiftUI
 
 enum InspectorTab: String, CaseIterable, Identifiable {
-    case general, trackers, peers, files, pieces, speed
+    case general, trackers, peers, files, pieces, options, speed
 
     var id: String { rawValue }
     static let storageKey = "torrentInspectorTab"
@@ -15,6 +15,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .peers: String(localized: "Peers")
         case .files: String(localized: "Files")
         case .pieces: String(localized: "Pieces")
+        case .options: String(localized: "Options")
         case .speed: String(localized: "Speed")
         }
     }
@@ -102,6 +103,7 @@ struct InspectorContent: View {
         case .peers: InspectorPeersTab(inspector: inspector)
         case .files: InspectorFilesTab(inspector: inspector)
         case .pieces: InspectorPiecesTab(inspector: inspector)
+        case .options: InspectorOptionsTab(inspector: inspector)
         case .speed: InspectorSpeedTab(inspector: inspector)
         }
     }

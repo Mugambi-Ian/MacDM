@@ -22,6 +22,7 @@ struct MacDMCommands: Commands {
                 .keyboardShortcut("v", modifiers: [.command, .shift])
             Button("Open Torrent File…") { inWindow { model.isChoosingTorrent = true } }
                 .keyboardShortcut("o")
+            Button("Create Torrent…") { inWindow { model.showCreateTorrent() } }
             AddFeedButton(model: model.feeds) { openWindow(id: "main") }
             Button("Import from HyperDM…") { inWindow { model.showImportSheet() } }
         }

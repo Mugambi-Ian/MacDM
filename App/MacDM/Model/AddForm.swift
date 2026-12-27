@@ -29,6 +29,7 @@ final class AddForm {
     var category: Category?
     var connections = ConnectionChoice(count: 0)
     var startImmediately = true
+    var addToTop = false
     var referer = ""
     var userAgent = ""
     var headers: [Header] = []
@@ -274,6 +275,11 @@ final class AddForm {
     /// Submits and returns true when nothing is left to tell the owner.
     func submit(_ drafts: [JobDraft], to queue: any QueueFacade) async -> Bool {
         let outcomes = await queue.submit(drafts)
+        if addToTop {
+            let added = outcomes.compactMap(\.addedID)
+            let first = await queue.allJobs().filter { !added.contains($0.id) }.min(by: TableSort.startsBefore)
+            if !added.isEmpty, let first { await queue.move(added, before: first.id) }
+        }
         duplicates = []
         rejection = nil
         var left: [URL] = []

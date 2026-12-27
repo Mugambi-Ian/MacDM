@@ -12,13 +12,17 @@ public struct BlocklistStatus: Sendable, Equatable {
     public var isBusy: Bool
     /// Why the last fetch or load failed. The list before it stays in use.
     public var lastError: BlocklistError?
+    /// The filter is on, but the stored list cannot be read: no peer is let in until that is put right.
+    public var refusesEverybody: Bool
 
-    public init(rangeCount: Int = 0, ignoredLines: Int = 0, updatedAt: Date? = nil, isBusy: Bool = false, lastError: BlocklistError? = nil) {
+    public init(rangeCount: Int = 0, ignoredLines: Int = 0, updatedAt: Date? = nil, isBusy: Bool = false, lastError: BlocklistError? = nil,
+                refusesEverybody: Bool = false) {
         self.rangeCount = rangeCount
         self.ignoredLines = ignoredLines
         self.updatedAt = updatedAt
         self.isBusy = isBusy
         self.lastError = lastError
+        self.refusesEverybody = refusesEverybody
     }
 }
 

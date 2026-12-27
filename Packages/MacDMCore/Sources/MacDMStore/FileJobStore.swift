@@ -213,7 +213,7 @@ public actor FileJobStore: JobStoring {
             }
         }
         try StoreFiles.prepareDataDirectory(paths)
-        try AtomicFile.write(JobsFile.assemble(elements), to: paths.jobsFile, permissions: 0o600)
+        try AtomicFile.write(JobsFile.assemble(elements), to: paths.jobsFile, permissions: 0o600, durability: .drive)
         dirty = false
         pendingWrite?.cancel()
         pendingWrite = nil

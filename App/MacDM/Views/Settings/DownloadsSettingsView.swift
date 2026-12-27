@@ -24,9 +24,7 @@ struct DownloadsSettingsView: View {
             }
             .pickerStyle(.segmented)
             if !model.usesAdaptiveConnections.wrappedValue {
-                Stepper(value: model.fixedConnections, in: SettingsRange.connections) {
-                    LabeledContent("Connections per download") { number(model.settings.defaultConnectionPolicy.maximum) }
-                }
+                NumberField(title: "Connections per download", value: model.fixedConnections, range: SettingsRange.connections)
             }
             LabeledContent("Adaptive start") {
                 HStack {
@@ -40,14 +38,10 @@ struct DownloadsSettingsView: View {
 
     private var queue: some View {
         Section("Queue") {
-            Stepper(value: model.setting(\.maxRunningJobs, in: SettingsRange.runningJobs),
-                    in: SettingsRange.runningJobs) {
-                LabeledContent("Simultaneous downloads") { limit(model.settings.maxRunningJobs) }
-            }
-            Stepper(value: model.setting(\.maxTotalConnections, in: SettingsRange.totalConnections),
-                    in: SettingsRange.totalConnections, step: 8) {
-                LabeledContent("Total connection budget") { limit(model.settings.maxTotalConnections) }
-            }
+            NumberField(title: "Simultaneous downloads", value: model.setting(\.maxRunningJobs), range: SettingsRange.runningJobs,
+                        zero: String(localized: "Unlimited"))
+            NumberField(title: "Total connection budget", value: model.setting(\.maxTotalConnections), range: SettingsRange.totalConnections,
+                        step: 8, zero: String(localized: "Unlimited"))
         }
     }
 
@@ -84,16 +78,10 @@ struct DownloadsSettingsView: View {
 
     private func seconds(_ title: LocalizedStringKey, _ keyPath: WritableKeyPath<Settings, Int> & Sendable,
                          _ range: ClosedRange<Int>) -> some View {
-        Stepper(value: model.setting(keyPath, in: range), in: range, step: 5) {
-            LabeledContent(title) { Text("\(model.settings[keyPath: keyPath]) seconds").monospacedDigit() }
-        }
+        NumberField(title: title, value: model.setting(keyPath), range: range, step: 5, unit: "seconds")
     }
 
     private func number(_ value: Int) -> some View {
         Text(value, format: .number).monospacedDigit()
-    }
-
-    private func limit(_ value: Int) -> some View {
-        Text(value == 0 ? String(localized: "Unlimited") : value.formatted()).monospacedDigit()
     }
 }

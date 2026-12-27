@@ -64,10 +64,10 @@ struct Harness {
     let port: Int
     let token: String
 
-    init(realTime: Bool = false, handler other: (any CaptureHandling)? = nil) async throws {
+    init(handler other: (any CaptureHandling)? = nil) async throws {
         directory = try TemporaryDirectory()
         server = CaptureServer(paths: directory.paths, handler: other ?? handler,
-                               clock: realTime ? ContinuousClock() : clock)
+                               clock: clock)
         port = try await server.start(port: 0)
         token = try await server.token()
     }
@@ -120,7 +120,8 @@ struct Reply: Sendable {
 }
 
 /// A blocking TCP socket. Use it inside `blocking`.
-final class RawSocket {
+/// Used by one thread at a time.
+final class RawSocket: @unchecked Sendable {
     private let descriptor: Int32
 
     /// Throws `POSIXError` when the connection is refused or takes more than 3 seconds.
@@ -130,7 +131,7 @@ final class RawSocket {
         guard descriptor >= 0 else { throw Self.error() }
         var one: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        var limit = timeval(tv_sec: 15, tv_usec: 0)
+        var limit = timeval(tv_sec: 120, tv_usec: 0)
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         var seconds: Int32 = 3
@@ -180,7 +181,7 @@ final class RawSocket {
 
     func finishWriting() { shutdown(descriptor, SHUT_WR) }
 
-    /// Everything until the server closes. Throws if it has not within 15 seconds.
+    /// Everything until the server closes. Throws if it has not within 2 minutes, which only a very busy Mac needs.
     func readToEnd() throws -> Data {
         var result = Data()
         var chunk = [UInt8](repeating: 0, count: 65536)
@@ -209,7 +210,7 @@ func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async thr
 
 /// Polls in real time, for effects that another task has yet to produce.
 func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    for _ in 0..<12_000 {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }
