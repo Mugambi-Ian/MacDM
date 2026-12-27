@@ -82,7 +82,7 @@ Sources: `qbittorrent/qBittorrent`, `src/base/profile_p.cpp`, `src/base/bittorre
 
 - `BT_backup/<id>.fastresume` is libtorrent's dictionary with `qBt-savePath` (the final folder) and `qBt-downloadPath`. `<id>.torrent` holds the `info` dictionary without trackers; without it the file list is not known yet and the hash and trackers make a magnet link.
 - Unfinished files end in `.!qB`.
-- With "SQLite database" as resume data storage the list is in `torrents.db`. It is not read; the sheet says how to change that in qBittorrent.
+- With "SQLite database" as resume data storage the list is in `torrents.db`. It is not read; the sheet says how to change that in qBittorrent. While it is there `BT_backup` is not read either: qBittorrent leaves the old files behind when it changes to the database, and deletes the database when it changes back.
 
 ### 3.4 Deluge
 

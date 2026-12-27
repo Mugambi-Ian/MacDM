@@ -58,8 +58,8 @@ struct QBittorrentReader: AppReading {
     func isPresent() -> Bool { ids?.isEmpty == false || hasDatabase }
 
     func forEach(_ body: (AppEntry) throws -> Void) throws {
-        let ids = ids
-        if ids?.isEmpty != false, hasDatabase { throw OtherAppProblem.database }
+        // It is removed when qBittorrent goes back to files; the files stay, and grow old, when it goes over to it.
+        if hasDatabase { throw OtherAppProblem.database }
         guard let ids else { throw OtherAppProblem.unreadable }
         for id in ids {
             try Task.checkCancellation()

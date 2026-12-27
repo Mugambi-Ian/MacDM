@@ -618,4 +618,12 @@ private let piece = 256 * 1024
             #expect(try FileManager.default.contentsOfDirectory(atPath: path(fixture.media)) == ["disk image.iso.part"])
         }
     }
+
+    @Test func filesFromBeforeQBittorrentUsedItsDatabaseAreNotItsList() async throws {
+        // Changing to the database leaves BT_backup as it was.
+        try single.write(to: fixture.media)
+        try fixture.addQBittorrent(single, Fixture.resume(single, at: fixture.media))
+        try fixture.write(Data("SQLite format 3\0".utf8), Fixture.qBittorrent + "torrents.db")
+        #expect(try await Harness(fixture).only() == OtherAppScan.Found(app: .qBittorrent, problem: .database))
+    }
 }
