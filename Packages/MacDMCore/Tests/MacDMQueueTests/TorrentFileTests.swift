@@ -236,6 +236,8 @@ private func completed(_ number: Int = 1) -> Job {
     // The fake still has the old one.
     h.torrents.end(job.id)
     let check = Task { await h.queue.recheck([job.id]) }
+    // A check that comes after the rename has begun is passed over.
+    await settleTasks()
     let rename = Task { try await h.queue.renameTorrentFile(job.id, 0, to: "new.bin") }
     await settleTasks()
     #expect(h.torrents.state.withLock { $0.rechecked.isEmpty })
