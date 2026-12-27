@@ -34,6 +34,9 @@ struct HashWork {
     /// Files whose two hash sets are being compared.
     var comparing: Set<Hash32> = []
 
+    /// Writes the piece hashes into the stored torrent file.
+    var saving: Task<Void, Never>?
+
     let server = HashServer()
     var queue: [(peer: SourceID, request: HashRequest)] = []
     var isServing = false
@@ -271,7 +274,11 @@ extension TorrentSession {
     /// The stored torrent file gets the piece hashes, once nothing depends on them being compared.
     private func saveLayers() {
         guard hashWork.unconfirmed.isEmpty, let metainfo = content?.metainfo else { return }
-        HashQueue.shared.async { [files = services.files, infoHash] in try? files.saveMetainfo(metainfo.torrentFile(), for: infoHash) }
+        // One after the other, so that an older state never replaces a newer one.
+        hashWork.saving = Task { [files = services.files, infoHash, before = hashWork.saving] in
+            await before?.value
+            await HashQueue.run { try? files.saveMetainfo(metainfo.torrentFile(), for: infoHash) }
+        }
     }
 
     func hashSetsDisagree(_ epoch: Int) {
@@ -332,11 +339,11 @@ extension TorrentSession {
 
     func receivedHashRequest(_ request: HashRequest, from peer: Peer) -> Bool {
         guard identity.v2 != nil else { return true }
-        guard request.isWellFormed, content?.map != nil, hashWork.queue.count(where: { $0.peer == peer.id }) < Self.maximumQueuedHashRequests,
+        guard request.isWellFormed, let map = content?.map, hashWork.queue.count(where: { $0.peer == peer.id }) < Self.maximumQueuedHashRequests,
               hashWork.served[peer.id, default: 0] < hashAllowance
         else { return refuse(request, peer) }
         // Counted before the work is done, because that is what is limited.
-        hashWork.served[peer.id, default: 0] += request.hashCount
+        hashWork.served[peer.id, default: 0] += HashServer.cost(request, map)
         hashWork.queue.append((peer.id, request))
         serveHashes()
         return true

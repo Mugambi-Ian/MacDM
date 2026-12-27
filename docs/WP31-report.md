@@ -1,3 +1,64 @@
 # WP31 report — version 2 and hybrid torrents
 
-In progress: format, builder, reference and session code are in; transfers are being tested.
+## Built
+
+| File | What |
+|---|---|
+| `Merkle.swift` | 32-byte hashes, trees padded with zeros, hash requests and the check of their proofs |
+| `Version2.swift` | `file tree` parser, comparison of the two file lists of a hybrid, piece layers, both info-hashes |
+| `HashExchange.swift` | Whom to ask for which hashes (no clock, no socket); answering such requests |
+| `SessionHashes.swift` | The session's part: piece layers for magnets, proof of wrong blocks, comparing both hash sets, joining the second swarm |
+| `PieceVerifier.swift` | Rewritten: SHA-1, trees, or both |
+| `Tools/bep52/` | Independent reference in Python (standard library only) with its own tests, run by `scripts/test.sh` |
+| `MacDMTestSupport/TorrentsV2.swift` | Builder for version 2 and hybrid torrents, test trees, runner for the reference |
+
+Files are laid out as one stream with made-up padding between them, so storage, picker and spans work as
+before. Padding is never requested or written; version 1 peers that ask for it get zeros.
+`v2Unsupported` is gone. Choices and deviations: `docs/questions/WP31.md`.
+
+## Acceptance cases
+
+| Case | State |
+|---|---|
+| T37 | Pass: one file and several files, own client to own client, test tracker, every root compared |
+| T38 | Pass: scripted version 1-only and version 2-only peers, each in its own swarm; both announced to |
+| T39 | Pass: from a torrent file and from a magnet link, with either kind of peer |
+| T40 | Pass: the block is proven wrong and its sender banned after three; also without anyone who has proofs |
+| T41 | Pass: 700 pieces in one file; also hybrids by either hash, and peers that refuse or lie about hashes |
+| T42 | Pass: 20,000 damaged proofs; also 20,000 damaged file trees and 20,000 hash messages |
+
+Transfer tests are in `Version2TransferTests`, the others in `Version2FormatTests`.
+
+## Checked against what
+
+- **Python reference:** torrent bytes, info-hashes, roots and piece layers for ten layouts in both versions
+  (among them all that the brief names), and tree roots for eleven sizes around block and piece borders.
+  The reference was written by the same author from the same document, so a misreading of BEP 52 could be
+  in both.
+- **First principles:** padding with 32 zero bytes, written out with plain SHA-256.
+- **Own code only:** hash messages, proofs (the test trees are separate code in the test support), the
+  reserved bit, the raise from version 1 to 2, hybrid rules beyond the byte layout.
+
+## Edits in existing files
+
+| File | Edit |
+|---|---|
+| `Metainfo.swift` | Reads and writes version 2 parts; refuses later versions |
+| `Hashes.swift`, `MagnetLink.swift` | Info-hash from either or both; `urn:btmh:` |
+| `PieceGeometry.swift`, `TorrentStorage.swift`, `TorrentContent.swift` | Piece size without padding; zeros for padding when uploading; piece hashes that arrive later |
+| `PiecePicker.swift` | `blocksFailed`: keeps the good blocks of a wrong piece |
+| `PeerMessage.swift` | Messages 21 to 23 and their size limits |
+| `Peer.swift`, `SessionPeers.swift` | Swarm of a connection and an address; the new messages; wrong pieces go to `SessionHashes` |
+| `TorrentSession.swift` | One announcement per info-hash; waiting for piece hashes; second info-hash; stored torrent files are parsed on the hash queue |
+| `TorrentClient.swift` | Finds a torrent by any of its hashes; offers the version 2 bit |
+| `Extensions.swift` | Metadata is also served while piece hashes are missing |
+| `Torrents.swift` (test support) | `ScriptedSeeder` answers for the hash it is asked for, can refuse others and answer hash requests |
+| `FormatTests.swift`, `CodingTests.swift` | Version 2 is accepted now; the new model fields |
+| Models | See `docs/contract-changes.md` |
+
+## Not verified
+
+- No other BitTorrent client and no torrent made by other software has been tried.
+- The metadata that a peer sends (at most 10 MiB) is hashed on the session's queue, as before this package:
+  the answer decides at once whether the peer is struck. Everything else is hashed on the hash queue.
+- The app does not use the torrent client yet (WP28), so nothing was checked by running it.

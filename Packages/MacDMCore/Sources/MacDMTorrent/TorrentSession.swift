@@ -203,7 +203,8 @@ actor TorrentSession: QueueActor {
             if source?.scheme?.lowercased() == "magnet" { return nil }
             throw EngineError.invalidTorrent("The stored torrent file is missing.")
         }
-        let metainfo = try Metainfo(torrentFile: stored, isStored: true)
+        // Checks the piece hashes of a version 2 torrent, which is work for the hash queue.
+        let metainfo = try await Self.offQueue { Result { try Metainfo(torrentFile: stored, isStored: true) } }.get()
         guard metainfo.infoHash.covers(hash) else { throw EngineError.invalidTorrent("The stored torrent file belongs to another torrent.") }
         return metainfo
     }
@@ -1028,6 +1029,7 @@ actor TorrentSession: QueueActor {
                 await save()
             }
             await content.storage.closeFiles()
+            await hashWork.saving?.value
         }
 
         let resume = resumeState()

@@ -167,10 +167,22 @@ actor HashServer {
 
     /// nil: rejected.
     func answer(_ request: HashRequest, _ source: Source) async -> [Hash32]? {
-        for file in source.map.files(root: request.root) where request.fits(height: file.height) {
+        for file in source.map.files(root: request.root) where request.fits(height: file.height) && Self.isServed(request, file) {
             if let hashes = await hashes(request, file, source) { return hashes }
         }
         return nil
+    }
+
+    /// Hashes of blocks, of pieces, and above. Those in between are not required by BEP 52, and one
+    /// request for them could make us read hundreds of pieces.
+    private static func isServed(_ request: HashRequest, _ file: Version2Map.File) -> Bool {
+        request.baseLayer == 0 || request.baseLayer >= file.pieceHeight
+    }
+
+    /// What a request is counted as: the hashes sent, or the blocks read for them, if those are more.
+    static func cost(_ request: HashRequest, _ map: Version2Map) -> Int {
+        guard request.baseLayer == 0, let height = map.files(root: request.root).map(\.pieceHeight).max() else { return request.hashCount }
+        return max(request.hashCount, max(request.length >> height, 1) << height)
     }
 
     private func hashes(_ request: HashRequest, _ file: Version2Map.File, _ source: Source) async -> [Hash32]? {

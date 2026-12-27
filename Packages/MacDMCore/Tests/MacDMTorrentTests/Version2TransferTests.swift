@@ -273,7 +273,9 @@ import Testing
         #expect(await session.banned.map(\.port) == [lying.port])
         let (content, pending) = (await session.content, await session.hashWork.pending)
         #expect(content == nil && pending != nil)
-        #expect(refusing.hashQuestions.count == 3)
+        // Each request once; not again after the rejection.
+        await eventually { refusing.hashQuestions.count >= 3 }
+        #expect(Set(refusing.hashQuestions.map(\.index)) == [0, 512, 1_024] && refusing.hashQuestions.count == 3)
 
         let honest = try await ScriptedSeeder.start(fixture, peerID: "-XX0003-honesthonest", hashes: answer, answer: Self.bytes(fixture))
         await session.addPeers([PeerAddress(host: "127.0.0.1", port: honest.port)!], .tracker)

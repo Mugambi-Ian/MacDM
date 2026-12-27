@@ -417,6 +417,10 @@ private func question(_ request: HashRequest) -> (layer: Int, index: Int, length
                     for proof in [0, file.height - base - 1] {
                         let request = HashRequest(root: file.root, baseLayer: base, index: start << bits, length: 1 << bits, proofLayers: proof)
                         let answer = await server.answer(request, source)
+                        if base > 0, base < file.pieceHeight {
+                            #expect(answer == nil)
+                            continue
+                        }
                         guard let answer else {
                             // Only what needs the blocks of the piece that is missing.
                             #expect(base < file.pieceHeight && file.index == 0 && request.index << base < 16 && (request.index + request.length) << base > 12
@@ -432,6 +436,11 @@ private func question(_ request: HashRequest) -> (layer: Int, index: Int, length
         }
     }
     #expect(answered > 100 && rejected > 0)
+    // Counted by the blocks that have to be read.
+    let root = map.files[0].root
+    #expect(HashServer.cost(HashRequest(root: root, baseLayer: 0, index: 0, length: 2, proofLayers: 0), map) == 4)
+    #expect(HashServer.cost(HashRequest(root: root, baseLayer: 0, index: 0, length: 32, proofLayers: 0), map) == 32)
+    #expect(HashServer.cost(HashRequest(root: root, baseLayer: 2, index: 0, length: 2, proofLayers: 0), map) == 2)
     #expect(await server.answer(HashRequest(root: .zero, baseLayer: 0, index: 0, length: 2, proofLayers: 0), source) == nil)
     #expect(await server.answer(HashRequest(root: map.files[0].root, baseLayer: 0, index: 0, length: 1_024, proofLayers: 0), source) == nil)
     source.layers = [:]
