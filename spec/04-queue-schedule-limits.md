@@ -62,7 +62,7 @@ Adding jobs:
 
 Completion path: engine `.finished` sets `processing`, then `post.run(job)` (spec/09), then `completed` or `failed`.
 
-Failure path: engine `.failed` sets `failed` with `lastError`. Automatic retry of failed jobs: once after 5 minutes for transient job failures (`stalled`), never for fatal ones. The owner can retry any time.
+Failure path: engine `.failed` sets `failed` with `lastError`. Automatic retries (owner, 2026-12-28): a failure that an outage or a busy server explains does not fail the job at once. It becomes `waiting` with the reason `retry`, keeps its `lastError`, and is queued again by itself, up to 15 times in a row: after 5 s, then twice as long each time, and never more than 10 minutes (an hour and a half in all). Such failures are `stalled`, `network` (but not a refused certificate or an unusable address), `protocolViolation`, and the HTTP statuses 408, 425, 429 and 500 to 599. Whatever arrived since the failure before starts the count again, and so does the owner's Resume, which tries at once. Pause puts the retry off. After the 15th the job is `failed` as for a fatal failure, which is never retried. The count is kept in memory only: after a relaunch a job that waited for a retry is queued. The owner can retry any time.
 
 Launch: after loading jobs (spec/02 section 4.2), run the algorithm once. Jobs that were running at quit are `queued` and therefore resume automatically; jobs the owner paused stay paused.
 

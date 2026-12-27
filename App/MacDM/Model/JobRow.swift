@@ -72,6 +72,10 @@ struct JobRow: Identifiable, Equatable, Sendable {
                 resumesAt.map { String(localized: "Waiting for the schedule, which starts \(Self.time($0))") }
                     ?? String(localized: "Waiting for the schedule")
             case .network: String(localized: "Waiting for a network connection")
+            case .retry:
+                [job.lastError?.message, activity.retry.map {
+                    String(localized: "Trying again at \(Self.time($0.date)), attempt \($0.attempt) of \($0.limit).")
+                } ?? String(localized: "Trying again soon.")].compactMap(\.self).joined(separator: " ")
             case .disk: String(localized: "Waiting for the disk, which is full or can’t be written to")
             case .volumeUnavailable:
                 Self.volume(job.destinationDirectory).map { String(localized: "Waiting for the disk “\($0)” to be connected") }

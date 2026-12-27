@@ -107,37 +107,16 @@ import Testing
     #expect(job.receivedBytes == 200)
 }
 
-@Test func failureIsRecordedAndStalledIsRetriedOnce() async throws {
-    let h = try await Harness.started()
-    let id = await h.add(1)[0]
-    await h.expectActive([id])
-
-    await h.engine.end(id, with: .failed(.stalled, nil))
-    await eventually { await h.status(id) == .failed }
-    #expect(await h.job(id)?.lastError?.code == "stalled")
-
-    // The summary's cooldown, started by the add, and the retry.
-    await eventually { h.clock.sleeperCount == 2 }
-    await h.clock.advance(by: .seconds(299))
-    #expect(await h.status(id) == .failed)
-    await h.clock.advance(by: .seconds(1))
-    await h.expectActive([id])
-
-    await h.engine.end(id, with: .failed(.stalled, nil))
-    await eventually { await h.status(id) == .failed }
-    await h.clock.advance(by: .seconds(600))
-    await settleTasks()
-    #expect(await h.status(id) == .failed)
-    #expect(await h.engine.startedIDs.count == 2)
-}
-
 @Test func fatalFailureIsNotRetriedAndPauseCancelsAPendingRetry() async throws {
     let h = try await Harness.started()
     let ids = await h.add(2)
     await h.expectActive(ids)
     await h.engine.end(ids[0], with: .failed(.resourceChanged, nil))
     await h.engine.end(ids[1], with: .failed(.stalled, nil))
-    await eventually { await h.jobs(in: .failed).count == 2 }
+    await eventually { await h.status(ids[0]) == .failed }
+    await eventually { await h.status(ids[1]) == .waiting }
+    #expect(await h.job(ids[0])?.lastError?.code == "resourceChanged")
+    #expect(await h.job(ids[1])?.lastError?.code == "stalled")
 
     await h.queue.pause(ids)
     #expect(await h.status(ids[0]) == .failed)

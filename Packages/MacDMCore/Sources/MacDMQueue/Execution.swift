@@ -55,8 +55,18 @@ final class Run {
     }
 }
 
+/// The automatic retries of a failure that may pass (spec/04 section 2).
+enum RetryPlan {
+    static let maximum = 15
+
+    /// Before the retry with this number, counted from 1: 5 s, then twice as long each time, and
+    /// never more than 10 minutes. All 15 take an hour and a half.
+    static func delay(before attempt: Int) -> Duration {
+        .seconds(min(600, 5 << min(max(attempt - 1, 0), 7)))
+    }
+}
+
 extension QueueController {
-    static var automaticRetryDelay: Duration { .seconds(300) }
     private static var maximumWarnings: Int { 50 }
 
     // MARK: Starting and stopping
@@ -351,7 +361,7 @@ extension QueueController {
                 if run.backend == .torrent { $0.finalPath = finished.partPath }
             }
             if jobs[id]?.status == .running { setStatus(id, .processing) }
-            automaticallyRetried.remove(id)
+            forgetRetries(id)
             reschedule()
         case .failed(let error, let state):
             finish(run)
@@ -361,8 +371,12 @@ extension QueueController {
                 wait(id, because: reason)
                 return
             }
+            if error.isTransient, jobs[id]?.status == .running, let attempt = nextRetry(id) {
+                waitToRetry(id, after: error, attempt: attempt)
+                return
+            }
+            forgetRetries(id)
             fail(id, error.jobError())
-            if error.isTransient { scheduleRetry(id) }
         case .metadata(let state):
             takeTorrentState(state, for: id)
         }
@@ -546,23 +560,45 @@ extension QueueController {
         reschedule()
     }
 
-    /// One automatic retry, 5 minutes later, for a transient failure. The count is kept in memory only:
-    /// after a relaunch the job is simply `failed`, and the owner's Retry allows one more.
-    private func scheduleRetry(_ id: Job.ID) {
-        guard jobs[id]?.status == .failed, !automaticallyRetried.contains(id) else { return }
-        automaticallyRetried.insert(id)
+    /// The number of the retry that follows this failure, or nil when there have been enough. What
+    /// arrived since the failure before shows that the server answers again, so the count starts
+    /// anew: it is of failures in a row. It is kept in memory only: after a relaunch a download that
+    /// waited to be tried again is simply queued.
+    private func nextRetry(_ id: Job.ID) -> Int? {
+        let received = jobs[id]?.receivedBytes ?? 0
+        if let mark = retryMarks[id], received > mark { retryCounts[id] = nil }
+        retryMarks[id] = received
+        let attempt = (retryCounts[id] ?? 0) + 1
+        guard attempt <= RetryPlan.maximum else { return nil }
+        retryCounts[id] = attempt
+        return attempt
+    }
+
+    /// The job waits, with the reason it failed for, and is queued again when the time has come.
+    private func waitToRetry(_ id: Job.ID, after error: EngineError, attempt: Int) {
+        let delay = RetryPlan.delay(before: attempt)
+        let note = RetryNote(attempt: attempt, limit: RetryPlan.maximum,
+                             date: Date.now.addingTimeInterval(Double(delay.components.seconds)).roundedToMilliseconds)
+        change(id) { $0.lastError = error.jobError() }
+        retries.removeValue(forKey: id)?.cancel()
+        engineHolds[id] = .retry
+        retryNotes[id] = note
+        setStatus(id, .waiting)
+        setActivity(id, JobActivity(waitReason: .retry, retry: note))
         retries[id] = Task { [clock] in
-            do { try await clock.sleep(for: Self.automaticRetryDelay) } catch { return }
+            do { try await clock.sleep(for: delay) } catch { return }
             self.retry(id)
         }
+        reschedule()
     }
 
     private func retry(_ id: Job.ID) {
         guard !Task.isCancelled, !isShutDown else { return }
         retries[id] = nil
-        guard jobs[id]?.status == .failed else { return }
+        guard jobs[id]?.status == .waiting, engineHolds[id] == .retry else { return }
+        engineHolds[id] = nil
+        retryNotes[id] = nil
         change(id) { $0.lastError = nil }
-        setStatus(id, .queued)
         reschedule()
     }
 }

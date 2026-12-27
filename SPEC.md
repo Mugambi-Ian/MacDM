@@ -34,6 +34,7 @@ These were chosen by the owner and are not open for agents to change.
 | D18 | Onboarding | A welcome window on the first launch: download folder, import from HyperDM and from the profiles of Chrome, Chromium, Brave, Edge, Arc and Vivaldi, and the steps for the browser extension (owner, 2026-12-27). Every step can be passed over; it comes once and can be opened again. A browser's files are only read, and only its profile names, download lists and list of extensions. See [spec/14-onboarding.md](spec/14-onboarding.md). |
 | D19 | List and tree | The main table can show the downloads under the folders they are saved in (owner, 2026-12-27). spec/05 section 3.2. |
 | D20 | Deleted | A completed download whose file is gone is "Deleted" and is shown only in its own list (owner, 2026-12-27). Derived by the app from the disk, not stored by the queue. spec/05 section 3.3. |
+| D21 | Automatic retries | A download that fails because of an outage is tried again by itself, up to 15 times with growing waits (owner, 2026-12-28). spec/04 section 2. |
 
 ### Undecided (do not build)
 

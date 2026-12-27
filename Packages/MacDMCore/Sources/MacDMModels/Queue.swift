@@ -12,8 +12,22 @@ public enum QueueEvent: Sendable, Equatable {
 }
 
 /// Why a job waits, or what it is doing while `processing`. Drives the table's secondary line.
+/// The automatic retry a download waits for (spec/04 section 2).
+public struct RetryNote: Sendable, Equatable {
+    /// Counts from 1.
+    public var attempt: Int
+    public var limit: Int
+    public var date: Date
+
+    public init(attempt: Int, limit: Int, date: Date) {
+        (self.attempt, self.limit, self.date) = (attempt, limit, date)
+    }
+}
+
 public struct JobActivity: Sendable, Equatable {
     public var waitReason: WaitReason?
+    /// With `waitReason == .retry`.
+    public var retry: RetryNote?
     public var stage: PostStage?
     /// 0...1 within the stage.
     public var stageFraction: Double?
@@ -21,8 +35,9 @@ public struct JobActivity: Sendable, Equatable {
     public var torrent: TorrentActivity?
 
     public init(waitReason: WaitReason? = nil, stage: PostStage? = nil, stageFraction: Double? = nil,
-                torrent: TorrentActivity? = nil) {
+                torrent: TorrentActivity? = nil, retry: RetryNote? = nil) {
         self.waitReason = waitReason
+        self.retry = retry
         self.stage = stage
         self.stageFraction = stageFraction
         self.torrent = torrent

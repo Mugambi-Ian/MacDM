@@ -57,7 +57,11 @@ public actor QueueController: DraftAccepting, JobInserting {
     var activities: [Job.ID: JobActivity] = [:]
     var latestProgress: [Job.ID: JobProgress] = [:]
     var retries: [Job.ID: Task<Void, Never>] = [:]
-    var automaticallyRetried: Set<Job.ID> = []
+    /// Failures in a row that were tried again, and what had arrived at the last of them.
+    var retryCounts: [Job.ID: Int] = [:]
+    var retryMarks: [Job.ID: Int64] = [:]
+    /// Of the retries that are waited for now.
+    var retryNotes: [Job.ID: RetryNote] = [:]
 
     /// Completed torrents that are seeding now.
     var seeds: [Job.ID: Seed] = [:]
@@ -350,7 +354,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     func drop(_ job: Job, deletePartFile: Bool) -> Task<Void, Never> {
         if !deletePartFile { rememberMetainfo(of: job) }
         forget(job.id)
-        automaticallyRetried.remove(job.id)
+        forgetRetries(job.id)
         activities[job.id] = nil
         latestProgress[job.id] = nil
         jobs[job.id] = nil
@@ -368,7 +372,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         for id in ids {
             guard let job = jobs[id], job.status != .processing else { continue }
             forget(id)
-            automaticallyRetried.remove(id)
+            forgetRetries(id)
             latestProgress[id] = nil
             // Before the status change, so that the new run waits for the old one.
             discarding.append(discard(job, deletePartFile: true))
@@ -487,7 +491,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         switch job.status {
         case .paused, .failed:
             forget(id)
-            automaticallyRetried.remove(id)
+            forgetRetries(id)
             change(id) {
                 $0.lastError = nil
                 // What comes down next has not been checked.
@@ -495,6 +499,12 @@ public actor QueueController: DraftAccepting, JobInserting {
             }
             setStatus(id, .queued)
         case .waiting where engineHolds[id] != nil:
+            if engineHolds[id] == .retry {
+                // The owner does not wait for the retry: it is tried now, and counted from the start.
+                forget(id)
+                forgetRetries(id)
+                change(id) { $0.lastError = nil }
+            }
             engineHolds[id] = nil
             setStatus(id, .queued)
         case .queued, .running, .waiting, .processing, .completed:
@@ -507,6 +517,13 @@ public actor QueueController: DraftAccepting, JobInserting {
         startedNow.remove(id)
         engineHolds[id] = nil
         retries.removeValue(forKey: id)?.cancel()
+        retryNotes[id] = nil
+    }
+
+    /// The next failure is the first again.
+    func forgetRetries(_ id: Job.ID) {
+        retryCounts[id] = nil
+        retryMarks[id] = nil
     }
 
     /// Waits for writes and engine settings that are still on their way.

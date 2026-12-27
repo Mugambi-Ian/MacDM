@@ -166,6 +166,7 @@ struct ProgressCell: View {
         case .completed: status(String(localized: "Completed"))
         case .failed: Text("Failed").foregroundStyle(.red).lineLimit(1)
         case .queued: status(String(localized: "Queued"))
+        case .waiting where row.activity.waitReason == .retry: status(String(localized: "Retrying"))
         case .waiting: status(String(localized: "Waiting"))
         case .paused where row.received == 0: status(String(localized: "Paused"))
         case .paused: bar(row.fraction, label: String(localized: "Paused"), word: String(localized: "Paused")).tint(.secondary)

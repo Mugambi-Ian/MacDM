@@ -536,8 +536,21 @@ public enum EngineError: Error, Sendable, Equatable {
     /// The detail of the violation that has a message of its own.
     package static let brokenOff = "the server closes the connection before the end of the file"
 
-    /// The queue retries such a failure once, after 5 minutes (spec/04 section 2).
-    public var isTransient: Bool { self == .stalled }
+    /// What an outage or a busy server explains, so that it may pass by itself. The queue tries such
+    /// a download again (spec/04 section 2). A certificate that is refused or an address that cannot
+    /// be used does not pass.
+    public var isTransient: Bool {
+        switch self {
+        case .stalled, .protocolViolation: true
+        case .httpStatus(let status, _): status == 408 || status == 425 || status == 429 || (500...599).contains(status)
+        case .network(let code, _): !Self.lastingNetworkCodes.contains(code)
+        default: false
+        }
+    }
+
+    /// `URLError.Code` raw values: a bad or unsupported address, App Transport Security, and what is
+    /// wrong with a certificate.
+    private static let lastingNetworkCodes: Set<Int> = [-1000, -1002, -1022, -1201, -1202, -1203, -1204, -1205, -1206]
 
     /// Wording from spec/05 section 13 and spec/08 section 7.
     public func message(volumeName: String? = nil) -> String {
@@ -557,7 +570,7 @@ public enum EngineError: Error, Sendable, Equatable {
         case .tooManyRedirects: "The link redirects too many times."
         case .allSourcesDead: "None of the links for this download work any more."
         case .network: "The connection to the server failed."
-        case .stalled: "No data received for 2 minutes. MacDM will try again."
+        case .stalled: "No data received for 2 minutes."
         case .resumeDataInvalid: "The saved progress can't be used. Download the file again from the beginning?"
         case .sourceMismatch: "The new link points to a different file (size or version does not match)."
         case .invalidURL: "This is not a valid web link."

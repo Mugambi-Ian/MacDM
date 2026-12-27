@@ -61,7 +61,7 @@ extension QueueController {
             let reason = holdReason(job.id) ?? blockReason(for: job, startedByOwner: startedNow.contains(job.id))
             if let reason {
                 if job.status == .queued { setStatus(job.id, .waiting) }
-                setActivity(job.id, JobActivity(waitReason: reason))
+                setActivity(job.id, JobActivity(waitReason: reason, retry: reason == .retry ? retryNotes[job.id] : nil))
             } else if job.status == .waiting {
                 setStatus(job.id, .queued)
             }

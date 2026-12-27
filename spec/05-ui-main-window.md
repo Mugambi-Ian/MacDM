@@ -108,6 +108,7 @@ Rules:
 - Row height: standard; `compactRows` setting switches `.controlSize(.small)` and hides the secondary line unless there is an error.
 - Progress bar tint: accent while running, secondary while paused, green is not used (completed rows show text only), red text for failed.
 - Numbers use monospaced digits so columns do not jitter.
+- A download that waits to be tried again by itself (spec/04 section 2) says "Retrying" in Progress, and under its name why it failed and when it is tried again: "The connection to the server failed. Trying again at 23:41, attempt 3 of 15." It is among the queued downloads, not the failed ones, and no notification is sent for it.
 - Empty states (`ContentUnavailableView`): All — "No Downloads" with "Paste a link, drag one here, or click +"; Failed — "Nothing Failed"; search with no match — the standard search empty state.
 - Search (`.searchable`, toolbar placement) filters by name, host, and URL substring, case and diacritic insensitive. Command-F focuses it.
 - Double-click: completed job opens the file; any other job opens the details popover.
@@ -348,7 +349,7 @@ Standard App, Edit, View, Window, Help menus are kept. Added:
 | `linkExpired` | "This link has expired. Get a new link from the website and choose Update Link." |
 | `authenticationRequired` | "The server needs a user name and password." |
 | `protocolViolation`, when the server breaks off every time | "The server keeps closing the connection before the file is complete." |
-| `stalled` | "No data received for 2 minutes. MacDM will try again." |
+| `stalled` | "No data received for 2 minutes." |
 | `sourceMismatch` | "The new link points to a different file (size or version does not match)." |
 | `checksumMismatch` | "The file does not match the SHA-256 you provided." |
 

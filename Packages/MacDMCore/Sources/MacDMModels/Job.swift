@@ -198,13 +198,15 @@ public enum WaitReason: String, Sendable, CaseIterable {
     case volumeUnavailable
     /// A personal hotspot or cellular connection.
     case expensiveNetwork
+    /// It failed in a way that may pass, and is tried again by itself (`RetryNote`).
+    case retry
 
     /// Whether "Start Anyway" (`startNow`) can overrule it: these are the owner's own rules. Nothing
     /// starts without a network or a disk.
     public var canBeOverruled: Bool {
         switch self {
         case .schedule, .constrainedNetwork, .expensiveNetwork: true
-        case .network, .disk, .volumeUnavailable, .archiveSet: false
+        case .network, .disk, .volumeUnavailable, .archiveSet, .retry: false
         }
     }
 }
