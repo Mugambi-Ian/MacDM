@@ -30,12 +30,12 @@ final class ServiceProvider: NSObject {
     }
 
     /// Selected links and the links spelled out in selected text, without repeats. Both are untrusted
-    /// and bounded; only web links come out.
+    /// and bounded; only web links and magnet links come out.
     static func urls(objects: [URL], text: String?) -> [URL] {
         let linked = objects.prefix(LinkInput.maximumLinks).filter {
-            $0.isWebURL && $0.absoluteString.utf8.count <= MacDMLink.maximumValueBytes
+            LinkInput.isLink($0) && $0.absoluteString.utf8.count <= MacDMLink.maximumValueBytes
         }
-        let written = text.map { String($0.prefix(LinkInput.maximumFileBytes)) }.map(URLExtraction.urls) ?? []
+        let written = text.map { String($0.prefix(LinkInput.maximumFileBytes)) }.map(URLExtraction.links) ?? []
         return LinkInput.unique(linked + written.filter { $0.absoluteString.utf8.count <= MacDMLink.maximumValueBytes })
     }
 }

@@ -11,6 +11,18 @@ enum Format {
         return String(localized: "\(bytes(Int64(min(bytesPerSecond, 1e15))))/s")
     }
 
+    static func ratio(_ value: Double?) -> String {
+        guard let value, value.isFinite, value >= 0 else { return none }
+        return value.formatted(.number.precision(.fractionLength(2)))
+    }
+
+    /// Connected of known.
+    static func peers(_ torrent: TorrentActivity?) -> String {
+        guard let torrent else { return none }
+        guard torrent.peersKnown > torrent.peersConnected else { return torrent.peersConnected.formatted() }
+        return String(localized: "\(torrent.peersConnected) of \(torrent.peersKnown)")
+    }
+
     static func size(_ row: JobRow) -> String {
         if row.isRunning, let total = row.total {
             return String(localized: "\(bytes(row.received)) of \(bytes(total))")

@@ -32,6 +32,8 @@ public struct JobDraft: Sendable, Equatable {
     public var origin: JobOrigin
     public var media: MediaSelection?
     public var postActions: PostActionOverride?
+    /// From `TorrentPreview.state`, with the owner's choice of files. nil: the queue asks the torrent client.
+    public var torrent: TorrentState?
 
     public init(url: URL, origin: JobOrigin, mirrors: [URL] = [], resolvedURL: URL? = nil, kind: JobKind? = nil,
                 name: String? = nil, explicitName: Bool = false, expectedSize: Int64? = nil, mimeType: String? = nil,
@@ -39,7 +41,8 @@ public struct JobDraft: Sendable, Equatable {
                 request: RequestContext = RequestContext(), secrets: JobSecrets = JobSecrets(),
                 connectionPolicy: ConnectionPolicy? = nil, speedLimit: Int64? = nil, expectedSHA256: String? = nil,
                 priority: Int = 0, startPaused: Bool = false, allowDuplicate: Bool = false,
-                media: MediaSelection? = nil, postActions: PostActionOverride? = nil) {
+                media: MediaSelection? = nil, postActions: PostActionOverride? = nil,
+                torrent: TorrentState? = nil) {
         self.url = url
         self.origin = origin
         self.mirrors = mirrors
@@ -61,13 +64,14 @@ public struct JobDraft: Sendable, Equatable {
         self.allowDuplicate = allowDuplicate
         self.media = media
         self.postActions = postActions
+        self.torrent = torrent
     }
 }
 
 /// The result of submitting one draft.
 public enum AddOutcome: Sendable, Equatable {
     case added(Job.ID)
-    /// An unfinished job has the same primary URL. The UI selects it.
+    /// An unfinished job has the same primary URL, or any job is the same torrent. The UI selects it.
     case duplicate(existing: Job.ID)
     /// A completed job has the same URL. The UI asks "Download again?" and resubmits with `allowDuplicate`.
     case duplicateCompleted(existing: Job.ID)
@@ -94,6 +98,11 @@ public enum JobEdit: Sendable, Equatable {
     case secrets(JobSecrets)
     case media(MediaSelection)
     case postActions(PostActionOverride?)
+    /// Which files of a torrent are wanted, and their priorities: `TorrentState.files`, same order.
+    /// Ignored once the download is complete, or when nothing is wanted.
+    case torrentFiles([TorrentFile])
+    /// nil: back to the default from settings.
+    case seedPolicy(SeedPolicy?)
 }
 
 public enum PartFileDisposition: String, Sendable { case keep, delete }

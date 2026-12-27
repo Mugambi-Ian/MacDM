@@ -1,5 +1,6 @@
 import Foundation
 import MacDMModels
+import MacDMTorrent
 
 /// The queue as the app sees it: the public interface of `QueueController`, plus `probe`, which the
 /// Add sheet needs and which the adapter forwards to the engine.
@@ -31,9 +32,41 @@ protocol QueueFacade: Sendable {
     func probe(_ request: JobRequest) async throws -> ProbeResult
     /// A browser takes a download back: false when it stays because it has begun.
     func withdraw(_ id: Job.ID) async -> Bool
+
+    // MARK: Torrents
+
+    /// What the Add sheet shows. A web address is fetched; a magnet link has no files yet.
+    func inspectTorrent(_ draft: JobDraft) async throws -> TorrentPreview
+    /// Asks peers for the files of a magnet link. Cancelling the task stops it.
+    func fetchMetadata(_ preview: TorrentPreview) async throws -> TorrentPreview
+    /// The sheet was closed without adding this torrent.
+    func forgetPreview(_ infoHash: String) async
+    func setSeeding(_ ids: [Job.ID], active: Bool) async
+    func recheck(_ ids: [Job.ID]) async
+    func reannounce(_ ids: [Job.ID]) async
+    func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
+    /// nil without a torrent client.
+    func portForwarding() async -> PortForwardingStatus?
+
+    // MARK: After the download
+
+    /// "Keep Anyway" after a checksum mismatch.
+    func keepAnyway(_ id: Job.ID) async
+    /// "Extract" on a completed archive.
+    func extract(_ id: Job.ID) async -> AsyncStream<PostEvent>
 }
 
 extension QueueFacade {
     func takeLaunchNotices() async -> [LaunchNotice] { [] }
     func withdraw(_ id: Job.ID) async -> Bool { false }
+    func inspectTorrent(_ draft: JobDraft) async throws -> TorrentPreview { throw EngineError.invalidTorrent("sample data") }
+    func fetchMetadata(_ preview: TorrentPreview) async throws -> TorrentPreview { throw EngineError.metadataTimeout }
+    func forgetPreview(_ infoHash: String) async {}
+    func setSeeding(_ ids: [Job.ID], active: Bool) async {}
+    func recheck(_ ids: [Job.ID]) async {}
+    func reannounce(_ ids: [Job.ID]) async {}
+    func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { nil }
+    func portForwarding() async -> PortForwardingStatus? { nil }
+    func keepAnyway(_ id: Job.ID) async {}
+    func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> { AsyncStream { $0.finish() } }
 }

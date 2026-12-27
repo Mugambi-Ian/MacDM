@@ -312,14 +312,11 @@ func theNameTakesTheContainerOfTheFinishedFile(name: String, part: String, expec
     #expect(await h.job(id)?.name == "odd.mp4")
 }
 
-@Test func torrentJobsFailCleanlyUntilTheyAreWired() async throws {
+@Test func torrentsAreRefusedWithoutATorrentClient() async throws {
     let h = try await Harness.started()
     var torrent = draft("t.torrent")
     torrent.kind = .torrent
-    let id = await h.queue.add([torrent])[0]
-    await eventually { await h.status(id) == .failed }
-    #expect(await h.job(id)?.lastError?.code == "torrentNotWired")
-    #expect(await h.job(id)?.media == nil)
+    #expect(await h.queue.submit([torrent]).map(\.isRejected) == [true])
     #expect(h.media.state.withLock { $0.started.isEmpty })
     #expect(await h.engine.startedIDs.isEmpty)
 }

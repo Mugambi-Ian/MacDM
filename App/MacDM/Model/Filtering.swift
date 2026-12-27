@@ -2,12 +2,14 @@ import Foundation
 import MacDMModels
 
 enum SidebarItem: Hashable, Sendable {
-    case all, active, queued, completed, failed
+    case all, active, queued, completed, failed, torrents, seeding
     case category(Category)
+    /// Shows the torrent search instead of downloads.
+    case search
     /// Shows the feed's items instead of downloads.
     case feed(Feed.ID)
 
-    static let library: [SidebarItem] = [.all, .active, .queued, .completed, .failed]
+    static let library: [SidebarItem] = [.all, .active, .queued, .completed, .failed, .torrents, .seeding]
 
     func contains(_ job: Job) -> Bool {
         switch self {
@@ -16,10 +18,15 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: job.status == .queued || job.status == .waiting || job.status == .paused
         case .completed: job.status == .completed
         case .failed: job.status == .failed
+        case .torrents: job.kind == .torrent
+        case .seeding: job.isSeeding
         case .category(let category): job.category == category
-        case .feed: false
+        case .search, .feed: false
         }
     }
+
+    /// The table of downloads is on screen.
+    var showsDownloads: Bool { self != .search && feedID == nil }
 
     var feedID: Feed.ID? { if case .feed(let id) = self { id } else { nil } }
 
@@ -30,7 +37,10 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: "queued"
         case .completed: "completed"
         case .failed: "failed"
+        case .torrents: "torrents"
+        case .seeding: "seeding"
         case .category(let category): "category.\(category.rawValue)"
+        case .search: "search"
         case .feed(let id): "feed.\(id.uuidString)"
         }
     }
@@ -38,6 +48,8 @@ enum SidebarItem: Hashable, Sendable {
     init?(rawValue: String) {
         if let match = Self.library.first(where: { $0.rawValue == rawValue }) {
             self = match
+        } else if rawValue == "search" {
+            self = .search
         } else if rawValue.hasPrefix("category."), let category = Category(rawValue: String(rawValue.dropFirst(9))) {
             self = .category(category)
         } else if rawValue.hasPrefix("feed."), let id = UUID(uuidString: String(rawValue.dropFirst(5))) {
@@ -54,7 +66,10 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: String(localized: "Queued")
         case .completed: String(localized: "Completed")
         case .failed: String(localized: "Failed")
+        case .torrents: String(localized: "Torrents")
+        case .seeding: String(localized: "Seeding")
         case .category(let category): category.title
+        case .search: String(localized: "Search")
         case .feed: String(localized: "Feed")
         }
     }
@@ -66,7 +81,10 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: "clock"
         case .completed: "checkmark.circle"
         case .failed: "exclamationmark.triangle"
+        case .torrents: "point.3.connected.trianglepath.dotted"
+        case .seeding: "arrow.up.circle"
         case .category(let category): category.symbol
+        case .search: "magnifyingglass"
         case .feed: "dot.radiowaves.up.forward"
         }
     }
@@ -100,9 +118,13 @@ extension Category {
 
 enum SortColumn: String, CaseIterable, Sendable {
     case name, size, progress, speed, timeLeft, connections, added, category, host, priority
+    case seeds, peers, ratio, uploaded, uploadSpeed
 
     /// Changes while a download runs, so the order is refreshed periodically.
-    var isVolatile: Bool { [.size, .progress, .speed, .timeLeft, .connections].contains(self) }
+    var isVolatile: Bool { Self.volatile.contains(self) }
+    private static let volatile: Set<SortColumn> = [
+        .size, .progress, .speed, .timeLeft, .connections, .seeds, .peers, .ratio, .uploaded, .uploadSpeed,
+    ]
 }
 
 struct TableSort: Equatable, Sendable {
@@ -158,6 +180,11 @@ struct TableSort: Equatable, Sendable {
         case .category: return a.job.category.title.localizedStandardCompare(b.job.category.title)
         case .host: return (a.job.host ?? "").localizedStandardCompare(b.job.host ?? "")
         case .priority: return order(a.job.priority, b.job.priority)
+        case .seeds: return order(a.torrent?.seedsConnected ?? -1, b.torrent?.seedsConnected ?? -1)
+        case .peers: return order(a.torrent?.peersConnected ?? -1, b.torrent?.peersConnected ?? -1)
+        case .ratio: return order(a.ratio ?? -1, b.ratio ?? -1)
+        case .uploaded: return order(a.uploaded ?? -1, b.uploaded ?? -1)
+        case .uploadSpeed: return order(a.uploadSpeed ?? -1, b.uploadSpeed ?? -1)
         }
     }
 }

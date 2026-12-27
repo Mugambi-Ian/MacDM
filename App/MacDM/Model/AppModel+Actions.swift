@@ -11,7 +11,7 @@ struct Removal: Identifiable, Equatable {
 
 /// A small sheet asking for one value.
 struct Prompt: Identifiable, Equatable {
-    enum Kind: Equatable { case updateLink, addMirror, speedLimit }
+    enum Kind: Equatable { case updateLink, addMirror, speedLimit, torrentFiles, verify }
     let id = UUID()
     var kind: Kind
     var ids: [Job.ID]
@@ -46,7 +46,7 @@ extension AppModel {
     }
 
     func addFromClipboard() {
-        showAddSheet(urls: URLExtraction.urls(in: system.pasteboardText() ?? ""), origin: .clipboard)
+        showAddSheet(urls: URLExtraction.links(in: system.pasteboardText() ?? ""), origin: .clipboard)
     }
 
     /// Drop, paste, Dock. `immediately` is the Option key.
@@ -95,7 +95,7 @@ extension AppModel {
             command { await $0.resume(failed) }
         case .getInfo: showDetails(targets[0])
         case .copyLink:
-            copy(jobs(targets).compactMap { $0.primaryURL?.absoluteString }.joined(separator: "\n"))
+            copy(jobs(targets).compactMap { $0.magnetLink ?? $0.primaryURL?.absoluteString }.joined(separator: "\n"))
         case .copyPath:
             copy(files.map { $0.path(percentEncoded: false) }.joined(separator: "\n"))
         case .updateLink: prompt = Prompt(kind: .updateLink, ids: targets)
@@ -110,8 +110,43 @@ extension AppModel {
         case .removeAndDelete:
             let completed = items.filter { $0.finalPath != nil }.map(\.id)
             fileRemoval = Removal(ids: completed, affected: jobs(completed))
-        case .connections, .priority, .category, .verify, .extract: break  // submenus and M3
+        case .verify: prompt = Prompt(kind: .verify, ids: targets)
+        case .extract: extract(items.filter(\.isArchive).map(\.id))
+        case .keepAnyway:
+            let kept = items.filter(\.isChecksumMismatch).map(\.id)
+            command { queue in for id in kept { await queue.keepAnyway(id) } }
+        case .startSeeding, .stopSeeding:
+            let torrents = items.filter { $0.seeding != nil }.map(\.id)
+            command { await $0.setSeeding(torrents, active: action == .startSeeding) }
+        case .copyMagnet: copy(jobs(targets).compactMap(\.magnetLink).joined(separator: "\n"))
+        case .copyInfoHash: copy(jobs(targets).compactMap(\.torrent?.infoHash).joined(separator: "\n"))
+        case .chooseFiles: prompt = Prompt(kind: .torrentFiles, ids: targets)
+        case .recheck: command { await $0.recheck(targets) }
+        case .reannounce: command { await $0.reannounce(targets) }
+        case .connections, .priority, .category: break  // submenus
         }
+    }
+
+    /// "Extract". The post-processor posts the notification when it is done.
+    private func extract(_ ids: [Job.ID]) {
+        Task {
+            for id in ids {
+                for await event in await queue.extract(id) {
+                    switch event {
+                    case .failed(let error, _): alertMessage = error.message
+                    case .done(let job):
+                        let new = job.warnings.filter { boxes[id]?.row.job.warnings.contains($0) == false }
+                        if !new.isEmpty { alertMessage = new.joined(separator: "\n") }
+                    case .stage, .fraction, .warning: break
+                    }
+                }
+            }
+        }
+    }
+
+    /// The job that has this torrent already.
+    func torrentJob(_ infoHash: String) -> Job.ID? {
+        boxes.values.first { $0.row.job.torrent?.infoHash.lowercased() == infoHash.lowercased() }?.id
     }
 
     /// The clipboard watcher must not offer what MacDM put there itself.

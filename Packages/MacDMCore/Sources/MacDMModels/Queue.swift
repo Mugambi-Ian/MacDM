@@ -17,11 +17,15 @@ public struct JobActivity: Sendable, Equatable {
     public var stage: PostStage?
     /// 0...1 within the stage.
     public var stageFraction: Double?
+    /// Torrents only: while downloading, and on a completed job while it seeds.
+    public var torrent: TorrentActivity?
 
-    public init(waitReason: WaitReason? = nil, stage: PostStage? = nil, stageFraction: Double? = nil) {
+    public init(waitReason: WaitReason? = nil, stage: PostStage? = nil, stageFraction: Double? = nil,
+                torrent: TorrentActivity? = nil) {
         self.waitReason = waitReason
         self.stage = stage
         self.stageFraction = stageFraction
+        self.torrent = torrent
     }
 }
 
@@ -34,9 +38,14 @@ public struct QueueSummary: Sendable, Equatable {
     public var aggregateFraction: Double?
     public var effectiveGlobalLimit: Int64?
     public var nextScheduleChange: ScheduleChange?
+    /// Torrents that are complete and seeding. They are not part of `running`.
+    public var seeding: Int
+    /// Of all torrents, downloading or seeding.
+    public var uploadBytesPerSecond: Double
 
     public init(running: Int = 0, queued: Int = 0, waiting: Int = 0, totalBytesPerSecond: Double = 0,
-                aggregateFraction: Double? = nil, effectiveGlobalLimit: Int64? = nil, nextScheduleChange: ScheduleChange? = nil) {
+                aggregateFraction: Double? = nil, effectiveGlobalLimit: Int64? = nil, nextScheduleChange: ScheduleChange? = nil,
+                seeding: Int = 0, uploadBytesPerSecond: Double = 0) {
         self.running = running
         self.queued = queued
         self.waiting = waiting
@@ -44,6 +53,8 @@ public struct QueueSummary: Sendable, Equatable {
         self.aggregateFraction = aggregateFraction
         self.effectiveGlobalLimit = effectiveGlobalLimit
         self.nextScheduleChange = nextScheduleChange
+        self.seeding = seeding
+        self.uploadBytesPerSecond = uploadBytesPerSecond
     }
 }
 

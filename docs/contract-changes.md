@@ -69,3 +69,22 @@ Data written before still loads.
 - `TorrentState.infoHashV2: String?` and `metaVersion: TorrentMetaVersion?`, last in its initialiser, default nil.
 - New `enum TorrentMetaVersion { v1, v2, hybrid }`.
 - `EngineError.hybridMismatch` is new. `EngineError.v2Unsupported` is gone: nothing raises it any more.
+## WP28: torrent integration
+
+Additive unless it says otherwise.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `TorrentDownloading` gains `setLimits(global:perJob:)`, `networkDidChange()`, `checkpoint()`, all with defaults that do nothing | The queue drives the client only through the protocol. `TorrentClient` has the first two; `checkpoint()` is still to be written there |
+| MacDMModels | `TorrentFileStoring`, `TorrentActivity`, `TorrentLink` | Stored metainfo, numbers for a row, and what counts as a torrent link |
+| MacDMModels | `JobActivity.torrent`; `QueueSummary.seeding`, `.uploadBytesPerSecond` | Seeding on a completed job, the menu bar |
+| MacDMModels | `JobDraft.torrent`; `JobEdit.torrentFiles`, `.seedPolicy` | The Add sheet's choices; exhaustive switches need the two cases |
+| MacDMModels | `AppPaths.torrentsDirectory`, `.incomingTorrentsDirectory` | |
+| MacDMStore | `FileTorrentStore` | Implements `TorrentFileStoring`, and removes orphans |
+| MacDMQueue | `QueueController.init` takes `torrents:` and `torrentFiles:`, nil by default (torrents are then refused with `torrentsUnavailable`; the code `torrentNotWired` is gone) | |
+| MacDMQueue | `inspectTorrent(_ draft)`, `fetchMetadata(_ preview)`, `forgetPreview`, `setSeeding`, `recheck`, `reannounce`, `torrentSnapshot` | |
+| MacDMQueue | `TorrentPostProcessor` | The post-processor's finalise stage takes only a part file. This passes a torrent's file through it and handles folders itself |
+| MacDMModels | `URLExtraction.links(in:)` | Web links and magnet links. `urls(in:)` no longer returns the trackers inside a magnet link |
+| MacDMModels | `Features.verifiesChecksums` is removed | `Checksum.isActive(settings)` decides |
+| App | `QueueFacade` gains the torrent commands, `portForwarding()`, `keepAnyway(_:)`, `extract(_:)`, all with defaults | |
+| App | `CoreStack.init` takes `torrentAccess:` (this Mac only by default) and `trackerSession:` | Only `QueueFactory.make` can ask for the internet |

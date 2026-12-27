@@ -380,4 +380,94 @@ public protocol TorrentDownloading: Sendable {
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
     func settingsDidChange() async
     func shutDown() async
+    /// Bytes per second; nil means none. Like `Downloading.setLimits`.
+    func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async
+    /// The network path has changed, or the Mac woke.
+    func networkDidChange() async
+    /// Saves progress before the Mac sleeps.
+    func checkpoint() async
+}
+
+extension TorrentDownloading {
+    public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async {}
+    public func networkDidChange() async {}
+    public func checkpoint() async {}
+}
+
+/// The stored metainfo and resume files of torrents, by info-hash. Implemented by `FileTorrentStore`
+/// (MacDMStore); `TorrentClient` writes the files.
+public protocol TorrentFileStoring: Sendable {
+    /// Contents of the stored `.torrent` file, or nil.
+    func metainfo(_ infoHash: String) -> Data?
+    func save(metainfo: Data, _ infoHash: String) throws
+    /// The metainfo and the resume file.
+    func delete(_ infoHash: String)
+    func deleteResume(_ infoHash: String)
+    /// Where `.torrent` files are downloaded to. Created when it is missing.
+    func fetchDirectory() throws -> URL
+}
+
+/// What a torrent is doing, for its row in the list. Runtime state: never saved.
+public struct TorrentActivity: Sendable, Equatable {
+    public var phase: TorrentProgress.Phase
+    /// Complete and allowed to seed, but as many torrents as may seed at once already do.
+    public var isQueuedForSeeding: Bool
+    public var uploadBytesPerSecond: Double
+    public var uploadedBytes: Int64
+    public var ratio: Double
+    public var peersConnected: Int
+    public var seedsConnected: Int
+    public var peersKnown: Int
+
+    public init(phase: TorrentProgress.Phase, isQueuedForSeeding: Bool = false, uploadBytesPerSecond: Double = 0,
+                uploadedBytes: Int64 = 0, ratio: Double = 0, peersConnected: Int = 0, seedsConnected: Int = 0,
+                peersKnown: Int = 0) {
+        self.phase = phase
+        self.isQueuedForSeeding = isQueuedForSeeding
+        self.uploadBytesPerSecond = uploadBytesPerSecond
+        self.uploadedBytes = uploadedBytes
+        self.ratio = ratio
+        self.peersConnected = peersConnected
+        self.seedsConnected = seedsConnected
+        self.peersKnown = peersKnown
+    }
+
+    public init(_ progress: TorrentProgress) {
+        self.init(phase: progress.phase, uploadBytesPerSecond: progress.uploadBytesPerSecond,
+                  uploadedBytes: progress.uploadedBytes, ratio: progress.ratio, peersConnected: progress.peersConnected,
+                  seedsConnected: progress.seedsConnected, peersKnown: progress.peersKnown)
+    }
+}
+
+/// Which links and files are torrents (spec/13 section 2).
+public enum TorrentLink {
+    public static let mimeType = "application/x-bittorrent"
+    /// Larger `.torrent` files are not read.
+    public static let maximumFileSize: Int64 = 10 * 1024 * 1024
+
+    public static func isMagnet(_ url: URL) -> Bool { url.scheme?.lowercased() == "magnet" }
+
+    public static func isTorrentType(_ type: String?) -> Bool {
+        type?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() == mimeType
+    }
+
+    /// A magnet link, or an address or file whose name or content type says that it is a torrent file.
+    public static func isTorrent(_ url: URL, mimeType: String? = nil) -> Bool {
+        isMagnet(url) || url.pathExtension.lowercased() == "torrent" || isTorrentType(mimeType)
+    }
+
+    /// The contents of a `.torrent` file on this Mac. Throws an `EngineError`.
+    public static func read(_ file: URL) throws -> Data {
+        let descriptor = open(file.path(percentEncoded: false), O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else { throw EngineError.diskError(errno: errno) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= maximumFileSize,
+              let data = try? handle.read(upToCount: Int(maximumFileSize) + 1), data.count <= maximumFileSize
+        else { throw EngineError.invalidTorrent("file size or type") }
+        return data
+    }
+
+    /// Without its trackers, which can hold private keys.
+    public static func plainMagnet(infoHash: String) -> URL? { URL(string: "magnet:?xt=urn:btih:\(infoHash)") }
 }

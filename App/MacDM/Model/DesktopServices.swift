@@ -73,7 +73,12 @@ final class DesktopServices {
         watcher = ClipboardWatcher(
             pasteboard: dependencies.pasteboard, clock: clock,
             settings: { [weak model] in model?.settings ?? Settings() },
-            existing: { [weak model] in Set(model?.boxes.values.compactMap(\.row.job.primaryURL) ?? []) })
+            existing: { [weak model] in
+                // A torrent is known by its hash, however it was added.
+                Set(model?.boxes.values.map(\.row.job).flatMap { job in
+                    [job.primaryURL, job.torrent.flatMap { TorrentLink.plainMagnet(infoHash: $0.infoHash) }].compactMap(\.self)
+                } ?? [])
+            })
         notifications = NotificationService(
             centre: dependencies.notifications, clock: clock,
             settings: { [weak model] in model?.settings ?? Settings() })

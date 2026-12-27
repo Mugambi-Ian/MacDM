@@ -52,6 +52,7 @@ targets:
           - MacDMCapture
           - MacDMQueue
           - MacDMSearch
+          - MacDMTorrent
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.macdm.app
@@ -115,6 +116,8 @@ targets:
           - MacDMCapture
           - MacDMFeeds
           - MacDMSearch
+          - MacDMPost
+          - MacDMTorrent
           - MacDMTestSupport
     settings:
       base:
