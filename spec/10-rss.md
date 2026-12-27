@@ -2,7 +2,7 @@
 
 Module: `MacDMFeeds`. Milestone: M3. Builder: Sonnet.
 
-MacDM checks feeds the owner adds and downloads the files they link to (podcast episodes, release files, videos). Only `http` and `https` enclosures are handled; torrent files and magnet links are ignored, because MacDM has no BitTorrent support.
+MacDM checks feeds the owner adds and downloads the files they link to (podcast episodes, release files, videos). `http` and `https` enclosures become ordinary downloads; torrent files and magnet links become torrent jobs (spec/13).
 
 ---
 
@@ -65,7 +65,7 @@ Feeds live in `Settings.feeds`. Items live in `feeds/<feedID>.json` (latest 2,00
 | Atom 1.0 | `entry` | `id` | `title` | `published`, else `updated` (RFC 3339) | `link[rel="enclosure"][href,length,type]` |
 | RSS 1.0 (RDF) | `item` | `rdf:about` | `title` | `dc:date` | `enc:enclosure` |
 
-Relative URLs resolve against `xml:base`, else the feed URL. Items with no http(s) enclosure are stored with `state = .skipped("no downloadable file")` and shown greyed out. Enclosures with type `application/x-bittorrent` or scheme `magnet:` are skipped with reason "torrent not supported".
+Relative URLs resolve against `xml:base`, else the feed URL. Items with no http(s) enclosure are stored with `state = .skipped("no downloadable file")` and shown greyed out. Enclosures with type `application/x-bittorrent`, a `.torrent` path, or scheme `magnet:` create torrent jobs (spec/13 section 2). Until the torrent module is built they are skipped with reason "torrent not supported".
 
 Feed title: `channel/title` or `feed/title`, set once on first successful fetch unless the owner edited it.
 
@@ -123,6 +123,6 @@ Feeds are served by `rangeserver` from fixture XML written for the tests.
 | F8 | Include, exclude, regex, size filters | Table-driven. |
 | F9 | `304` handling | Conditional headers sent; no reparse. |
 | F10 | Server error | Back-off doubles; success resets. |
-| F11 | Torrent enclosure | Skipped with reason. |
+| F11 | Torrent enclosure and magnet link | A torrent draft is produced (skipped with reason only when the torrent module is absent). |
 | F12 | `keepLatest = 2` with 5 new items | Newest 2 queued, 3 seen. |
 | F13 | Manual clock: intervals of 5 and 30 minutes | Fetch counts correct over a simulated 2 hours. |

@@ -159,7 +159,7 @@ Safari does not provide `downloads`. Capture works through:
 
 | Context | Item | Sends |
 |---|---|---|
-| link | "Download Link with MacDM" | `linkUrl`, page URL as referrer |
+| link | "Download Link with MacDM" | `linkUrl`, page URL as referrer. Works for `magnet:` links too (`kind: "torrent"`; the API accepts the `magnet` scheme for that kind only). |
 | image, video, audio | "Download with MacDM" | `srcUrl` |
 | selection | "Download Selected Links with MacDM" | every http(s) URL in the selection text and every `a[href]` inside it; `confirm: true` |
 | page | "Download All Links with MacDM…" | every link on the page whose extension is in `captureExtensions`; always `confirm: true` |

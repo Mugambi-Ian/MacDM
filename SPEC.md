@@ -28,6 +28,7 @@ These were chosen by the owner and are not open for agents to change.
 | D12 | Spec layout | This master file plus one file per module under `spec/`. |
 | D13 | Delivery | Three milestones, M1 to M3 (section 6). A working app exists after M1. |
 | D14 | Builders | Sonnet and Opus agents, assigned per work package in spec/12. |
+| D15 | BitTorrent | `.torrent` files and magnet links are in scope (added 2026-12-27), with MacDM's own client. See [spec/13-bittorrent.md](spec/13-bittorrent.md). |
 
 ### Undecided (do not build)
 
@@ -47,12 +48,13 @@ No agent implements U1 or U2 until the owner answers the questions listed in spe
 1. Feel like an Apple-made app: standard window, sidebar, table, toolbar, menus, keyboard shortcuts, Settings window, menu bar item, notifications, Quick Look, drag and drop, VoiceOver.
 2. Download faster and more reliably than HyperDM's free tier on the same links: segmented multi-connection HTTP(S) with resume that survives quit, crash, sleep and network change.
 3. Carry over the owner's HyperDM jobs, settings, and partial download progress without data loss or silent corruption.
-4. Zero telemetry. No network request is ever made except to hosts the owner asked to download from, feeds the owner added, and webhooks the owner configured.
+4. Zero telemetry. No network request is ever made except to hosts the owner asked to download from, feeds the owner added, webhooks the owner configured, and, for torrents, the trackers, peers, and DHT nodes that BitTorrent requires (spec/13 section 8.1 names the three public bootstrap routers).
 5. Zero third-party Swift dependencies. External command-line tools (ffmpeg, 7zz) are optional, discovered at run time, never bundled.
 
 ### Non-goals for version 1
 
-- BitTorrent, magnet links, FTP, SFTP, Metalink.
+- FTP, SFTP, Metalink.
+- For BitTorrent: uTP, protocol encryption, NAT traversal, version 2 torrents, torrent creation, torrent search.
 - Video page resolvers (yt-dlp and similar); live streams; DRM-protected streams of any kind.
 - Licensing, accounts, trials, telemetry, crash reporting, auto-update.
 - Localisation beyond English (strings still go in a String Catalog).
@@ -153,6 +155,7 @@ MacDM/
         MacDMMedia/
         MacDMPost/
         MacDMFeeds/
+        MacDMTorrent/
         macdm-cli/              headless driver for tests and scripts
       Tests/
         MacDMModelsTests/ ... one test target per module
@@ -164,6 +167,7 @@ MacDM/
     SafariContainer/            appex target wrapping WebExtension
   Tools/
     rangeserver/                Python 3 stdlib test HTTP server
+    bttracker/                  Python 3 stdlib test BitTorrent tracker
   scripts/
     build.sh  test.sh  run.sh  make-icon.swift
 ```
@@ -186,6 +190,7 @@ MacDM/
 | [spec/10-rss.md](spec/10-rss.md) | RSS feeds | M3 |
 | [spec/11-cloud-and-device-sync.md](spec/11-cloud-and-device-sync.md) | Undecided | none |
 | [spec/12-build-test-agents.md](spec/12-build-test-agents.md) | Project setup, signing, test plan, work packages, agent rules | all |
+| [spec/13-bittorrent.md](spec/13-bittorrent.md) | BitTorrent and magnet links | M3 |
 
 ---
 
@@ -205,9 +210,9 @@ Exit test: a download started in Chrome and one started in Safari both land in M
 
 ### M3 — Extras
 
-SHA-256 verification UI, auto-extract including multi-part RAR sets, after-download actions, HLS and DASH downloads, RSS feeds. Cloud and device sync only if the owner has answered spec/11 by then.
+SHA-256 verification UI, auto-extract including multi-part RAR sets, after-download actions, HLS and DASH downloads, RSS feeds, BitTorrent and magnet links. Cloud and device sync only if the owner has answered spec/11 by then.
 
-Exit test: a 3-part RAR set extracts automatically once the last part finishes; an unencrypted HLS VOD stream and a static DASH stream each produce a playable `.mp4`; a feed with an enclosure adds a job on refresh.
+Exit test: a 3-part RAR set extracts automatically once the last part finishes; an unencrypted HLS VOD stream and a static DASH stream each produce a playable `.mp4`; a feed with an enclosure adds a job on refresh; a torrent and a magnet link each download to verified files between two local clients.
 
 ---
 
