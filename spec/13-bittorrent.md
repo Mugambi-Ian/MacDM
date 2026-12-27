@@ -21,7 +21,7 @@ Added 2026-12-27 at the owner's request. It reverses the earlier non-goal "BitTo
 | DHT | BEP 5 | IPv4; can be turned off |
 | Peer exchange | BEP 11 | |
 | Private torrents | BEP 27 | DHT and peer exchange disabled for them |
-| Web seeds | BEP 19 | Fetched with ranged HTTP requests; optional for the first build, see section 12 |
+| Web seeds | BEP 19 | Fetched with ranged HTTP requests (section 20.1) |
 | Incoming connections | | Listener on a configurable TCP port; works when the port is reachable |
 | Seeding | | While downloading, and after completion per section 9 |
 
@@ -37,10 +37,15 @@ These were first listed as unsupported. They are now in scope and specified in s
 | Version 2 and hybrid torrents | BEP 52 | 17 |
 | Torrent search | Torznab-style search sources the owner adds | 18 |
 
-### Still not supported
+### First-class client requirements (owner's instruction, 2026-12-27, third change)
 
-- Local peer discovery, super-seeding, torrent creation, tracker scrape.
-- A built-in list of search sites. Search works only against sources the owner adds (section 18).
+The owner wants a torrent client on a par with the best desktop clients, not a basic add-on. Section 20 adds the remaining features of such a client. Everything in this file is required. Nothing may be deferred or left as a stub; a requirement an agent cannot meet is reported as not done, never silently skipped.
+
+### Not supported
+
+- A built-in list of search sites, or scraping of web pages. Search works only against sources the owner adds (section 18).
+- Peer country flags (would need a bundled location database).
+- BitTorrent over I2P or Tor.
 
 ---
 
@@ -294,11 +299,9 @@ public protocol TorrentDownloading: Sendable {
 
 ---
 
-## 12. Order of work and what may be left out
+## 12. Order of work
 
-Required for the milestone: sections 2 to 11 except web seeds.
-
-May be deferred with a note in the report if time runs short, in this order: web seeds (BEP 19); IPv6 DHT; the Peers disclosure in the details popover; "Check Files".
+Nothing is optional. The order is: core (sections 3 to 7, 9, 11); DHT, magnets, peer exchange (8); encryption and port forwarding (15, 16); uTP and hole punching (14, 20.4); version 2 (17); protocol completeness (20.1 to 20.3, 20.5 to 20.8); client features (20.9 to 20.17); user interface (10, 20.18); search (18); performance work (20.19).
 
 ---
 
@@ -424,3 +427,147 @@ MacDM searches only the sources the owner adds. It ships with no sources, no lis
 | T43 | Search against a scripted Torznab source on loopback: caps, search, API key, malformed XML, oversize, redirect to another host | Results parsed; key sent only to the source; failures reported by display name |
 | T44 | Two sources returning the same info-hash | One merged row |
 | T45 | No sources configured | Empty state; no network request |
+
+---
+
+## 20. First-class client requirements
+
+### 20.1 Web seeds (BEP 19)
+
+`url-list` in the metainfo and `ws` in magnets. Each web seed is treated as a peer that has every piece and is never choked: whole pieces are fetched with ranged HTTP requests (multi-file torrents map piece ranges onto per-file URLs under the base URL), verified like any piece, and a seed that returns wrong data 3 times, a non-ranged response, or a wrong length is dropped for the session. At most 4 connections per web seed. Web seeds are used alongside peers, preferring pieces that peers lack. Download from web seeds is charged to the same limiters.
+
+### 20.2 Fast extension (BEP 6)
+
+`have all`, `have none`, `suggest piece`, `reject request`, `allowed fast`. Rejected requests are released immediately instead of waiting for a timeout. The allowed-fast set is computed as specified and served to choked peers.
+
+### 20.3 Local peer discovery (BEP 14)
+
+Multicast announces on 239.192.152.143:6771 and `[ff15::efc0:988f]:6771` for non-private torrents, every 5 minutes and on start; a random cookie filters MacDM's own announces; at most one announce per torrent per minute; peers found are tried first because they are on the local network. Setting `torrentLSDEnabled` (default on). Covered by the local-network permission of section 16.
+
+### 20.4 Hole punching (BEP 55)
+
+`ut_holepunch` over uTP: rendezvous, connect, and error messages, acting both as initiator and as relay for peers that both advertise support. Used when a direct connection to a peer learned through peer exchange fails and a connected peer shares it. Never relays for private torrents' peers to peers outside that torrent.
+
+### 20.5 IPv6
+
+Dual-stack TCP listener and uTP; `peers6` in tracker responses and `ipv6` announce parameter; IPv6 peers in peer exchange (`added6`, `dropped6`); an IPv6 DHT (BEP 32) with its own routing table and `nodes6`, `want` handling, and bootstrap from the same routers' AAAA records.
+
+### 20.6 DHT hardening (BEP 42) and good citizenship
+
+Node id derived from the external IP address as specified once the external address is known (from `ip` fields in responses, with a majority vote of 10); the routing table prefers nodes whose ids pass the check. Upload-only state (BEP 21) is advertised when seeding. Canonical peer priority (BEP 40) orders connection attempts. The client answers `ut_metadata` requests for torrents it has complete metadata for (never for private torrents to peers not in the swarm).
+
+### 20.7 Trackers: scrape and management
+
+Tracker scrape (BEP 48, HTTP and UDP) to show seeds and leechers per tracker without announcing, at most every 15 minutes per tracker. The owner can add, remove, and reorder trackers on a non-private torrent, force a re-announce, and copy a tracker address (the only place a full tracker URL is shown, behind an explicit "Show Address").
+
+### 20.8 Super-seeding (BEP 16)
+
+Per-torrent option when seeding as the only complete source: advertise no pieces, reveal each piece to one peer at a time, and reveal another only after a different peer reports the previous one. Turns itself off when another seed appears.
+
+### 20.9 Download order
+
+Per torrent: "Download in order" (sequential pieces, for watching while downloading), and "First and last pieces first" (so media players can open a file early). Both combine with file priorities. Rarest-first remains the default.
+
+### 20.10 Per-torrent limits
+
+Download limit, upload limit, maximum peers, and upload slots per torrent, each overriding the global value when set. Exempt-from-global-limit flag per torrent.
+
+### 20.11 Queueing
+
+Settings `torrentMaxActiveDownloads` (default 5), `torrentMaxActiveSeeds` (default 10), `torrentMaxActive` (default 15); 0 means unlimited. Torrents beyond the limits wait as `queued` (downloads) or with seeding activity "Queued for seeding". A torrent transferring under 2 KiB/s for 60 s is "slow" and does not count against the limits when `torrentIgnoreSlow` is on (default on). "Force Start" ignores the limits. `maxRunningJobs` (spec/04) counts HTTP and media jobs only; torrents use these limits.
+
+### 20.12 Storage operations
+
+- **Set Location…**: move a torrent's data to another folder (copy, verify sizes, then delete the source; atomic rename when on the same volume) while keeping it seeding.
+- **Rename**: the torrent's top-level name and any file inside it, on disk and in the stored mapping, without breaking seeding.
+- **Check Files**: full re-verification with progress; required, with pause and cancel.
+- **Pre-allocation** setting: sparse (default) or full (`F_PREALLOCATE`).
+- **Missing files**: detected at start and on read errors; the torrent stops with `filesMissing` and offers "Locate…" and "Download Again".
+- **Remove**: "Remove", "Remove and Delete Data…" (moves payload to the Trash).
+- Incomplete files carry no special extension inside the part directory; an optional setting appends `.part` to unfinished files of a multi-file torrent.
+
+### 20.13 Creating torrents
+
+File > "Create Torrent…": choose a file or folder; piece size automatic (target 1,000 to 2,000 pieces, 16 KiB to 16 MiB) or chosen; format version 1, version 2, or hybrid (default hybrid); trackers (one per line, blank line separates tiers); web seeds; private flag; comment; source tag; "Start seeding" (default on). Hashing runs in parallel on all cores with progress and cancel. Hidden files (`.DS_Store`, names starting with `._`) are excluded by default. Output is a `.torrent` file at a chosen location and, optionally, the magnet link on the pasteboard. `macdm-cli torrent create` offers the same from the command line.
+
+### 20.14 Watch folder
+
+Setting `torrentWatchFolder` (off by default): `.torrent` files appearing in the folder are added with default options (through `DispatchSource` file-system events plus a scan at launch), then moved into an `Added` subfolder or deleted, per a setting. Files that fail to parse are left in place and reported once.
+
+### 20.15 Blocklist and banned peers
+
+An IP blocklist the owner supplies as a file (P2P plain-text ranges, CIDR lines, or gzip of either; up to 500,000 ranges, stored as a sorted interval table). Optionally a URL the owner enters from which to refresh it weekly; MacDM ships with no list and no default URL. Blocked addresses are never connected to and incoming connections from them are closed. The session ban list (peers struck out) is visible in Settings with "Unban".
+
+### 20.16 Proxy
+
+When `Settings.proxy` is a SOCKS5 proxy and `torrentUseProxy` is on: tracker HTTP(S) requests and TCP peer connections go through it (SOCKS5 CONNECT with user-name/password authentication from the secret store; host names resolved by the proxy). Because UDP would bypass the proxy, uTP, the DHT, UDP trackers, local peer discovery, and port forwarding are turned off while it is on, and the listener is closed. Settings states this in one sentence. An HTTP proxy is used for tracker HTTP(S) requests only, and peers connect directly, with a warning saying so.
+
+### 20.17 Statistics
+
+All-time and session totals: downloaded, uploaded, ratio, time active, torrents added, torrents completed. Kept in `torrent-stats.json`. Shown in Settings > Torrents > Statistics with "Reset".
+
+### 20.18 User interface for a first-class client
+
+Decision D7 (details in a popover) remains for ordinary downloads. For torrents, Get Info opens an inspector window (one reusable window that follows the selection, resizable, remembers its size and tab) with tabs:
+
+| Tab | Contents |
+|---|---|
+| General | Progress, pieces map, status, sizes, ratio, time active, time seeding, added and completed dates, info-hashes (v1, v2), comment, creator, creation date, private badge, save location with "Set Location…", download order options, seeding policy, super-seeding, per-torrent limits |
+| Trackers | Table: host, tier, status, seeds, leechers, last announce, next announce, last error; DHT, peer exchange, and local discovery rows; buttons Add…, Remove, Force Re-announce, Show Address |
+| Peers | Table: address, port, client, flags (standard letter flags with a legend), connection type (TCP, uTP), encrypted, progress, down rate, up rate, downloaded, uploaded; context menu Ban Peer, Copy Address, Add Peer…; updates at 1 Hz; all connected peers shown in a virtualised table |
+| Files | Outline: name, size, progress, priority, wanted; multi-select; context menu Open, Show in Finder, Rename…, priority, Don't Download; search field for large torrents |
+| Pieces | Piece map at one cell per piece for torrents up to 20,000 pieces (coalesced above that), availability bar, pieces in progress list |
+| Speed | Chart of download and upload rate over the last 30 minutes |
+
+Main window additions beyond section 10.2: columns Seeds, Peers, Availability, Ratio, Uploaded, Upload Speed, Upload Limit, Download Limit, Tracker (host), Completed On, all available in the Columns menu; a "Torrents" group in the sidebar under Library with Downloading, Seeding, Paused, Errored; context-menu items Force Start, Set Location…, Rename…, Download in Order, Super Seeding, Limit ▸, Copy Magnet Link, Copy Info Hash, Open Torrent Info.
+
+Sheets: Add Torrent (section 10.1) gains download order options, "Skip hash check" (for data already on disk), and "Add to top of queue"; Create Torrent (20.13); Add Peer; Add Trackers; Set Location progress.
+
+Menu bar panel: total upload speed next to download speed, and seeding count.
+
+Settings > Torrents is organised in groups: Connection (port, random port, forwarding status, incoming, encryption, uTP, proxy use), Discovery (DHT, peer exchange, local discovery), Limits (peers, slots, upload limit, queue limits, ignore slow), Seeding (default policy, super-seeding default off), Files (pre-allocation, `.part` suffix, watch folder), Privacy (blocklist, banned peers), Statistics.
+
+### 20.19 Performance
+
+| Measure | Requirement |
+|---|---|
+| Loopback transfer, two clients, 1 GiB, version 1, 4 MiB pieces | At least 150 MiB/s in a release build |
+| Piece verification | SHA-1 and SHA-256 hashing on a concurrent queue using all performance cores; never on a network queue |
+| Disk writes | Blocks buffered per piece and written with one `pwrite` per piece (or `pwritev`), with a write cache bounded to 64 MiB; reads for upload through a bounded read cache |
+| 200 connected peers on one torrent (scripted loopback peers) | CPU under 100 percent of one core at 20 MiB/s aggregate; memory under 200 MB |
+| 50 active torrents with 20 peers each (scripted) | No timer storm: timers are coalesced to at most 4 wake-ups per second per torrent when idle |
+| Add a torrent with 100,000 files or 50,000 pieces | Parsed and listed in under 2 s; UI stays responsive |
+| Recheck | At least 500 MiB/s on this Mac's internal disk for version 1 |
+| Resume data save | Never blocks the network path; under 10 ms for a 50,000-piece torrent |
+
+Real-swarm check (final review only, never in automated tests, and only with the owner's go-ahead because it contacts public hosts): download one large, freely licensed, well-seeded public torrent of the owner's choice and record time to first byte, peak and average speed, peer count by transport and encryption, and whether incoming connections arrived. The result is reported as measured, with no claim about parity with other clients unless one is run side by side.
+
+## 21. Acceptance cases for section 20
+
+| # | Case | Expectation |
+|---|---|---|
+| T46 | Web seed only (no peers), single- and multi-file, served by the range server | Completes; hash matches |
+| T47 | Web seed returning wrong bytes | Dropped after 3 failures; completes from a peer |
+| T48 | Fast extension: `have all`, reject, allowed fast between two clients | Rejected requests re-issued at once; choked peer downloads its allowed-fast pieces |
+| T49 | Local peer discovery between two clients with no tracker (multicast on loopback or the test shim) | Find each other; private torrent sends no announce |
+| T50 | Hole punching through a relay peer with a shim that blocks direct first contact | Connection established via rendezvous |
+| T51 | IPv6: transfer over `::1`; `peers6`; `added6` in peer exchange | Completes |
+| T52 | IPv6 DHT with 3 loopback nodes | Peers found |
+| T53 | BEP 42 node id for known address vectors | Matches the published test vectors |
+| T54 | Scrape over HTTP and UDP | Counts shown; no announce sent by scrape |
+| T55 | Tracker add, remove, reorder; private torrent | Applied; refused for private |
+| T56 | Super-seeding with 3 leechers | Each piece revealed to one peer first; all complete; turns off when a second seed appears |
+| T57 | Sequential and first/last-piece order | Piece completion order follows the option |
+| T58 | Per-torrent limits and exemption from the global limit | Each within 10 percent |
+| T59 | Queue limits with 8 torrents, slow-torrent rule, Force Start | Active counts as specified (manual clock) |
+| T60 | Set Location to another volume (disk image) while seeding | Data moved and verified; seeding continues; source removed |
+| T61 | Rename a file and the top-level name | On disk and still seeding; a leecher completes |
+| T62 | Check Files after flipping one byte | That piece marked missing and downloaded again |
+| T63 | Missing files at start | `filesMissing`; "Locate…" resumes |
+| T64 | Create version 1, version 2, and hybrid torrents from a folder; reparse; seed to a leecher | Info-hashes stable across two runs; leecher completes; version 1 info-hash equals an independent Python reference for the same input |
+| T65 | Watch folder: valid and invalid files | Valid one added and moved; invalid left and reported once |
+| T66 | Blocklist with ranges covering a loopback alias address | No connection to or from it; parse 500,000 ranges under 1 s |
+| T67 | SOCKS5 proxy (scripted loopback proxy) with authentication | Trackers and peers go through it; no UDP sent; listener closed |
+| T68 | Statistics across a restart | Totals persist; reset works |
+| T69 | Performance table of 20.19 | Each measured in a release build and reported with the number; tagged `.slow` |
+| T70 | Inspector window model tests: peers, trackers, files, pieces tables from scripted snapshots; 5,000 peers rows; 100,000 files | Correct and responsive (model-level timing) |

@@ -158,13 +158,16 @@ Parallelism: after WP0, WP1, WP2, WP4, WP5, WP6 run in parallel. WP3 starts with
 | WP23 | Commands, webhook, after-all | Sonnet (Opus reviews injection safety) | WP8 | 09 §6, 7 |
 | WP24 | RSS | Sonnet | WP8 | 10 |
 | WP26 | Torrent contracts, bencode, metainfo, storage, peer protocol, trackers, seeding, test tracker | Opus | WP8 | 13 §3–7, 9, 11, 13 (T1–T10, T16, T18–T21, T24) |
+| WP33 | Protocol completeness: web seeds, fast extension, local discovery, IPv6 and IPv6 DHT, BEP 42, scrape and tracker management, upload-only, peer priority | Opus | WP27 | 13 §20.1–20.3, 20.5–20.7 (T46–T49, T51–T55) |
+| WP34 | Client features: super-seeding, download order, per-torrent limits, queueing, storage operations, torrent creation, watch folder, blocklist, proxy, statistics, performance | Opus | WP31, WP33 | 13 §20.8–20.17, 20.19 (T56–T69) |
+| WP35 | First-class torrent UI: inspector window, sheets, columns, settings groups | Sonnet | WP28, WP34 | 13 §20.18 (T70) |
 | WP27 | DHT, magnet metadata, peer exchange | Opus | WP26 | 13 §8 (T11–T15, T17) |
 | WP28 | Torrent UI, settings tab, capture and feed integration, queue routing | Sonnet | WP26 | 13 §2, 10; T22, T23 |
 | WP29 | Protocol encryption and automatic port forwarding | Opus | WP26 | 13 §15, 16 (T30–T36) |
-| WP30 | uTP | Opus | WP27 | 13 §14 (T25–T29) |
+| WP30 | uTP and hole punching | Opus | WP27 | 13 §14, 20.4 (T25–T29, T50) |
 | WP31 | Version 2 and hybrid torrents | Opus | WP27 | 13 §17 (T37–T42) |
 | WP32 | Torrent search (Torznab sources) and its UI | Sonnet (Opus reviews the parser and key handling) | WP28 | 13 §18 (T43–T45) |
-| WP25 | M3 integration and review | Opus | WP18–WP32 | all M3 |
+| WP25 | M3 integration and review, including the real-swarm check with the owner's go-ahead | Opus | WP18–WP35 | all M3 |
 
 Before Milestone 3 starts, the integrator makes the contract changes it needs in one step: `ToolLocator`, the `failed -> processing` transition, and the torrent additions to `MacDMModels` (`JobKind.torrent`, `TorrentState`, `TorrentDownloading`, `JobEvent.metadata`, the torrent settings).
 

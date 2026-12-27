@@ -54,7 +54,7 @@ No agent implements U1 or U2 until the owner answers the questions listed in spe
 ### Non-goals for version 1
 
 - FTP, SFTP, Metalink.
-- For BitTorrent: torrent creation, and any built-in list of search sites (search works only against sources the owner adds).
+- For BitTorrent: any built-in list of search sites (search works only against sources the owner adds), peer country flags, and I2P or Tor transports. Everything else expected of a first-class torrent client is in scope (spec/13 section 20).
 - Video page resolvers (yt-dlp and similar); live streams; DRM-protected streams of any kind.
 - Licensing, accounts, trials, telemetry, crash reporting, auto-update.
 - Localisation beyond English (strings still go in a String Catalog).
