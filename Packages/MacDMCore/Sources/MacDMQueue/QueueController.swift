@@ -66,6 +66,8 @@ public actor QueueController: DraftAccepting, JobInserting {
     var fileWork: [Job.ID: FileWork] = [:]
     /// Magnet links that the Add sheet is asking about, by info-hash.
     var previews: [String: Preview] = [:]
+    var watchFolder: (choice: WatchFolderChoice, folder: WatchFolder)?
+    var watchFolderListeners: [UUID: AsyncStream<WatchFolderProblem>.Continuation] = [:]
     /// Metainfo of torrents taken off the list, for undo.
     var removedMetainfo: [(hash: String, data: Data)] = []
     /// The part of the global limit that torrents have.
@@ -169,6 +171,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         removeExpired()
         reschedule()
         summaryChanged()
+        updateWatchFolder()
         await settle()
     }
 
@@ -181,6 +184,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         summaryCooldown?.cancel()
         summaryCooldown = nil
         stopMonitoring()
+        updateWatchFolder()
 
         for (id, run) in runs {
             // A job in `processing` keeps that status: launch recovery queues it again, unless
@@ -198,6 +202,8 @@ public actor QueueController: DraftAccepting, JobInserting {
         updatePower()
         for continuation in subscribers.values { continuation.finish() }
         subscribers = [:]
+        for listener in watchFolderListeners.values { listener.finish() }
+        watchFolderListeners = [:]
     }
 
     /// Every job, in queue order.
@@ -454,6 +460,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         settings = loaded
         seedHolds = []
         tellTorrents { await $0.settingsDidChange() }
+        updateWatchFolder()
         refreshSchedule()
         await settle()
     }
