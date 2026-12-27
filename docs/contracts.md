@@ -204,6 +204,15 @@ and are noted in `docs/contract-changes.md`.
 | HyperDMMeta.swift | struct | `HyperDMMeta` |
 | HyperDMMeta.swift | enum | `HyperDMMetaError` |
 
+## MacDMEngine — package-level fetch seam (WP18; reused by media and, later, torrent web seeds)
+
+| File | Kind | Symbol |
+|---|---|---|
+| DownloadEngine.swift | method (`package`) | `DownloadEngine.makeFetchSession(_:)` |
+| MediaFetching.swift | type (`package`) | `FetchSession` (`makeConnection`, `refreshSpeedLimit`, `takeLimiterWait`, `backOff(attempt:)`, `freeSpace`, `elapsed`, `sleep`) |
+| MediaFetching.swift | type (`package`) | `FetchConnection` (`data(_:range:limit:)`, `write(_:range:ifRange:limit:to:at:onBytes:)`, `close`) |
+| MediaFetching.swift | types (`package`) | `FetchReply`, `FetchFailure` (`Verdict`, `verdict`, `engineError(for:)`), `FetchPace` |
+
 ## MacDMCapture — WP12; `ClipboardRules` WP11
 
 | File | Kind | Name |
