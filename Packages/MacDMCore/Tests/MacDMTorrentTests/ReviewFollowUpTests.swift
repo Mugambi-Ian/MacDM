@@ -8,6 +8,28 @@ import Testing
 
 // The second part of the review of the torrent client (docs/review-torrent.md). Each test failed before its fix.
 
+private let nowhere = [["http://127.0.0.1:9/a"]]
+
+private extension TorrentSession {
+    func greet(_ stream: PlayedStream, _ fixture: TorrentFixture, as name: String) {
+        adopt(stream, PeerHandshake(capabilities: [], infoHash: Digest20(fixture.infoHash)!, peerID: PeerID([UInt8](name.utf8))!))
+    }
+
+    /// Stops like a killed process once the download is complete, before anybody hears of it.
+    func dieWhenFinishing() async {
+        while phase != .finishing { await Task.yield() }
+        await abandon()
+    }
+}
+
+/// As a client leaves it that was killed before it could record more.
+private func record(_ job: Job, _ fixture: TorrentFixture, path: URL, wanted: [Bool], pieces: Bitfield, in folder: TemporaryDirectory) throws {
+    let hash = InfoHash(v1: Digest20(fixture.infoHash)!)
+    let resume = TorrentResume(infoHash: hash.hex, jobID: job.id, pieces: pieces.data, path: path.path(percentEncoded: false),
+                               files: wanted.map { .init(wanted: $0, priority: 0) })
+    try TorrentFiles(paths: folder.paths).saveResume(resume, for: hash)
+}
+
 private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
 @Suite(.serialized) struct ReviewFollowUpTests {
@@ -88,4 +110,59 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         await #expect(throws: TrackerError.self) { try await client.announce(request, to: address) }
         #expect(tracker.announces().isEmpty)
     }
+
+    // MARK: Records and files
+
+    /// The app was killed after the files got their final names and before the record said so: everything
+    /// seemed to be gone, and the owner was offered to download it again.
+    @Test(arguments: [false, true]) func filesThatGotTheirNamesBeforeACrashAreFound(isNameTaken: Bool) async throws {
+        let fixture = TorrentFixture.single("named.bin", size: 600_000, trackers: nowhere)
+        let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [] } })
+        let job = try await client.job(fixture)
+        let final = client.downloads.appending(path: isNameTaken ? "named (1).bin" : "named.bin")
+        try FileManager.default.moveItem(at: fixture.write(to: client.folder.url), to: final)
+        if isNameTaken { try Data(count: 600_000).write(to: client.downloads.appending(path: "named.bin")) }
+        // The last checkpoint was a little earlier.
+        var pieces = Bitfield(count: fixture.pieceCount, filled: true)
+        pieces[1] = false
+        try record(job, fixture, path: client.downloads.appending(path: "named.bin.macdmpart"), wanted: [true], pieces: pieces, in: client.folder)
+        let done = try #require(await EventLog(client.client.start(job, resume: true)).finish())
+        #expect(done.partPath == final.path(percentEncoded: false))
+        #expect(fixture.matches(final))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: client.downloads.path(percentEncoded: false)).count == (isNameTaken ? 2 : 1))
+        await client.client.shutDown()
+    }
+
+    /// What was fetched for a file that nobody wants is deleted at the end, so its share of a piece
+    /// cannot be checked any more.
+    @Test func filesNextToUnwantedOnesAreFoundToo() async throws {
+        let fixture = TorrentFixture.multiple("pair", [.init(["a.bin"], size: 300_000), .init(["b.bin"], size: 300_000, seed: 2)], trackers: nowhere)
+        let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [] } })
+        let job = try await client.job(fixture) { $0.torrent?.files[1].wanted = false }
+        let folder = try fixture.write(to: client.downloads)
+        try FileManager.default.removeItem(at: folder.appending(path: "b.bin"))
+        var pieces = Bitfield(count: fixture.pieceCount)
+        pieces[0] = true
+        pieces[1] = true
+        try record(job, fixture, path: client.downloads.appending(path: "pair.macdmpart"), wanted: [true, false], pieces: pieces, in: client.folder)
+        let done = try #require(await EventLog(client.client.start(job, resume: true)).finish())
+        #expect(done.partPath == folder.path(percentEncoded: false) && fixture.matches(folder, skipping: [1]))
+        await client.client.shutDown()
+    }
+
+    @Test func theRecordIsCompleteBeforeTheFilesGetTheirNames() async throws {
+        let fixture = TorrentFixture.single("complete.bin", size: 600_000, trackers: nowhere)
+        let seeder = try await ScriptedSeeder.start(fixture) { fixture.data(offset: $0, length: $1) }
+        let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [seeder.port] } })
+        let job = try await client.job(fixture)
+        _ = client.client.start(job, resume: false)
+        let session = try #require(client.client.session(job.id))
+        await session.dieWhenFinishing()
+        let store = TorrentFiles(paths: client.folder.paths), hash = InfoHash(v1: Digest20(fixture.infoHash)!)
+        await eventually(within: .seconds(20)) { store.loadResume(hash).flatMap { Bitfield(count: fixture.pieceCount, wire: $0.pieces) }?.isComplete == true }
+    }
+
+    // MARK: What trackers say
+
+    // MARK: Hostile peers
 }

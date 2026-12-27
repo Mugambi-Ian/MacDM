@@ -430,7 +430,8 @@ actor TorrentSession: QueueActor {
         } else {
             if let resume, let partial = resume.partialElsewhere(than: directory) { directory = partial }
             // "Skip hash check", or files that are complete already: they are taken as they are.
-            if resume == nil, try await adoptExisting(metainfo, selection, directory) { return await startNetworking() }
+            if resume == nil, try await adoptExisting(metainfo, selection, directory, finalName(metainfo)) { return await startNetworking() }
+            if let resume, try await adoptFinished(metainfo, selection, resume) { return await startNetworking() }
             guard !isStopping else { return }
             root = try await partName(metainfo, resume, in: directory)
         }
@@ -519,10 +520,26 @@ actor TorrentSession: QueueActor {
         return resume.path
     }
 
+    /// The app stopped after the files had got their final names and before the record said so.
+    private func adoptFinished(_ metainfo: Metainfo, _ selection: [TorrentFile], _ resume: TorrentResume) async throws -> Bool {
+        guard !resume.isComplete, resume.path.hasPrefix("/"), resume.path.hasSuffix(FileName.partSuffix), !Self.exists(resume.path) else { return false }
+        let directory = (resume.path as NSString).deletingLastPathComponent
+        // As `TorrentStorage.finish` looks for a name that is free.
+        var names: [String] = []
+        _ = FileName.deduplicated(finalName(metainfo)) { name in
+            let isThere = names.count < 100 && Self.exists((directory as NSString).appendingPathComponent(name))
+            if isThere { names.append(name) }
+            return isThere
+        }
+        for name in names { if try await adoptExisting(metainfo, selection, directory, name, resume) { return true } }
+        return false
+    }
+
     /// The whole torrent is in the destination folder already, under its final name. Unless the owner
     /// vouches for the files every piece is checked, and nothing is used when one is wrong.
-    private func adoptExisting(_ metainfo: Metainfo, _ selection: [TorrentFile], _ directory: String) async throws -> Bool {
-        var layout = FileLayout(directory: directory, root: finalName(metainfo), metainfo: metainfo, files: selection)
+    private func adoptExisting(_ metainfo: Metainfo, _ selection: [TorrentFile], _ directory: String, _ name: String,
+                               _ resume: TorrentResume? = nil) async throws -> Bool {
+        var layout = FileLayout(directory: directory, root: name, metainfo: metainfo, files: selection)
         if layout.directory.count > 1, layout.directory.hasSuffix("/") { layout.directory.removeLast() }
         let geometry = PieceGeometry(metainfo)
         let storage = TorrentStorage(geometry: geometry, layout: layout, isWritable: false)
@@ -533,10 +550,19 @@ actor TorrentSession: QueueActor {
             return false
         }
         content = TorrentContent(metainfo: metainfo, files: selection, storage: storage, path: layout.rootPath, isFinished: false, strategy: strategy)
-        if options.skipsCheck {
+        if options.skipsCheck, resume == nil {
             setVerified(Self.dropMissing(Bitfield(count: metainfo.pieceCount, filled: true), geometry, present))
         } else {
             try await check(present, isSaved: false)
+        }
+        if let content, let recorded = resume.flatMap({ Bitfield(count: metainfo.pieceCount, wire: $0.pieces) }) {
+            // Pieces shared with files nobody wants cannot be checked any more: that part is deleted. They were right.
+            var pieces = content.picker.verified
+            for piece in recorded.indexes where !pieces[piece] {
+                let spans = geometry.spans(offset: geometry.offset(of: piece), length: geometry.size(of: piece))
+                if spans.contains(where: { !present[$0.file] }) { pieces[piece] = true }
+            }
+            setVerified(pieces)
         }
         guard !isStopping else { return false }
         if content?.picker.isComplete == true {
@@ -1083,7 +1109,10 @@ actor TorrentSession: QueueActor {
         stopWebSeeds()
         let storage = content.storage
         let name = finalName(content.metainfo)
-        let work = Task { [identity] in
+        // The record first: what it says is all that is known after a crash between the two.
+        let (record, files) = (record(), services.files)
+        let work = Task { [identity, infoHash] in
+            if let record, let error = await storage.checkpoint(record, for: infoHash, in: files) { return Result<String, StorageError>.failure(error) }
             do throws(StorageError) { return Result<String, StorageError>.success(try await storage.finish(name: name, magnet: identity.magnet)) } catch { return .failure(error) }
         }
         finishing = work
