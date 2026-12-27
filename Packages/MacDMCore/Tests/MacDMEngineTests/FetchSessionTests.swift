@@ -99,23 +99,23 @@ private final class Target: Sendable {
         }
     }
 
-    @Test(.tags(.slow)) func limitsAreHonoured() async throws {
+    /// Time is what the limiter asks for and nothing else, so the figures are exact on a busy Mac too.
+    @Test func limitsAreHonoured() async throws {
         let server = try await TestServer()
-        let harness = try Harness()
+        let clock = SkippingClock()
+        let harness = try Harness(clock: clock)
         var request = harness.request(server.baseURL)
         request.speedLimit = 1_000_000
         let session = await harness.engine.makeFetchSession(request)
         let connection = session.makeConnection()
         defer { connection.close() }
         func seconds(_ name: String, _ size: Int64) async throws -> Double {
-            let clock = ContinuousClock()
             let started = clock.now
             _ = try await connection.data(server.url(name, size: size), limit: Int(size))
-            return (clock.now - started).seconds
+            return started.duration(to: clock.now).seconds
         }
-        // The burst is a quarter of a second's worth.
         let own = try await seconds("own.bin", 1_500_000)
-        #expect(own > 1.1 && own < 3)
+        #expect(abs(own - 1.5) < 0.01, "\(own)")
         #expect(session.takeLimiterWait())
         #expect(!session.takeLimiterWait())
 
@@ -123,9 +123,9 @@ private final class Target: Sendable {
         await harness.engine.setLimits(global: 2_000_000, perJob: [:])
         await session.refreshSpeedLimit()
         let shared = try await seconds("shared.bin", 2_500_000)
-        #expect(shared > 0.9 && shared < 3)
+        #expect(abs(shared - 1.25) < 0.01, "\(shared)")
         await harness.engine.setLimits(global: nil, perJob: [:])
-        #expect(try await seconds("free.bin", 5_000_000) < 0.9)
+        #expect(try await seconds("free.bin", 5_000_000) == 0)
     }
 
     @Test func cancelEndsAFetchThatIsHeldBack() async throws {

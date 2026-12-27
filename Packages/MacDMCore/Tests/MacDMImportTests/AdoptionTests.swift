@@ -188,29 +188,33 @@ private final class ExFATVolume {
     let temporary: TemporaryDirectory
     let mountPoint: URL
 
-    init() throws {
+    init() async throws {
         temporary = try TemporaryDirectory()
         mountPoint = temporary.url.appending(path: "volume", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         let image = HyperDMFixture.path(temporary.url.appending(path: "volume.dmg"))
-        try Self.hdiutil("create", "-size", "48m", "-fs", "ExFAT", "-volname", "MACDMTEST", "-quiet", image)
-        try Self.hdiutil("attach", image, "-nobrowse", "-noverify", "-quiet", "-mountpoint", HyperDMFixture.path(mountPoint))
+        try await Self.hdiutil("create", "-size", "48m", "-fs", "ExFAT", "-volname", "MACDMTEST", "-quiet", image)
+        try await Self.hdiutil("attach", image, "-nobrowse", "-noverify", "-quiet", "-mountpoint", HyperDMFixture.path(mountPoint))
     }
 
-    deinit { try? Self.hdiutil("detach", HyperDMFixture.path(mountPoint), "-force", "-quiet") }
+    deinit { try? Self.start(["detach", HyperDMFixture.path(mountPoint), "-force", "-quiet"]).waitByPolling() }
 
-    private static func hdiutil(_ arguments: String...) throws {
+    private static func start(_ arguments: [String]) throws -> Process {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/hdiutil")
         process.arguments = arguments
         try process.run()
-        process.waitByPolling()
-        guard !process.isRunning, process.terminationStatus == 0 else { throw TestFailure(description: "hdiutil \(arguments[0]) failed") }
+        return process
+    }
+
+    private static func hdiutil(_ arguments: String...) async throws {
+        let process = try start(arguments)
+        guard try await process.exited(), process.terminationStatus == 0 else { throw TestFailure(description: "hdiutil \(arguments[0]) failed") }
     }
 }
 
 @Test(arguments: [true, false]) func I13_volumeThatCannotClone(agreed: Bool) async throws {
-    let volume = try ExFATVolume()
+    let volume = try await ExFATVolume()
     defer { withExtendedLifetime(volume) {} }
     let fixture = try HyperDMFixture(destination: volume.mountPoint.appending(path: "downloads", directoryHint: .isDirectory))
     let item = HyperDMFixture.Download(name: "c.bin", url: "https://files.example.com/c.bin", size: 8 * mebibyte,

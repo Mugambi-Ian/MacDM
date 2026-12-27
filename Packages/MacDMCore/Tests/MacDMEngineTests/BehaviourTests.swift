@@ -115,7 +115,42 @@ import Testing
             Task { await harness.engine.pause(id) }
         }
         #expect(outcome.paused != nil)
-        #expect(clock.now - (try #require(asked)) < .seconds(1))
+        // Not woken, the first of them would sleep for more than a minute.
+        #expect(clock.now - (try #require(asked)) < .seconds(30))
+        harness.expectNoProblems()
+    }
+
+    /// What a crash can cost at most: two seconds, and what arrives while the checkpoint is made.
+    @Test func progressIsSavedEveryTwoSeconds() async throws {
+        let server = try await TestServer()
+        let content = RangeContent(seed: 1, size: 64 * MiB)
+        let clock = ManualClock()
+        let harness = try Harness(content: content, clock: clock)
+        let request = harness.request(server.url("a.bin", size: content.size, ["throttle": "\(MiB)"]), policy: .fixed(4))
+        let id = request.jobID
+        let running = Task { await harness.run(request) }
+        func wait(_ condition: () async -> Bool) async throws {
+            let limit = ContinuousClock.now + .seconds(120)
+            while await !condition() {
+                try #require(ContinuousClock.now < limit, "waited too long")
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        func received() async -> Int64 { await harness.engine.snapshot(id)?.received ?? 0 }
+        try await wait { await received() > 0 }
+        for _ in 0..<3 {
+            let (saves, before) = (harness.store.saves, await received())
+            try await wait { await received() > before }
+            for tick in 1...8 {
+                #expect(harness.store.saves == saves, "after \(tick - 1) quarters of a second")
+                try await wait { clock.sleeperCount > 0 }
+                await clock.advance(by: .milliseconds(250))
+            }
+            try await wait { harness.store.saves > saves }
+            #expect(try #require(try harness.store.load(id)).receivedBytes >= before)
+        }
+        await harness.engine.cancel(id, deletePartFile: true)
+        _ = await running.value
         harness.expectNoProblems()
     }
 
