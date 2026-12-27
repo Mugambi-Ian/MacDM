@@ -5,20 +5,22 @@ import Testing
 
 @testable import MacDMStore
 
-/// How much longer `work` takes for a list `growth` times as long: the best of five of each, taken in
-/// turn, so that what else the Mac is doing cancels out.
-private func growth(from small: Int, to large: Int, _ work: (Int) async throws -> Duration) async rethrows -> Double {
+/// How much longer `work` takes on a list `large / small` times as long: the best of five of each,
+/// taken in turn. Other work can only make a time longer, so a figure over `limit` is not believed
+/// until many more rounds have confirmed it.
+private func growth(from small: Int, to large: Int, limit: Double, _ work: (Int) async throws -> Duration) async rethrows -> Double {
     var best = (small: Duration.seconds(600), large: Duration.seconds(600))
-    for _ in 0..<5 {
+    for round in 1...40 {
         best.small = min(best.small, try await work(small))
         best.large = min(best.large, try await work(large))
+        if round >= 5, best.large / best.small < limit { break }
     }
     return best.large / best.small
 }
 
 /// "Remove Completed" on a long list.
 @Test func removingAJobDoesNotDependOnTheLengthOfTheList() async throws {
-    let ratio = try await growth(from: 200, to: 3_200) { count in
+    let ratio = try await growth(from: 200, to: 3_200, limit: 5) { count in
         let temp = try TemporaryDirectory()
         let store = FileJobStore(paths: temp.paths, clock: ManualClock())
         let jobs = (0..<count).map { makeJob($0) }

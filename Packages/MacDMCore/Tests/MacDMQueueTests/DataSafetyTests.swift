@@ -1,4 +1,5 @@
 import Foundation
+import MacDMEngine
 import MacDMModels
 @testable import MacDMQueue
 import MacDMTestSupport
@@ -113,4 +114,60 @@ private func pausedWithProgress(_ h: Harness, etag: String?, lastModified: Strin
         segments: [Segment(start: 0, end: 100, cursor: 40)],
         sources: [SourceResume(originalURL: link("file1.bin"), etag: etag, lastModified: lastModified)]))
     return id
+}
+
+/// A cookie and a sign-in belong to the site they were given for. Another port is another site.
+@Test(arguments: [true, false]) func updateLinkKeepsOldSecretsFromTheNewSite(isRunning: Bool) async throws {
+    let directory = try TemporaryDirectory()
+    let (old, new) = (try await RangeServer.start(), try await RangeServer.start())
+    defer { old.stop(); new.stop() }
+    let (jobs, resume, secrets) = (MemoryJobStore(), MemoryResumeStore(), MemorySecretStore())
+    func queue() async throws -> QueueController {
+        let engine = DownloadEngine(environment: EngineEnvironment(
+            resumeStore: resume, secrets: secrets, hostProfiles: MemoryHostProfileStore(), settings: { EngineSettings() }))
+        let queue = QueueController(engine: engine, media: FakeMedia(), post: FakePost(), jobs: jobs, resume: resume, secrets: secrets,
+                                    settings: MemorySettingsStore(), system: UnrestrictedConditions(), clock: ContinuousClock())
+        try await queue.start()
+        return queue
+    }
+    let size: Int64 = 16 * 1_048_576
+    let first = try await queue()
+    let id = await first.add([JobDraft(
+        url: old.url("a.bin", size: size, ["throttle": "1048576"]), origin: .manual, name: "a.bin", destinationDirectory: directory.url.path(percentEncoded: false),
+        request: RequestContext(headers: [HTTPHeader(name: "X-Own", value: "typed")]),
+        secrets: JobSecrets(cookie: "session=old", authorization: "Basic b2xk"))])[0]
+    await eventually { try! old.requests().contains { $0.range != "bytes=0-0" } }
+    #expect(try old.requests().allSatisfy { $0.headers["cookie"] == "session=old" && $0.headers["authorization"] == "Basic b2xk" })
+    if !isRunning { await first.pause([id]) }
+    try await first.updateLink(id, newURL: new.url("a.bin", size: size, ["throttle": "1048576"]))
+    await first.shutDown()
+
+    let second = try await queue()
+    let checked = try new.requests().count
+    await second.resume([id])
+    await eventually { try! new.requests().count > checked + 1 }
+    await second.shutDown()
+    let requests = try new.requests()
+    #expect(requests.allSatisfy { $0.headers["cookie"] == nil && $0.headers["authorization"] == nil })
+    // What the owner typed goes with the job's link, which is now this one.
+    #expect(requests.allSatisfy { $0.headers["x-own"] == "typed" })
+    #expect(try secrets.jobSecrets(id) == JobSecrets())
+    let saved = await jobs.jobs.first?.request
+    #expect(saved?.hasCookie == false && saved?.hasAuthorization == false)
+}
+
+/// The new link may bring a sign-in of its own, and a new link on the same site keeps the old one.
+@Test func updateLinkUsesTheSignInOfTheNewLink() async throws {
+    let h = try await Harness.started()
+    let id = await h.add(1)[0]
+    await h.expectActive([id])
+    try h.secrets.setJobSecrets(JobSecrets(cookie: "a=1", authorization: "Basic b2xk"), for: id)
+    try await h.queue.updateLink(id, newURL: link("other"))
+    #expect(try h.secrets.jobSecrets(id) == JobSecrets(cookie: "a=1", authorization: "Basic b2xk"))
+    let url = URL(string: "http://u:p@127.0.0.2:9/f/other")!
+    try await h.queue.updateLink(id, newURL: url)
+    // The engine needs it to check the link.
+    #expect(await h.engine.replaced.last?.new == url)
+    #expect(await h.job(id)?.primaryURL == URL(string: "http://127.0.0.2:9/f/other"))
+    #expect(try h.secrets.jobSecrets(id) == JobSecrets(authorization: JobSecrets.basic(user: "u", password: "p")))
 }

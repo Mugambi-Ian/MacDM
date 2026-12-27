@@ -9,24 +9,28 @@ private final class SmallVolume {
     let url: URL
     private let temporary: TemporaryDirectory
 
-    init(megabytes: Int) throws {
+    init(megabytes: Int) async throws {
         temporary = try TemporaryDirectory()
         url = temporary.url.appending(path: "volume", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let image = temporary.url.appending(path: "volume.dmg").path(percentEncoded: false)
-        try Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "MACDMTEST", "-quiet", image)
-        try Self.hdiutil("attach", image, "-nobrowse", "-noverify", "-quiet", "-mountpoint", url.path(percentEncoded: false))
+        try await Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "MACDMTEST", "-quiet", image)
+        try await Self.hdiutil("attach", image, "-nobrowse", "-noverify", "-quiet", "-mountpoint", url.path(percentEncoded: false))
     }
 
-    deinit { try? Self.hdiutil("detach", url.path(percentEncoded: false), "-force", "-quiet") }
+    deinit { try? Self.start(["detach", url.path(percentEncoded: false), "-force", "-quiet"]).waitByPolling() }
 
-    private static func hdiutil(_ arguments: String...) throws {
+    private static func start(_ arguments: [String]) throws -> Process {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/hdiutil")
         process.arguments = arguments
         try process.run()
-        process.waitByPolling()
-        guard !process.isRunning, process.terminationStatus == 0 else {
+        return process
+    }
+
+    private static func hdiutil(_ arguments: String...) async throws {
+        let process = try start(arguments)
+        guard try await process.exited(), process.terminationStatus == 0 else {
             throw CocoaError(.featureUnsupported)
         }
     }
@@ -41,7 +45,7 @@ private final class SmallVolume {
 
     @Test(arguments: [DuplicatePolicy.number, .overwrite, .skip])
     func aPartOnAnotherVolumeIsCopied(_ policy: DuplicatePolicy) async throws {
-        let volume = try SmallVolume(megabytes: 12)
+        let volume = try await SmallVolume(megabytes: 12)
         defer { withExtendedLifetime(volume) {} }
         var world = try World()
         world.settings.duplicatePolicy = policy
@@ -73,7 +77,7 @@ private final class SmallVolume {
     }
 
     @Test func aFullTargetVolumeLeavesEverythingAsItWas() async throws {
-        let volume = try SmallVolume(megabytes: 4)
+        let volume = try await SmallVolume(megabytes: 4)
         defer { withExtendedLifetime(volume) {} }
         var world = try World()
         world.settings.duplicatePolicy = .overwrite
