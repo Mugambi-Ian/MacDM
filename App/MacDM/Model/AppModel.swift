@@ -66,6 +66,13 @@ final class AppModel {
     var alertMessage: String?
     var importSession: ImportSession?
 
+    /// Menu bar, Dock, clipboard, notifications, login item. nil in tests that don't need them.
+    private(set) var desktop: DesktopServices?
+
+    func installDesktop(_ dependencies: DesktopDependencies) {
+        desktop = DesktopServices(model: self, dependencies: dependencies)
+    }
+
     @ObservationIgnored var didOfferImport = false
     @ObservationIgnored lazy var support = SupportServices.make(for: services)
 
@@ -110,6 +117,7 @@ final class AppModel {
     func start() async {
         guard eventTask == nil else { return }
         if let loaded = try? await services.settings.load() { settings = loaded }
+        desktop?.settingsChanged()
         let stream = await queue.events()
         eventTask = Task { [weak self] in
             for await event in stream {
@@ -136,11 +144,16 @@ final class AppModel {
         case .jobRemoved(let id): drop(id)
         case .progress(let progress): receive(progress)
         case .activity(let id, let activity): boxes[id]?.row.activity = activity
-        case .summary(let new): if new != summary { summary = new }
+        case .summary(let new):
+            if new != summary {
+                summary = new
+                desktop?.summaryChanged()
+            }
         }
     }
 
     private func apply(_ job: Job) {
+        desktop?.jobChanged(from: boxes[job.id]?.row.job, to: job)
         guard let box = boxes[job.id] else {
             boxes[job.id] = RowBox(JobRow(job: job))
             setNeedsRebuild()
@@ -164,6 +177,7 @@ final class AppModel {
     }
 
     private func drop(_ id: Job.ID) {
+        desktop?.jobRemoved(id)
         boxes[id] = nil
         pending[id] = nil
         lastApplied[id] = nil

@@ -12,11 +12,6 @@ struct CaptureSettingsView: View {
     var body: some View { PlaceholderSettingsView(title: "Capture", symbol: "link") }
 }
 
-/// WP16.
-struct NotificationSettingsView: View {
-    var body: some View { PlaceholderSettingsView(title: "Notifications", symbol: "bell") }
-}
-
 /// WP21 to WP23.
 struct AfterDownloadSettingsView: View {
     var body: some View { PlaceholderSettingsView(title: "After Download", symbol: "checkmark.seal") }

@@ -16,6 +16,7 @@ final class ImportSheetTests: XCTestCase {
         app.launchEnvironment = [
             "MACDM_DATA_DIR": directory.appending(path: "data").path,
             "MACDM_HYPERDM_DIR": directory.appending(path: "hyperdm").path,
+            "MACDM_DISABLE_SYSTEM_HOOKS": "1",
         ]
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
     }

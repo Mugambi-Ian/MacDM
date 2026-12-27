@@ -11,7 +11,7 @@ final class SmokeTests: XCTestCase {
         directory = FileManager.default.temporaryDirectory.appending(path: "macdm-ui-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         app = XCUIApplication()
-        app.launchEnvironment = ["MACDM_DATA_DIR": directory.path]
+        app.launchEnvironment = ["MACDM_DATA_DIR": directory.path, "MACDM_DISABLE_SYSTEM_HOOKS": "1"]
     }
 
     override func tearDown() async throws {

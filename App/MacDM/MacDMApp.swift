@@ -10,6 +10,8 @@ struct MacDMApp: App {
         let model = AppModel()
         _model = State(initialValue: model)
         AppDelegate.model = model
+        // Before launch finishes, so that a notification click that started the app arrives.
+        model.installDesktop(.make())
         // Notes whether this is the first launch before anything can write the settings.
         _ = model.support
     }
@@ -36,6 +38,11 @@ struct MacDMApp: App {
             SettingsView(model: model)
         }
 
-        // The menu bar extra (spec/06) goes here.
+        MenuBarExtra(isInserted: model.setting(\.showMenuBarItem)) {
+            MenuBarContent(model: model)
+        } label: {
+            MenuBarLabel(model: model)
+        }
+        .menuBarExtraStyle(.window)
     }
 }

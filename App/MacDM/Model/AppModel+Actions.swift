@@ -86,9 +86,9 @@ extension AppModel {
             command { await $0.resume(failed) }
         case .getInfo: showDetails(targets[0])
         case .copyLink:
-            system.copy(jobs(targets).compactMap { $0.primaryURL?.absoluteString }.joined(separator: "\n"))
+            copy(jobs(targets).compactMap { $0.primaryURL?.absoluteString }.joined(separator: "\n"))
         case .copyPath:
-            system.copy(files.map { $0.path(percentEncoded: false) }.joined(separator: "\n"))
+            copy(files.map { $0.path(percentEncoded: false) }.joined(separator: "\n"))
         case .updateLink: prompt = Prompt(kind: .updateLink, ids: targets)
         case .addMirror: prompt = Prompt(kind: .addMirror, ids: targets)
         case .speedLimit: prompt = Prompt(kind: .speedLimit, ids: targets)
@@ -103,6 +103,12 @@ extension AppModel {
             fileRemoval = Removal(ids: completed, affected: jobs(completed))
         case .connections, .priority, .category, .verify, .extract: break  // submenus and M3
         }
+    }
+
+    /// The clipboard watcher must not offer what MacDM put there itself.
+    private func copy(_ text: String) {
+        system.copy(text)
+        desktop?.didWritePasteboard()
     }
 
     private func command(_ work: @escaping @Sendable (any QueueFacade) async -> Void) {
@@ -338,6 +344,7 @@ extension AppModel {
 
     func updateSettings(_ change: (inout Settings) -> Void) {
         change(&settings)
+        desktop?.settingsChanged()
         let value = settings
         let store = services.settings
         command { queue in
