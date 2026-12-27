@@ -83,6 +83,16 @@ public actor DownloadEngine: Downloading {
     public func resetStallTimers() async {
         for runner in runners.values { runner.resetStallTimer() }
     }
+
+    /// For fetches outside a job of the engine's own: same cookies, credentials, proxy, and limits.
+    /// `request.sources[0]` is the origin that the job's secrets belong to.
+    package func makeFetchSession(_ request: JobRequest) -> FetchSession {
+        FetchSession(request: request, environment: environment, clock: clock, globalLimit: globalLimit,
+                     speedLimit: limits?[request.jobID] ?? request.speedLimit) { [weak self] in
+            guard let limits = await self?.limits else { return request.speedLimit }
+            return limits[request.jobID]
+        }
+    }
 }
 
 /// Splits a request into clean URLs and the rules for asking them.
