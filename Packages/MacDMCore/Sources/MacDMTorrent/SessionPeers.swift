@@ -53,11 +53,20 @@ extension TorrentSession {
         let ready = known.filter { address, peer in
             peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !banned.contains(address.banKey)
         }
-        // Those that worked before come first.
-        for (address, _) in ready.shuffled().sorted(by: { $0.value.hasConnected && !$1.value.hasConnected }) {
+        for address in order(ready) {
             guard peers.count < limits.maximumPeers, services.budget.beginOutgoing() else { return }
             connect(to: address, by: known[address]?.hints.contains(.supportsUTP) == true ? .utpFirst : .together)
         }
+    }
+
+    /// Neighbours on the local network first, then those that worked before, and then by the priority on
+    /// which both sides agree (BEP 40), or at random where that is unknown.
+    private func order(_ ready: [PeerAddress: KnownPeer]) -> [PeerAddress] {
+        let port = services.port().announced
+        return ready.map { address, peer in
+            (address: address, group: peer.origin == .local ? 2 : peer.hasConnected ? 1 : 0,
+             priority: services.external.priority(of: address, port: port) ?? UInt32.random(in: .min ... .max))
+        }.sorted { ($0.group, $0.priority) > ($1.group, $1.priority) }.map(\.address)
     }
 
     /// The caller has taken a place in the budget.
@@ -386,7 +395,7 @@ extension TorrentSession {
     }
 
     private func haveChanged(_ peer: Peer) {
-        guard peer.isSeed else { return }
+        guard peer.wantsNothing else { return }
         if let address = peer.listenAddress { known[address]?.isSeed = true }
         if phase == .seeding { disconnect(peer, .useless) }
     }
@@ -589,7 +598,7 @@ extension TorrentSession {
 
     // MARK: Extensions
 
-    private func sendExtensionHandshake(_ peer: Peer) {
+    func sendExtensionHandshake(_ peer: Peer) {
         guard let host else { return }
         var messages: [String: UInt8] = [:]
         var fields: [String: Bencode] = [:]
@@ -598,6 +607,7 @@ extension TorrentSession {
             messages[handler.name] = UInt8(index + 1)
             fields.merge(handler.handshakeFields(host)) { first, _ in first }
         }
+        if isComplete { fields["upload_only"] = .integer(1) }
         send(.extended(id: 0, payload: ExtensionHandshake.encode(messages: messages, port: services.port().listening.map { _ in services.port().announced },
                                                                  extra: fields)), to: peer)
     }
@@ -611,6 +621,7 @@ extension TorrentSession {
         }
         guard let handshake = ExtensionHandshake(payload) else { return false }
         peer.handshake = handshake
+        if let value = handshake.fields["upload_only"]?.integerValue { peer.isUploadOnly = value != 0 }
         if peer.isIncoming, peer.listenAddress == nil, let port = handshake.port, let address = PeerAddress(ip: peer.stream.remote.ip, port: port) {
             peer.listenAddress = address
             identities[peer.id] = peer.identity
@@ -621,8 +632,9 @@ extension TorrentSession {
             addPeers([address], .incoming)
             if known[address]?.connection == nil { known[address]?.connection = peer.id }
             known[address]?.hasConnected = true
-            if peer.isSeed { known[address]?.isSeed = true }
         }
+        haveChanged(peer)
+        guard peers[peer.id] != nil else { return true }
         for handler in handlers where handshake.messages[handler.name] != nil { handler.peerReady(peer.id, handshake, host) }
         return true
     }

@@ -88,6 +88,10 @@ final class Peer {
 
     var isReady: Bool { state == .ready }
     var isSeed: Bool { have?.isComplete ?? false }
+    /// It wants nothing from anybody (BEP 21): it has all, or all it was told to get.
+    var isUploadOnly = false
+    /// Two of these have nothing to say to each other.
+    var wantsNothing: Bool { isSeed || isUploadOnly }
     var identity: PeerIdentity { PeerIdentity(address: (listenAddress ?? stream.remote).banKey, id: peerID) }
 
     func drop(_ block: BlockRequest) {
@@ -126,7 +130,7 @@ struct KnownPeer: Sendable {
     var failures = 0
     var nextAttempt = Duration.zero
     var connection: SourceID?
-    /// Has everything: of no use once we are complete.
+    /// Has everything, or wants no more: of no use once we are complete.
     var isSeed = false
     var hasConnected = false
     /// What peer exchange said about it. Unconfirmed.

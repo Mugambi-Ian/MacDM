@@ -761,7 +761,14 @@ actor TorrentSession: QueueActor {
             return
         }
         phase = .seeding
-        for peer in Array(peers.values) where peer.isSeed { disconnect(peer, .useless) }
+        for peer in Array(peers.values) {
+            guard !peer.wantsNothing else {
+                disconnect(peer, .useless)
+                continue
+            }
+            // Says that we want nothing more.
+            if peer.isReady, peer.handshake != nil { sendExtensionHandshake(peer) }
+        }
         rechoke(now)
     }
 

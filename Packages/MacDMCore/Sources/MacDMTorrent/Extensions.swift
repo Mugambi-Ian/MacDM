@@ -164,6 +164,6 @@ final class ExtensionHost {
 
     /// Connected peers with the addresses others can reach them at.
     var connectedPeers: [(id: SourceID, address: PeerAddress?, isSeed: Bool, isOutgoing: Bool)] {
-        session.assumeIsolated { $0.peers.values.filter(\.isReady).map { ($0.id, $0.listenAddress, $0.isSeed, !$0.isIncoming) } }
+        session.assumeIsolated { $0.peers.values.filter(\.isReady).map { ($0.id, $0.listenAddress, $0.wantsNothing, !$0.isIncoming) } }
     }
 }

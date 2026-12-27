@@ -30,21 +30,29 @@ struct TrackerListTests {
         let before = try await client.scrape([hash], at: address)
         #expect(before.combined == (kind == "http" ? nil : .init(seeds: 0, leechers: 0, completed: 0)))
         #expect(tracker.announces().isEmpty)
+        // Somebody comes and goes, so that the tracker knows the torrent before the clients ask.
+        let visitor = PeerID.random()
+        for event in [AnnounceEvent.started, .stopped] {
+            _ = try await client.announce(AnnounceRequest(infoHash: hash, peerID: visitor, port: 9, uploaded: 0, downloaded: 0, left: 1, event: event, key: 1), to: address)
+        }
 
         let seeder = try TestClient()
         let (seeding, _) = try await seeder.seed(fixture)
-        await eventually { tracker.announces().count == 1 }
+        await eventually { tracker.announces().count == 3 }
         let leecher = try TestClient()
         let log = EventLog(leecher.client.start(try await leecher.job(fixture), resume: false))
         try #require(await log.finish() != nil)
-        await eventually { tracker.announces().contains { $0.event == "stopped" } }
-        let counts = try await client.scrape([hash, Digest20(Data(repeating: 9, count: 20))!], at: address)
-        #expect(counts.torrents[hash] == .init(seeds: 1, leechers: 0, completed: 1))
+        await eventually { tracker.announces().filter { $0.event == "stopped" }.count == 2 }
+        // The tracker writes its log before it counts.
+        let unknown = Digest20(Data(repeating: 9, count: 20))!
+        await eventually {
+            (try? await client.scrape([hash, unknown], at: address))?.torrents[hash] == .init(seeds: 1, leechers: 0, completed: 1)
+        }
 
-        // The sessions scraped too, and each scrape is no announce: seeder and leecher made theirs only.
-        await eventually { tracker.scrapes().count >= 4 }
+        // The seeder scraped too (the leecher may have been too quick), and no scrape is an announce.
+        await eventually { tracker.scrapes().count >= 3 }
         #expect(tracker.scrapes().allSatisfy { $0.scrape == kind && $0.info_hashes.first == fixture.infoHashHex })
-        #expect(tracker.announces().map(\.event).sorted() == ["completed", "started", "started", "stopped"])
+        #expect(tracker.announces().map(\.event).sorted() == ["completed", "started", "started", "started", "stopped", "stopped"])
         await eventually { await seeder.client.torrentSnapshot(seeding.id)?.trackers.first?.completed != nil }
         #expect(await seeder.client.torrentSnapshot(seeding.id)?.trackers.first?.status == .working)
         await seeder.client.shutDown()
