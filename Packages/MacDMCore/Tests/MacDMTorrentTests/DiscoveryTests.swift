@@ -190,7 +190,9 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
                 return await condition()
             }
         }
-        await advance { await leecher.client.session(job.id)?.strikeCounts == [liar.port: 1] }
+        // The clock stands still while the answer is on its way: it must not be taken for silence.
+        await advance { !liar.requests.isEmpty }
+        await eventually { await leecher.client.session(job.id)?.strikeCounts == [liar.port: 1] }
         #expect(log.lastState == nil && TorrentFiles(paths: leecher.folder.paths).loadMetainfo(InfoHash(v1: Digest20(fixture.infoHash)!)) == nil)
         #expect(liar.requests == [0])
         ports.withLock { $0.append(honest) }
