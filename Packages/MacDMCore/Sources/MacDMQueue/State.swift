@@ -99,6 +99,7 @@ extension QueueController {
             }
         }
         if total > 0 { summary.aggregateFraction = received / total }
+        summary.nextScheduleChange = currentTimetable().nextChange
         return summary
     }
 }

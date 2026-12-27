@@ -11,16 +11,23 @@ struct Limits: Equatable {
 
 // The scheduling algorithm (spec/04 section 2).
 extension QueueController {
-    /// Whether a queued or waiting job may not run now, and why. Schedule, network, and disk
-    /// conditions (spec/04 sections 3 and 6) are decided here.
+    /// Whether a job may not run now, and why, in the order of spec/04 section 2 step 2. A job that
+    /// is already running rides out a lost network for 30 s.
     func blockReason(for job: Job, startedByOwner: Bool) -> WaitReason? {
-        nil
+        if !system.volumeAvailable(job.destinationDirectory) { return .disk }
+        if !network.satisfied, job.status != .running || networkGraceExpired { return .network }
+        if startedByOwner { return nil }
+        if network.constrained && settings.pauseOnConstrainedNetwork
+            || network.expensive && settings.pauseOnExpensiveNetwork { return .constrainedNetwork }
+        if !currentTimetable().allowed { return .schedule }
+        return nil
     }
 
     /// The limits in force now (spec/04 section 4). Every limit is computed here.
     func currentLimits() -> Limits {
         var limits = Limits()
-        if settings.limitEnabled, settings.globalLimit > 0 { limits.global = settings.globalLimit }
+        limits.global = settings.limitEnabled && settings.globalLimit > 0
+            ? settings.globalLimit : currentTimetable().windowLimit
         for job in jobs.values where job.status == .running {
             limits.perJob[job.id] = jobLimit(job)
         }
@@ -34,6 +41,13 @@ extension QueueController {
     /// Runs after every relevant change.
     func reschedule() {
         guard isStarted, !isShutDown else { return }
+
+        // Running jobs that may no longer run stop first, which frees their slots.
+        for job in jobs.values where job.status == .running {
+            if let reason = blockReason(for: job, startedByOwner: startedNow.contains(job.id)) {
+                suspend(job.id, reason)
+            }
+        }
 
         // Steps 2 and 3: block, and release what is no longer blocked.
         for job in orderedJobs() where job.status == .queued || job.status == .waiting {
@@ -63,6 +77,16 @@ extension QueueController {
         // All are `running` before any is launched, so each sees the final connection share.
         for id in starting { launch(id) }
         applyEngineSettings()
+        armTimers()
+        updatePower()
+    }
+
+    /// Checkpoints and stops a running job, which then waits.
+    private func suspend(_ id: Job.ID, _ reason: WaitReason) {
+        guard let run = runs[id] else { return }
+        stopRun(run, .pause)
+        setStatus(id, .waiting)
+        setActivity(id, JobActivity(waitReason: reason))
     }
 
     /// Step 8: a job's connection ceiling when the total is capped.
@@ -95,7 +119,7 @@ extension QueueController {
         }
     }
 
-    private func tellEngine(_ call: @escaping @Sendable (any Downloading) async -> Void) {
+    func tellEngine(_ call: @escaping @Sendable (any Downloading) async -> Void) {
         let previous = engineChain
         engineChain = Task { [engine] in
             await previous?.value
