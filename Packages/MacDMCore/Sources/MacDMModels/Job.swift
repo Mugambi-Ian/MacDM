@@ -40,6 +40,8 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
     public var postActions: PostActionOverride?
     /// nil for `.http`.
     public var media: MediaSelection?
+    /// Only for `.torrent`.
+    public var torrent: TorrentState?
     public var createdAt: Date
     public var startedAt: Date?
     public var completedAt: Date?
@@ -53,7 +55,7 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
         queueIndex: Int = 0, connectionPolicy: ConnectionPolicy = .default, speedLimit: Int64? = nil,
         request: RequestContext = RequestContext(), expectedSHA256: String? = nil,
         verification: VerificationState = .none, origin: JobOrigin = .manual, archiveSetID: String? = nil,
-        postActions: PostActionOverride? = nil, media: MediaSelection? = nil,
+        postActions: PostActionOverride? = nil, media: MediaSelection? = nil, torrent: TorrentState? = nil,
         createdAt: Date = Date.now.roundedToMilliseconds, startedAt: Date? = nil, completedAt: Date? = nil,
         lastError: JobError? = nil, warnings: [String] = []
     ) {
@@ -80,6 +82,7 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
         self.archiveSetID = archiveSetID
         self.postActions = postActions
         self.media = media
+        self.torrent = torrent
         self.createdAt = createdAt
         self.startedAt = startedAt
         self.completedAt = completedAt
@@ -114,6 +117,7 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
         archiveSetID = try c.decodeIfPresent(String.self, forKey: .archiveSetID)
         postActions = try c.decodeIfPresent(PostActionOverride.self, forKey: .postActions)
         media = try c.decodeIfPresent(MediaSelection.self, forKey: .media)
+        torrent = try c.decodeIfPresent(TorrentState.self, forKey: .torrent)
         createdAt = try c.value(.createdAt, or: Date(timeIntervalSince1970: 0))
         startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
         completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
@@ -147,7 +151,7 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
     private static let log = Logger(subsystem: "local.macdm.app", category: "models")
 }
 
-public enum JobKind: String, Codable, Sendable, CaseIterable { case http, hls, dash }
+public enum JobKind: String, Codable, Sendable, CaseIterable { case http, hls, dash, torrent }
 
 public enum JobStatus: String, Codable, Sendable, CaseIterable {
     /// Eligible to run when a slot is free.

@@ -69,7 +69,7 @@ extension QueueController {
             connectionPolicy: draft.connectionPolicy ?? settings.defaultConnectionPolicy,
             speedLimit: draft.speedLimit.flatMap { $0 > 0 ? $0 : nil },
             request: request, expectedSHA256: hash, origin: draft.origin, postActions: draft.postActions,
-            media: kind == .http ? nil : draft.media ?? MediaSelection(container: container))
+            media: kind == .http || kind == .torrent ? nil : draft.media ?? MediaSelection(container: container))
         jobs[id] = job
         persist(job)
         emit(.jobChanged(job))

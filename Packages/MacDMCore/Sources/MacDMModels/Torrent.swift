@@ -1,0 +1,351 @@
+import Foundation
+
+// BitTorrent and magnet links (spec/13). Implemented by `TorrentClient` (MacDMTorrent).
+
+/// What a torrent job knows about its torrent. nil in jobs of other kinds.
+public struct TorrentState: Codable, Sendable, Equatable {
+    /// 40 lowercase hex characters.
+    public var infoHash: String
+    /// The original magnet URI, if the job was added that way.
+    public var magnet: String?
+    /// False while the metadata of a magnet link is being fetched. `files` is empty until then.
+    public var metadataComplete: Bool
+    public var pieceLength: Int64
+    public var pieceCount: Int
+    public var isPrivate: Bool
+    /// Without padding files.
+    public var files: [TorrentFile]
+    /// Tiers. The addresses can contain private passkeys: never show or log more than the host.
+    public var trackers: [[String]]
+    public var webSeeds: [String]
+    public var uploadedBytes: Int64
+    /// Verified payload.
+    public var downloadedBytes: Int64
+    public var seeding: SeedingState
+    /// nil: the default from settings.
+    public var seedPolicy: SeedPolicy?
+
+    public init(infoHash: String, magnet: String? = nil, metadataComplete: Bool = true, pieceLength: Int64 = 0,
+                pieceCount: Int = 0, isPrivate: Bool = false, files: [TorrentFile] = [], trackers: [[String]] = [],
+                webSeeds: [String] = [], uploadedBytes: Int64 = 0, downloadedBytes: Int64 = 0,
+                seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil) {
+        self.infoHash = infoHash
+        self.magnet = magnet
+        self.metadataComplete = metadataComplete
+        self.pieceLength = pieceLength
+        self.pieceCount = pieceCount
+        self.isPrivate = isPrivate
+        self.files = files
+        self.trackers = trackers
+        self.webSeeds = webSeeds
+        self.uploadedBytes = uploadedBytes
+        self.downloadedBytes = downloadedBytes
+        self.seeding = seeding
+        self.seedPolicy = seedPolicy
+    }
+
+    /// Requires `infoHash`; everything else has a default.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        infoHash = try c.decode(String.self, forKey: .infoHash)
+        magnet = try c.decodeIfPresent(String.self, forKey: .magnet)
+        metadataComplete = try c.value(.metadataComplete, or: false)
+        pieceLength = try c.value(.pieceLength, or: 0)
+        pieceCount = try c.value(.pieceCount, or: 0)
+        isPrivate = try c.value(.isPrivate, or: false)
+        files = try c.value(.files, or: [])
+        trackers = try c.value(.trackers, or: [])
+        webSeeds = try c.value(.webSeeds, or: [])
+        uploadedBytes = try c.value(.uploadedBytes, or: 0)
+        downloadedBytes = try c.value(.downloadedBytes, or: 0)
+        seeding = try c.value(.seeding, or: .notStarted)
+        seedPolicy = try c.decodeIfPresent(SeedPolicy.self, forKey: .seedPolicy)
+    }
+
+    /// Size of the wanted files.
+    public var wantedBytes: Int64 {
+        files.reduce(0) { sum, file in
+            guard file.wanted else { return sum }
+            let (total, overflow) = sum.addingReportingOverflow(max(0, file.length))
+            return overflow ? .max : total
+        }
+    }
+}
+
+public struct TorrentFile: Codable, Sendable, Equatable {
+    /// Sanitised components, relative to the torrent's folder.
+    public var path: [String]
+    public var length: Int64
+    public var wanted: Bool
+    /// -1 low, 0 normal, 1 high.
+    public var priority: Int
+
+    public init(path: [String], length: Int64, wanted: Bool = true, priority: Int = 0) {
+        self.path = path
+        self.length = length
+        self.wanted = wanted
+        self.priority = priority
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode([String].self, forKey: .path)
+        length = try c.decode(Int64.self, forKey: .length)
+        wanted = try c.value(.wanted, or: true)
+        priority = try c.value(.priority, or: 0)
+    }
+}
+
+public enum SeedPolicy: Codable, Sendable, Equatable {
+    case stopWhenComplete
+    /// Uploaded bytes divided by the size of the wanted files.
+    case untilRatio(Double)
+    /// Minutes spent seeding.
+    case untilMinutes(Int)
+    case forever
+
+    public static let `default` = SeedPolicy.untilRatio(1.0)
+
+    private enum CodingKeys: String, CodingKey { case type, ratio, minutes }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "stopWhenComplete": self = .stopWhenComplete
+        case "untilRatio": self = .untilRatio(try c.decode(Double.self, forKey: .ratio))
+        case "untilMinutes": self = .untilMinutes(try c.decode(Int.self, forKey: .minutes))
+        case "forever": self = .forever
+        default: throw c.unknownType(.type, type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .stopWhenComplete: try c.encode("stopWhenComplete", forKey: .type)
+        case .untilRatio(let ratio):
+            try c.encode("untilRatio", forKey: .type)
+            try c.encode(ratio, forKey: .ratio)
+        case .untilMinutes(let minutes):
+            try c.encode("untilMinutes", forKey: .type)
+            try c.encode(minutes, forKey: .minutes)
+        case .forever: try c.encode("forever", forKey: .type)
+        }
+    }
+}
+
+public enum SeedingState: Codable, Sendable, Equatable {
+    public enum StopReason: String, Codable, Sendable, CaseIterable {
+        case policyMet, byOwner, filesMissing
+    }
+
+    case notStarted
+    case active(since: Date)
+    case stopped(StopReason)
+
+    private enum CodingKeys: String, CodingKey { case type, since, reason }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "notStarted": self = .notStarted
+        case "active": self = .active(since: try c.decode(Date.self, forKey: .since))
+        case "stopped": self = .stopped(try c.decode(StopReason.self, forKey: .reason))
+        default: throw c.unknownType(.type, type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .notStarted: try c.encode("notStarted", forKey: .type)
+        case .active(let since):
+            try c.encode("active", forKey: .type)
+            try c.encode(since, forKey: .since)
+        case .stopped(let reason):
+            try c.encode("stopped", forKey: .type)
+            try c.encode(reason, forKey: .reason)
+        }
+    }
+}
+
+public enum TorrentInput: Sendable, Equatable {
+    /// Contents of a `.torrent` file.
+    case file(Data)
+    /// A `magnet:` URI.
+    case magnet(String)
+}
+
+/// What the Add sheet shows, and everything needed to make the job.
+public struct TorrentPreview: Sendable, Equatable {
+    /// For `Job.name`. The display name of a magnet link until its metadata arrives.
+    public var name: String
+    /// For `Job.sources[0].url`: the magnet URI, or a `file:` URL of the stored metainfo.
+    public var sourceURL: URL
+    /// nil for a magnet link.
+    public var totalBytes: Int64?
+    /// For `Job.torrent`.
+    public var state: TorrentState
+
+    public init(name: String, sourceURL: URL, totalBytes: Int64?, state: TorrentState) {
+        self.name = name
+        self.sourceURL = sourceURL
+        self.totalBytes = totalBytes
+        self.state = state
+    }
+}
+
+/// Live numbers for the details popover, polled while it is visible.
+public struct TorrentProgress: Sendable, Equatable {
+    public enum Phase: Sendable, Equatable {
+        case gettingMetadata
+        /// "Checking files…", 0...1.
+        case checking(Double)
+        case downloading
+        case seeding
+        case stopping
+    }
+
+    public struct FileProgress: Sendable, Equatable {
+        /// Verified bytes.
+        public var received: Int64
+        public var length: Int64
+        public init(received: Int64, length: Int64) {
+            self.received = received
+            self.length = length
+        }
+    }
+
+    public struct TrackerRow: Sendable, Equatable {
+        public enum Status: Sendable, Equatable {
+            case notContacted, announcing, working
+            case failed(String)
+        }
+        /// Never the full address.
+        public var host: String
+        public var tier: Int
+        public var status: Status
+        /// Time until the next announce.
+        public var nextAnnounce: Duration?
+        /// Time since the last answer.
+        public var lastAnnounce: Duration?
+        public var peersReturned: Int
+        /// As told by the tracker.
+        public var seeds: Int?
+        public var leechers: Int?
+        public init(host: String, tier: Int, status: Status, nextAnnounce: Duration?, lastAnnounce: Duration? = nil,
+                    peersReturned: Int, seeds: Int? = nil, leechers: Int? = nil) {
+            self.host = host
+            self.tier = tier
+            self.status = status
+            self.nextAnnounce = nextAnnounce
+            self.lastAnnounce = lastAnnounce
+            self.peersReturned = peersReturned
+            self.seeds = seeds
+            self.leechers = leechers
+        }
+    }
+
+    public struct PeerRow: Sendable, Equatable {
+        public enum Flag: String, Sendable, CaseIterable {
+            case incoming, interested, choking, unchoked, optimistic, snubbed, seed
+        }
+        public enum Transport: String, Sendable, CaseIterable { case tcp, utp }
+        public var address: String
+        public var transport: Transport
+        /// From the peer id.
+        public var client: String
+        /// 0...1.
+        public var progress: Double
+        public var downloadBytesPerSecond: Double
+        public var uploadBytesPerSecond: Double
+        public var downloadedBytes: Int64
+        public var uploadedBytes: Int64
+        public var flags: Set<Flag>
+        public init(address: String, transport: Transport = .tcp, client: String, progress: Double,
+                    downloadBytesPerSecond: Double, uploadBytesPerSecond: Double, downloadedBytes: Int64 = 0,
+                    uploadedBytes: Int64 = 0, flags: Set<Flag>) {
+            self.address = address
+            self.transport = transport
+            self.client = client
+            self.progress = progress
+            self.downloadBytesPerSecond = downloadBytesPerSecond
+            self.uploadBytesPerSecond = uploadBytesPerSecond
+            self.downloadedBytes = downloadedBytes
+            self.uploadedBytes = uploadedBytes
+            self.flags = flags
+        }
+    }
+
+    public var jobID: Job.ID
+    public var phase: Phase
+    public var downloadedBytes: Int64
+    public var uploadedBytes: Int64
+    public var ratio: Double
+    public var downloadBytesPerSecond: Double
+    public var uploadBytesPerSecond: Double
+    public var peersConnected: Int
+    public var seedsConnected: Int
+    public var peersKnown: Int
+    /// Complete copies among this Mac and the connected peers.
+    public var availability: Double
+    /// Same order as `TorrentState.files`.
+    public var files: [FileProgress]
+    public var trackers: [TrackerRow]
+    public var peersFromDHT: Int
+    public var peersFromExchange: Int
+    /// Every connected peer.
+    public var peers: [PeerRow]
+
+    public init(jobID: Job.ID, phase: Phase, downloadedBytes: Int64 = 0, uploadedBytes: Int64 = 0, ratio: Double = 0,
+                downloadBytesPerSecond: Double = 0, uploadBytesPerSecond: Double = 0, peersConnected: Int = 0,
+                seedsConnected: Int = 0, peersKnown: Int = 0, availability: Double = 0, files: [FileProgress] = [],
+                trackers: [TrackerRow] = [], peersFromDHT: Int = 0, peersFromExchange: Int = 0, peers: [PeerRow] = []) {
+        self.jobID = jobID
+        self.phase = phase
+        self.downloadedBytes = downloadedBytes
+        self.uploadedBytes = uploadedBytes
+        self.ratio = ratio
+        self.downloadBytesPerSecond = downloadBytesPerSecond
+        self.uploadBytesPerSecond = uploadBytesPerSecond
+        self.peersConnected = peersConnected
+        self.seedsConnected = seedsConnected
+        self.peersKnown = peersKnown
+        self.availability = availability
+        self.files = files
+        self.trackers = trackers
+        self.peersFromDHT = peersFromDHT
+        self.peersFromExchange = peersFromExchange
+        self.peers = peers
+    }
+}
+
+/// Implemented by `TorrentClient` (MacDMTorrent).
+public protocol TorrentDownloading: Sendable {
+    /// Throws an `EngineError`. For a file, the metainfo is stored in the data directory.
+    func inspect(_ input: TorrentInput) async throws -> TorrentPreview
+    /// Downloads, or seeds when `job.status` is `completed`.
+    ///
+    /// A download ends with `.metadata` (final counters) and then `.finished`, `.failed`, or
+    /// `.paused`; `FinishedDownload.partPath` is the final path, already renamed. Seeding goes on
+    /// inside the client. Call `start` again with the completed job once post-processing is over, to
+    /// tell the client where the files are now and to receive the events of the seeding: `.progress`,
+    /// then `.metadata` with the final state when it ends.
+    func start(_ job: Job, resume: Bool) -> AsyncStream<JobEvent>
+    /// Saves progress and tells the trackers; takes at most about 3 seconds.
+    func pause(_ id: Job.ID) async
+    func cancel(_ id: Job.ID, deleteFiles: Bool) async
+    /// `files` as in `TorrentState.files`, same order. Ignored when nothing is wanted.
+    func setFileSelection(_ id: Job.ID, _ files: [TorrentFile]) async
+    /// Stops or allows seeding of a running torrent. To seed a job that is not running, call `start`.
+    func setSeeding(_ id: Job.ID, active: Bool) async
+    /// Verifies every piece again, now or, if the job is not running, at its next start.
+    func recheck(_ id: Job.ID) async
+    func reannounce(_ id: Job.ID) async
+    /// nil when the torrent is not active.
+    func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
+    func settingsDidChange() async
+    func shutDown() async
+}

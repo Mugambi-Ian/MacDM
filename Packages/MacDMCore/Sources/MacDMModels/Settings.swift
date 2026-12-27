@@ -104,6 +104,21 @@ public struct Settings: Codable, Sendable, Equatable {
     // MARK: Feeds
     public var feeds: [Feed] = []
 
+    // MARK: Torrents
+    /// TCP listener and UDP (DHT) port.
+    public var torrentPort: Int = 51413
+    /// Accept incoming peer connections.
+    public var torrentListenEnabled: Bool = true
+    public var torrentMaxPeersPerTorrent: Int = 50
+    public var torrentMaxPeersTotal: Int = 200
+    public var torrentDHTEnabled: Bool = true
+    public var torrentPEXEnabled: Bool = true
+    /// Bytes per second, 0: none.
+    public var torrentUploadLimit: Int64 = 0
+    /// Unchoked peers per torrent.
+    public var torrentUploadSlots: Int = 4
+    public var torrentSeedPolicy: SeedPolicy = .default
+
     public var schemaVersion: Int = Settings.currentSchemaVersion
 
     /// Settings written by a newer build.
@@ -126,7 +141,9 @@ public struct Settings: Codable, Sendable, Equatable {
             clipboardAutoAdd, captureExtensions, captureMinimumSize, captureAPIEnabled, captureAPIPort,
             captureAllowedSites, captureBlockedSites, notifyOnComplete, notifyOnFailure, notifyWhenAllDone,
             playSound, verifyChecksums, autoExtract, afterExtract, afterEachDownload, afterAllDownloads,
-            postCommand, webhook, ffmpegPath, preferredVideoHeight, mediaContainer, feeds, schemaVersion
+            postCommand, webhook, ffmpegPath, preferredVideoHeight, mediaContainer, feeds, torrentPort,
+            torrentListenEnabled, torrentMaxPeersPerTorrent, torrentMaxPeersTotal, torrentDHTEnabled,
+            torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, schemaVersion
     }
 
     private struct AnyKey: CodingKey {
@@ -190,6 +207,15 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&preferredVideoHeight, .preferredVideoHeight)
         try c.read(&mediaContainer, .mediaContainer)
         try c.read(&feeds, .feeds)
+        try c.read(&torrentPort, .torrentPort)
+        try c.read(&torrentListenEnabled, .torrentListenEnabled)
+        try c.read(&torrentMaxPeersPerTorrent, .torrentMaxPeersPerTorrent)
+        try c.read(&torrentMaxPeersTotal, .torrentMaxPeersTotal)
+        try c.read(&torrentDHTEnabled, .torrentDHTEnabled)
+        try c.read(&torrentPEXEnabled, .torrentPEXEnabled)
+        try c.read(&torrentUploadLimit, .torrentUploadLimit)
+        try c.read(&torrentUploadSlots, .torrentUploadSlots)
+        try c.read(&torrentSeedPolicy, .torrentSeedPolicy)
         try c.read(&schemaVersion, .schemaVersion)
 
         let all = try decoder.container(keyedBy: AnyKey.self)
@@ -252,6 +278,15 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(preferredVideoHeight, forKey: .preferredVideoHeight)
         try c.encode(mediaContainer, forKey: .mediaContainer)
         try c.encode(feeds, forKey: .feeds)
+        try c.encode(torrentPort, forKey: .torrentPort)
+        try c.encode(torrentListenEnabled, forKey: .torrentListenEnabled)
+        try c.encode(torrentMaxPeersPerTorrent, forKey: .torrentMaxPeersPerTorrent)
+        try c.encode(torrentMaxPeersTotal, forKey: .torrentMaxPeersTotal)
+        try c.encode(torrentDHTEnabled, forKey: .torrentDHTEnabled)
+        try c.encode(torrentPEXEnabled, forKey: .torrentPEXEnabled)
+        try c.encode(torrentUploadLimit, forKey: .torrentUploadLimit)
+        try c.encode(torrentUploadSlots, forKey: .torrentUploadSlots)
+        try c.encode(torrentSeedPolicy, forKey: .torrentSeedPolicy)
         try c.encode(schemaVersion, forKey: .schemaVersion)
 
         var all = encoder.container(keyedBy: AnyKey.self)

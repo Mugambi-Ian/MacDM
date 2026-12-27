@@ -36,6 +36,11 @@ private var fullJob: Job {
         origin: .feed(id: UUID(), itemGUID: "g"), archiveSetID: "0123",
         postActions: PostActionOverride(autoExtract: true, afterEach: .reveal, runCommand: false, sendWebhook: true),
         media: MediaSelection(videoID: "v", audioIDs: ["a"], subtitleIDs: ["s"], container: .mkv),
+        torrent: TorrentState(infoHash: String(repeating: "ab", count: 20), magnet: "magnet:?xt=urn:btih:x",
+                              metadataComplete: false, pieceLength: 16384, pieceCount: 3, isPrivate: true,
+                              files: [TorrentFile(path: ["a", "b"], length: 4, wanted: false, priority: 1)],
+                              trackers: [["udp://t.example:1"]], webSeeds: ["https://w.example/"], uploadedBytes: 1,
+                              downloadedBytes: 2, seeding: .active(since: date), seedPolicy: .untilRatio(1.5)),
         createdAt: date, startedAt: date, completedAt: date,
         lastError: JobError(code: "stalled", message: "m", detail: "d", date: date), warnings: ["w"])
 }
@@ -96,6 +101,15 @@ private var fullSettings: Settings {
     s.feeds = [Feed(url: web, title: "F", enabled: false, intervalMinutes: 60, autoDownload: true, include: ["a"], exclude: ["/b/"],
                     minimumSize: 1, maximumSize: 2, destinationDirectory: "/tmp", subfolderPerFeed: false, category: .music,
                     startPaused: true, keepLatest: 3, etag: "\"e\"", lastModified: "m", lastChecked: date, lastError: "x")]
+    s.torrentPort = 6000
+    s.torrentListenEnabled.toggle()
+    s.torrentMaxPeersPerTorrent = 10
+    s.torrentMaxPeersTotal = 20
+    s.torrentDHTEnabled.toggle()
+    s.torrentPEXEnabled.toggle()
+    s.torrentUploadLimit = 3
+    s.torrentUploadSlots = 5
+    s.torrentSeedPolicy = .untilMinutes(9)
     s.schemaVersion = 2
     return s
 }
@@ -118,6 +132,8 @@ private var fullSettings: Settings {
     try roundTrip(policies)
     let itemStates: [ItemState] = [.new, .seen, .queued(jobID: UUID()), .skipped(reason: "torrent not supported")]
     try roundTrip(itemStates)
+    try roundTrip([SeedPolicy.stopWhenComplete, .untilRatio(0.5), .untilMinutes(3), .forever])
+    try roundTrip([SeedingState.notStarted, .active(since: date), .stopped(.policyMet), .stopped(.byOwner), .stopped(.filesMissing)])
     try roundTrip(JobStatus.allCases)
     try roundTrip(JobKind.allCases)
     try roundTrip(MacDMModels.Category.allCases)
@@ -188,6 +204,7 @@ private var fullSettings: Settings {
     #expect(job.request == RequestContext())
     #expect(job.sources == [Source(url: URL(string: "https://example.com/x.part02.rar")!)])
     #expect(job.warnings.isEmpty)
+    #expect(job.torrent == nil)
 
     #expect(try decode("{}") == Settings())
     let feed: Feed = try decode(#"{"id": "\#(id.uuidString)", "url": "https://example.com/feed"}"#)
@@ -223,6 +240,9 @@ private var fullSettings: Settings {
     #expect(Set(s.captureExtensions).count == s.captureExtensions.count)
     #expect(!s.captureExtensions.contains("png") && !s.captureExtensions.contains("docx"))
     #expect(s.preventSleepWhileDownloading && s.pauseOnConstrainedNetwork && !s.pauseOnExpensiveNetwork)
+    #expect(s.torrentPort == 51413 && s.torrentListenEnabled && s.torrentMaxPeersPerTorrent == 50 && s.torrentMaxPeersTotal == 200)
+    #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
+    #expect(s.torrentSeedPolicy == .untilRatio(1.0))
     #expect(s.verifyChecksums && !s.autoExtract && !s.postCommand.enabled && !s.webhook.enabled)
 }
 
