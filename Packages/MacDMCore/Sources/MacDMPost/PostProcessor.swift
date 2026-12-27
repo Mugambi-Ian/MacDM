@@ -77,11 +77,6 @@ public struct PostEnvironment: Sendable {
     }
 }
 
-public enum Checksum {
-    /// Lowercase hex SHA-256 of a file, read in 1 MiB steps. `progress` receives 0...1.
-    public static func sha256(of file: URL, progress: @Sendable (Double) -> Void = { _ in }) async throws -> String { fatalError("WP21") }
-}
-
 /// Sleep, shut down, or quit once everything is done, after a countdown the owner can cancel
 /// (spec/09 section 7).
 public actor AfterAllController {

@@ -139,6 +139,22 @@ extension QueueController {
         _ = unlink(path)
     }
 
+    /// Post-processing again for the part file of a checksum mismatch, this time without the
+    /// expected hash, so that nothing is verified.
+    func keep(_ id: Job.ID, partPath: String) {
+        let run = Run(id: id, isMedia: jobs[id]?.kind != .http, previous: teardowns.removeValue(forKey: id))
+        run.phase = .processing
+        runs[id] = run
+        change(id) { $0.lastError = nil }
+        setStatus(id, .processing)
+        addWarning("Kept although it does not match the SHA-256 you provided.", to: id)
+        run.task = Task {
+            await run.previous?.value
+            guard run.stop == nil else { return }
+            await self.runPostProcessing(run, partPath: partPath) { $0.expectedSHA256 = nil }
+        }
+    }
+
     // MARK: A run
 
     private func execute(_ run: Run) async {
@@ -333,9 +349,10 @@ extension QueueController {
 
     // MARK: Post-processing
 
-    private func runPostProcessing(_ run: Run, partPath: String) async {
+    private func runPostProcessing(_ run: Run, partPath: String, adjust: (inout Job) -> Void = { _ in }) async {
         let id = run.id
-        guard let job = jobs[id] else { return }
+        guard var job = jobs[id] else { return }
+        adjust(&job)
         run.phase = .processing
         for await event in post.run(job, partPath: partPath) { handle(event, from: run) }
         guard runs[id] === run else { return }

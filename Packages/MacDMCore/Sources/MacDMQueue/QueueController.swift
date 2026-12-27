@@ -354,7 +354,23 @@ public actor QueueController: DraftAccepting, JobInserting {
     }
 
     /// "Keep Anyway" after `checksumMismatch`: finalises the kept part file without verifying it.
-    public func keepAnyway(_ id: Job.ID) async { fatalError("WP21") }
+    /// Does nothing for any other job. The job keeps the hash that was found.
+    public func keepAnyway(_ id: Job.ID) async {
+        guard !isShutDown, runs[id] == nil, let job = jobs[id], job.status == .failed,
+              case .failed(let actual) = job.verification, !actual.isEmpty else { return }
+        guard let partPath = (try? resumeStore.load(id))?.partPath,
+              FileManager.default.fileExists(atPath: partPath) else {
+            change(id) {
+                $0.lastError = JobError(code: "partFileMissing",
+                                        message: "The downloaded data is missing. Choose Download Again.")
+            }
+            await settle()
+            return
+        }
+        forget(id)
+        keep(id, partPath: partPath)
+        await settle()
+    }
 
     public func pauseAll() async {
         await pause(orderedJobs().map(\.id))
@@ -381,7 +397,11 @@ public actor QueueController: DraftAccepting, JobInserting {
         case .paused, .failed:
             forget(id)
             automaticallyRetried.remove(id)
-            change(id) { $0.lastError = nil }
+            change(id) {
+                $0.lastError = nil
+                // What comes down next has not been checked.
+                if case .failed = $0.verification { $0.verification = .none }
+            }
             setStatus(id, .queued)
         case .waiting where engineHolds[id] != nil:
             engineHolds[id] = nil

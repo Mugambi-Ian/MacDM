@@ -31,8 +31,8 @@ private struct SlowStage: PipelineStage {
         var world = try World()
         world.settings.sortIntoCategoryFolders = true
         world.settings.autoExtract = true
-        var job = world.job("a.zip")
-        job.expectedSHA256 = String(repeating: "0", count: 64)
+        // Without a hash to check, a set to extract, or actions configured, only M1's stages run.
+        let job = world.job("a.zip")
         let outcome = await world.run(job, partPath: try world.part(for: job))
         #expect(outcome.stages == [.sorting, .finalising])
         #expect(outcome.job?.verification == VerificationState.none)
