@@ -7,7 +7,7 @@ struct PeerCapabilities: OptionSet, Sendable {
     static let extensionProtocol = PeerCapabilities(rawValue: 1 << 0)
     /// BEP 5.
     static let dht = PeerCapabilities(rawValue: 1 << 1)
-    /// BEP 6. Not implemented yet, only recognised.
+    /// BEP 6.
     static let fast = PeerCapabilities(rawValue: 1 << 2)
     /// BEP 52. Not implemented yet, only recognised.
     static let version2 = PeerCapabilities(rawValue: 1 << 3)
@@ -69,6 +69,11 @@ enum PeerMessage: Sendable, Equatable {
     case cancel(BlockRequest)
     case port(UInt16)
     case extended(id: UInt8, payload: Data)
+    // BEP 6.
+    case suggest(Int)
+    case haveAll, haveNone
+    case reject(BlockRequest)
+    case allowedFast(Int)
     /// Ignored.
     case unknown(UInt8)
 
@@ -80,18 +85,17 @@ enum PeerMessage: Sendable, Equatable {
         case .unchoke: body = Data([1])
         case .interested: body = Data([2])
         case .notInterested: body = Data([3])
-        case .have(let index):
-            body.append(4)
-            body.append(bigEndian: index)
+        case .haveAll: body = Data([14])
+        case .haveNone: body = Data([15])
+        case .have(let index): body = Self.pieceBody(4, index)
+        case .suggest(let index): body = Self.pieceBody(13, index)
+        case .allowedFast(let index): body = Self.pieceBody(17, index)
         case .bitfield(let bits):
             body.append(5)
             body.append(bits)
-        case .request(let block), .cancel(let block):
-            let isRequest = if case .request = self { true } else { false }
-            body.append(isRequest ? 6 : 8)
-            body.append(bigEndian: block.piece)
-            body.append(bigEndian: block.offset)
-            body.append(bigEndian: block.length)
+        case .request(let block): body = Self.blockBody(6, block)
+        case .cancel(let block): body = Self.blockBody(8, block)
+        case .reject(let block): body = Self.blockBody(16, block)
         case .piece(let index, let offset, let data):
             body.reserveCapacity(9 + data.count)
             body.append(7)
@@ -109,6 +113,19 @@ enum PeerMessage: Sendable, Equatable {
         frame.append(bigEndian: body.count)
         frame.append(body)
         return frame
+    }
+
+    private static func pieceBody(_ id: UInt8, _ piece: Int) -> Data {
+        var body = Data([id])
+        body.append(bigEndian: piece)
+        return body
+    }
+
+    private static func blockBody(_ id: UInt8, _ block: BlockRequest) -> Data {
+        var body = pieceBody(id, block.piece)
+        body.append(bigEndian: block.offset)
+        body.append(bigEndian: block.length)
+        return body
     }
 }
 
@@ -189,13 +206,17 @@ struct PeerMessageParser {
         case 0...3:
             try require(payload.isEmpty)
             return [.choke, .unchoke, .interested, .notInterested][Int(id)]
-        case 4:
+        case 14, 15:
+            try require(payload.isEmpty)
+            return id == 14 ? .haveAll : .haveNone
+        case 4, 13, 17:
             try require(payload.count == 4)
-            return .have(payload.bigEndian(at: 0))
+            let piece = payload.bigEndian(at: 0)
+            return id == 4 ? .have(piece) : id == 13 ? .suggest(piece) : .allowedFast(piece)
         case 5: return .bitfield(Data(payload))
-        case 6, 8:
+        case 6, 8, 16:
             try require(payload.count == 12)
-            return id == 6 ? .request(block()) : .cancel(block())
+            return id == 6 ? .request(block()) : id == 8 ? .cancel(block()) : .reject(block())
         case 7:
             try require(payload.count > 8)
             return .piece(index: payload.bigEndian(at: 0), offset: payload.bigEndian(at: 4), data: Data(payload.dropFirst(8)))

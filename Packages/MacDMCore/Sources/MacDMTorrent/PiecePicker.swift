@@ -187,7 +187,8 @@ struct PiecePicker {
     // MARK: Requests
 
     /// Up to `count` blocks for this source to fetch.
-    mutating func pick(for source: SourceID, have: Bitfield, count: Int) -> [BlockRequest] {
+    /// Of the pieces that could be started, one of `preferred` is, unless another has a higher priority.
+    mutating func pick(for source: SourceID, have: Bitfield, count: Int, preferring preferred: [Int] = []) -> [BlockRequest] {
         var result: [BlockRequest] = []
         guard count > 0 else { return result }
         if openBlocks > 0 {
@@ -202,7 +203,7 @@ struct PiecePicker {
                 if result.count >= count { return result }
             }
         }
-        while result.count < count, let piece = startPiece(for: source, have) { take(from: piece, source, count, &result) }
+        while result.count < count, let piece = startPiece(for: source, have, preferred) { take(from: piece, source, count, &result) }
         if result.count < count, openBlocks == 0, waiting.isEmpty { endGame(source, have, count, &result) }
         return result
     }
@@ -219,7 +220,7 @@ struct PiecePicker {
         return owner == source
     }
 
-    private mutating func startPiece(for source: SourceID, _ have: Bitfield) -> Int? {
+    private mutating func startPiece(for source: SourceID, _ have: Bitfield, _ preferred: [Int]) -> Int? {
         guard !waiting.isEmpty else { return nil }
         var candidates: [PieceCandidate] = []
         for piece in waiting where have[piece] && !isExcluded(piece, source) {
@@ -227,6 +228,11 @@ struct PiecePicker {
             candidates.append(PieceCandidate(piece: piece, priority: priorities[piece] ?? 0, availability: availability[piece]))
         }
         guard !candidates.isEmpty else { return nil }
+        if !preferred.isEmpty {
+            let highest = candidates.reduce(-1) { max($0, $1.priority) }
+            let suggested = candidates.filter { $0.priority == highest && preferred.contains($0.piece) }
+            if !suggested.isEmpty { candidates = suggested }
+        }
         let piece = strategy.select(from: candidates, verifiedCount: verified.setCount)
         guard waiting.remove(piece) != nil else { return nil }
         let count = geometry.blockCount(of: piece)
@@ -279,6 +285,16 @@ struct PiecePicker {
             partial.open += 1
             openBlocks += 1
         }
+    }
+
+    /// The source refuses this block. True: the whole piece goes to others.
+    mutating func reject(_ request: BlockRequest, of source: SourceID) -> Bool {
+        guard let partial = partials[request.piece], partial.isExclusive, partial.owner == source else {
+            release(request, of: source)
+            return false
+        }
+        restart(request.piece)
+        return true
     }
 
     /// The source is choking, stalled, or gone: everything it was asked for goes to others.

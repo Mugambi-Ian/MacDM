@@ -26,6 +26,10 @@ final class Peer {
 
     var peerID: PeerID?
     var capabilities: PeerCapabilities = []
+    /// The one its handshake named: a hybrid torrent has two.
+    var wireHash: Digest20?
+    /// nil unless both sides speak the fast extension.
+    var fast: FastState?
     var handshake: ExtensionHandshake?
     /// Where others can connect to it: its address for outgoing connections, or what it told us.
     var listenAddress: PeerAddress?

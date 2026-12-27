@@ -89,6 +89,8 @@ actor TorrentSession: QueueActor {
     /// Blocks can be judged after their sender has left.
     var identities: [SourceID: PeerIdentity] = [:]
     var choker = Choker()
+    /// A peer refused requests: others can have them at once.
+    var hasReleasedBlocks = false
     var nextChoke = Duration.zero
     private var nextInterestCheck = Duration.zero
     private var nextCheckpoint = Duration.zero
@@ -491,7 +493,11 @@ actor TorrentSession: QueueActor {
         if handlers.isEmpty { startHandlers(with: nil) }
         if content.metainfo.isPrivate { handlers.removeAll(where: \.isForbiddenForPrivateTorrents) }
         startPeerSources()
-        for peer in peers.values where peer.isReady { adoptEarlyState(of: peer) }
+        for peer in peers.values where peer.isReady {
+            // What was found on disk after we told them what we have.
+            for piece in content.picker.verified.indexes { send(.have(piece), to: peer) }
+            adoptEarlyState(of: peer)
+        }
         if !content.isFinished, content.picker.isComplete { return finishDownload() }
         tick()
     }

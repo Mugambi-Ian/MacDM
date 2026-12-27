@@ -21,7 +21,7 @@ public struct TorrentEnvironment: Sendable {
     var dht: DHTConfiguration? = DHTConfiguration()
     /// In addition to the DHT.
     var peerSources: [any PeerSourcing] = []
-    var capabilities: PeerCapabilities = [.extensionProtocol, .dht]
+    var capabilities: PeerCapabilities = [.extensionProtocol, .dht, .fast]
     var strategy: @Sendable (Job) -> any PieceSelecting = { _ in RarestFirst() }
     /// nil: TCP.
     var connector: (any StreamConnecting)?
