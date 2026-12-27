@@ -133,6 +133,8 @@ actor TorrentSession: QueueActor {
     private var drainDeadline: Duration?
 
     private var ticker: Task<Void, Never>?
+    /// Gives the files their final names.
+    private var finishing: Task<Result<String, StorageError>, Never>?
     private var isStopping = false
     private var hasEnded = false
     private var endWaiters: [CheckedContinuation<Void, Never>] = []
@@ -383,8 +385,11 @@ actor TorrentSession: QueueActor {
 
         var directory = job.destinationDirectory
         let root: String
-        if isSeedingJob {
-            guard let final = job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
+        // Complete, but stopped before anybody heard of it.
+        let unannounced = isSeedingJob ? nil : await completedPath(metainfo, resume, wanted)
+        let isInPlace = isSeedingJob || unannounced != nil
+        if isInPlace {
+            guard let final = unannounced ?? job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
             let url = URL(filePath: final, directoryHint: .notDirectory)
             directory = url.deletingLastPathComponent().path(percentEncoded: false)
             root = url.lastPathComponent
@@ -393,7 +398,7 @@ actor TorrentSession: QueueActor {
         }
         var layout = FileLayout(directory: directory, root: root, metainfo: metainfo, wanted: wanted)
         if layout.directory.count > 1, layout.directory.hasSuffix("/") { layout.directory.removeLast() }
-        let storage = TorrentStorage(geometry: PieceGeometry(metainfo), layout: layout, isWritable: !isSeedingJob)
+        let storage = TorrentStorage(geometry: PieceGeometry(metainfo), layout: layout, isWritable: !isInPlace)
         let present: [Bool]
         do {
             present = try await storage.prepare()
@@ -407,11 +412,11 @@ actor TorrentSession: QueueActor {
         if isSeedingJob, zip(wanted, present).contains(where: { $0 && !$1 }) { throw EngineError.filesMissing }
         guard !isStopping else { return await storage.closeFiles() }
         content = TorrentContent(metainfo: metainfo, files: selection, storage: storage, path: layout.rootPath,
-                                 isFinished: isSeedingJob, strategy: strategy)
+                                 isFinished: isInPlace, strategy: strategy)
 
         // Trust the record only as far as the files it speaks of are there.
         var verified: Bitfield?
-        if let resume, !resume.needsCheck, resume.path == layout.rootPath || isSeedingJob,
+        if let resume, !resume.needsCheck, resume.path == layout.rootPath || isInPlace,
            let pieces = Bitfield(count: metainfo.pieceCount, wire: resume.pieces) {
             verified = pieces
         }
@@ -424,7 +429,7 @@ actor TorrentSession: QueueActor {
         }
         guard !isStopping, let content else { return }
 
-        if !isSeedingJob {
+        if !isInPlace {
             let needed = content.wantedTotal - content.received
             if let available = await storage.availableBytes(), needed > available {
                 throw EngineError.insufficientDiskSpace(needed: needed, available: available)
@@ -435,8 +440,31 @@ actor TorrentSession: QueueActor {
             guard content.picker.isComplete else { throw EngineError.filesMissing }
             if isPolicyMet { return await end(.seedingDone(.policyMet)) }
             beginSeeding()
+        } else if let unannounced {
+            phase = .finishing
+            await finished(unannounced)
+            guard !isStopping else { return }
         }
         await startNetworking()
+    }
+
+    /// Where the files of a finished download are, when the job does not know yet that it is one.
+    private func completedPath(_ metainfo: Metainfo, _ resume: TorrentResume?, _ wanted: [Bool]) async -> String? {
+        guard let resume, resume.isComplete, !resume.needsCheck, resume.jobID == job.id, resume.path.hasPrefix("/"), resume.path != "/",
+              let pieces = Bitfield(count: metainfo.pieceCount, wire: resume.pieces)
+        else { return nil }
+        let geometry = PieceGeometry(metainfo)
+        for (index, isWanted) in wanted.enumerated() where isWanted {
+            for piece in geometry.pieces(ofFile: index).map(Array.init) ?? [] where !pieces[piece] { return nil }
+        }
+        let url = URL(filePath: resume.path, directoryHint: .notDirectory)
+        let layout = FileLayout(directory: url.deletingLastPathComponent().path(percentEncoded: false), root: url.lastPathComponent,
+                                metainfo: metainfo, wanted: wanted)
+        let storage = TorrentStorage(geometry: geometry, layout: layout, isWritable: false)
+        let present = try? await storage.prepare()
+        await storage.closeFiles()
+        guard let present, !zip(wanted, present).contains(where: { $0 && !$1 }) else { return nil }
+        return resume.path
     }
 
     private static func dropMissing(_ pieces: Bitfield, _ geometry: PieceGeometry, _ present: [Bool]) -> Bitfield {
@@ -888,12 +916,14 @@ actor TorrentSession: QueueActor {
         stopWebSeeds()
         let storage = content.storage
         let name = finalName(content.metainfo)
+        let work = Task { [identity] in
+            do throws(StorageError) { return Result<String, StorageError>.success(try await storage.finish(name: name, magnet: identity.magnet)) } catch { return .failure(error) }
+        }
+        finishing = work
         Task {
-            do {
-                let path = try await storage.finish(name: name, magnet: identity.magnet)
-                await finished(path)
-            } catch let error as StorageError {
-                await end(end(for: error))
+            switch await work.value {
+            case .success(let path): await finished(path)
+            case .failure(let error): await end(end(for: error))
             }
         }
     }
@@ -1103,6 +1133,12 @@ actor TorrentSession: QueueActor {
         activeSources = []
         disconnectAll()
         handlers = []
+
+        if case .success(let path)? = await finishing?.value, !isComplete {
+            // Ended while the files got their names. The next start says that they are complete.
+            content?.path = path
+            content?.isFinished = true
+        }
 
         if case .seedingDone(let reason) = end { seedingState = .stopped(reason) }
         var deletes = false

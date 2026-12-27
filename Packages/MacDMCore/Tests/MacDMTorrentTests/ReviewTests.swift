@@ -190,6 +190,30 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
 
     // MARK: Data
 
+    /// The files were in their place, but the record and the job still named the partial ones.
+    @Test func aPauseWhileTheFilesGetTheirNamesKeepsTheDownload() async throws {
+        let fixture = TorrentFixture.multiple("race", [.init(["a"], size: 70_000, seed: 1), .init(["b"], size: 70_000, seed: 2)], trackers: nowhere)
+        let seeder = try TestClient()
+        try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker.peers { [port] } }
+        let job = try await client.job(fixture)
+        let log = EventLog(client.client.start(job, resume: false))
+        let session = try #require(client.client.session(job.id))
+        await session.pauseWhenFinishing()
+        await eventually { log.isOver }
+        let record = try #require(TorrentFiles(paths: client.folder.paths).loadResume(session.infoHash))
+        #expect(FileManager.default.fileExists(atPath: record.path), "\(record.path)")
+        if log.finished == nil {
+            let again = EventLog(client.client.start(job, resume: true))
+            let finished = try #require(await again.finish())
+            #expect(URL(filePath: finished.partPath).lastPathComponent == "race")
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: client.downloads.path(percentEncoded: false)) == ["race"])
+        await client.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
 }
 
 /// A device on the local network could end the app with one answer.
