@@ -35,7 +35,8 @@ private let elsewhere = [["http://127.0.0.1:9/a"]]
     #expect(UInt768(bigEndian: [UInt8](repeating: 0, count: 97)) == nil)
 }
 
-@Test func T33_modularExponentiationAgainstPython() async throws {
+// Long computations: on the simulation queue, so that tests that wait for the network get the processor.
+@Test @Simulation func T33_modularExponentiationAgainstPython() async throws {
     var random = SeededGenerator(state: 33)
     let prime = EncryptionHandshake.field.modulus.bigEndian
     func number(_ count: Int) -> [UInt8] { (0..<count).map { _ in .random(in: .min ... .max, using: &random) } }
@@ -89,7 +90,8 @@ private func feed(_ handshake: inout EncryptionHandshake, _ data: Data, _ random
     return output
 }
 
-@Test func T33_everyHandshakeByteMatchesTheReference() async throws {
+// Long computations: on the simulation queue, so that tests that wait for the network get the processor.
+@Test @Simulation func T33_everyHandshakeByteMatchesTheReference() async throws {
     struct Case: Encodable {
         var torrent, xa, xb, padA, padB, padC, padD, payload, dataA, dataB: String
         var provide, select: Int
@@ -201,7 +203,8 @@ private func feed(_ handshake: inout EncryptionHandshake, _ data: Data, _ random
     #expect(throws: EncryptionHandshake.Failure(reason: .notSynchronised)) { var side = initiator(); _ = try side.receive(Data([19]) + protocolName) }
 }
 
-@Test func T34_handshakeFuzz() async throws {
+// Long computations: on the simulation queue, so that tests that wait for the network get the processor.
+@Test @Simulation func T34_handshakeFuzz() async throws {
     var random = SeededGenerator(state: 34)
     let torrent = Digest20(sha1: Data("fuzz".utf8))
     func randomness() -> EncryptionHandshake.Randomness {
