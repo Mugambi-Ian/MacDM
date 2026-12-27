@@ -7,3 +7,5 @@ jsc=/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc
 output=$($jsc -m run.js) || { print -r -- "$output"; exit 1; }
 print -r -- "$output"
 print -r -- "$output" | grep -q "^[1-9][0-9]* passed, 0 failed$"
+# The packaging step, including the Safari manifest variant.
+python3 ../../SafariContainer/test_package_extension.py
