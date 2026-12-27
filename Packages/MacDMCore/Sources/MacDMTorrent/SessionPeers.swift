@@ -544,7 +544,7 @@ extension TorrentSession {
     /// Hashes a complete piece, writes it if it is right, and comes back with the result.
     private func verify(_ completed: PiecePicker.CompletedPiece) {
         guard let content else { return }
-        let (verifier, storage, epoch) = (content.verifier, content.storage, epoch)
+        let (verifier, storage, geometry, epoch) = (content.verifier, content.storage, content.geometry, epoch)
         let needsDigests = suspects[completed.piece] != nil
         HashQueue.shared.async { [weak self] in
             func digests() -> [Data] { completed.parts.map { Data(Insecure.SHA1.hash(data: $0)) } }
@@ -569,6 +569,12 @@ extension TorrentSession {
             let right = needsDigests ? digests() : []
             var data = Data(capacity: completed.parts.reduce(0) { $0 + $1.count })
             for part in completed.parts { data.append(part) }
+            // Padding is not stored and is read as zeros (BEP 47): no check and nobody who gets the piece
+            // from here would find it right.
+            if geometry.hasFilledPadding(data, piece: completed.piece) {
+                self?.post { if $0.epoch == epoch { $0.refusePadding() } }
+                return
+            }
             storage.post { [weak self, data] storage in
                 do throws(StorageError) {
                     try storage.write(data, piece: completed.piece)
@@ -579,6 +585,8 @@ extension TorrentSession {
             }
         }
     }
+
+    private func refusePadding() { Task { await end(.fail(.invalidTorrent("padding files that are not empty"))) } }
 
     private func pieceStored(_ piece: Int, _ digests: [Data], _ node: Hash32?, _ epoch: Int) {
         guard epoch == self.epoch, phase == .downloading || phase == .stopping, let content else { return }

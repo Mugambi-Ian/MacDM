@@ -185,6 +185,19 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         await third.client.shutDown()
     }
 
+    /// The hashes were right, so it was downloaded, and then every check and everybody who got it from
+    /// us failed: padding is not stored.
+    @Test func paddingThatIsNotEmptyIsRefused() async throws {
+        let fixture = TorrentFixture.multiple("dirty", [.init(["a.bin"], size: 200_000), .init([".pad", "62144"], size: 62_144, seed: 3, isPadding: true, isDirty: true),
+                                                        .init(["b.bin"], size: 200_000, seed: 2)], trackers: nowhere)
+        let seeder = try await ScriptedSeeder.start(fixture) { fixture.data(offset: $0, length: $1) }
+        let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [seeder.port] } })
+        let log = EventLog(client.client.start(try await client.job(fixture), resume: false))
+        await eventually { log.isOver }
+        #expect(log.failure == .invalidTorrent("padding files that are not empty"))
+        await client.client.shutDown()
+    }
+
     // MARK: What trackers say
 
     // MARK: Hostile peers
