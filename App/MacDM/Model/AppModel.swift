@@ -214,7 +214,9 @@ final class AppModel {
             columns = stored
         }
         collapsedFolders = Set(defaults?.stringArray(forKey: "collapsedFolders") ?? [])
-        listStyle = defaults?.string(forKey: "listStyle").flatMap(ListStyle.init(rawValue:)) ?? .list
+        // The tree is what a new installation shows (owner, 2026-12-27). A model with nowhere to keep
+        // the choice, as in the tests and the previews, has the plain list.
+        listStyle = defaults.map { $0.string(forKey: "listStyle").flatMap(ListStyle.init(rawValue:)) ?? .tree } ?? .list
     }
 
     func start() async {

@@ -18,7 +18,7 @@ enum TableColumnID {
     static let storageKey = "tableColumns"
 
     static func isDefaultVisible(_ column: SortColumn) -> Bool {
-        ![.connections, .category, .host, .priority, .seeds, .peers, .ratio, .uploaded, .uploadSpeed,
+        ![.connections, .added, .category, .host, .priority, .seeds, .peers, .ratio, .uploaded, .uploadSpeed,
           .downloadLimit, .tracker, .completedOn, .availability, .uploadLimit].contains(column)
     }
 
@@ -109,14 +109,14 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.name), sortUsing: ColumnSort(column: .name)) { entry in
                 EntryCell(entry) { box in NameCell(box: box, model: model) } folder: { FolderNameCell(folder: $0, compact: model.settings.compactRows) }
             }
-            .width(min: 140, ideal: 180)
+            .width(min: 140, ideal: 200)
             .customizationID(SortColumn.name.rawValue)
             .disabledCustomizationBehavior(.visibility)
 
             TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { entry in
                 EntryCell(entry) { box in TextCell(box: box) { Format.size($0) } } folder: { FolderTextCell(folder: $0) { Format.bytes($0.totalBytes) } }
             }
-            .width(min: 142, ideal: 146)
+            .width(min: 142, ideal: 142)
             .customizationID(SortColumn.size.rawValue)
 
             TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { entry in
@@ -128,13 +128,14 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { entry in
                 EntryCell(entry) { box in SpeedCell(box: box) } folder: { FolderTextCell(folder: $0) { $0.bytesPerSecond > 0 ? Format.speed($0.bytesPerSecond) : "" } }
             }
-            .width(min: 78, ideal: 82)
+            .width(min: 78, ideal: 78)
             .customizationID(SortColumn.speed.rawValue)
 
             TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { entry in
                 EntryCell(entry) { box in TextCell(box: box) { Format.timeLeft($0.timeLeft) } } folder: { FolderTextCell(folder: $0) { $0.timeLeft.map(Format.timeLeft) ?? "" } }
             }
-            .width(min: 86, ideal: 88)
+            // Wide enough for what a folder says: "11 hrs, 18 min".
+            .width(min: 86, ideal: 146)
             .customizationID(SortColumn.timeLeft.rawValue)
 
             TableColumn(TableColumnID.title(.connections), sortUsing: ColumnSort(column: .connections)) { entry in
@@ -149,6 +150,7 @@ struct JobTable: View {
             }
             .width(min: 76, ideal: 78)
             .customizationID(SortColumn.added.rawValue)
+            .defaultVisibility(.hidden)
 
             // A table takes ten columns; a group counts as one.
             Group {

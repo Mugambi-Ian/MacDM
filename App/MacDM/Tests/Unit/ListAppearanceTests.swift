@@ -57,8 +57,11 @@ struct ListAppearanceTests {
         #expect(table.usesAlternatingRowBackgroundColors)
         let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         let samples = [TableColumnID.title(.size): "999.9 MB of 999.9 MB", TableColumnID.title(.speed): "999.9 MB/s",
-                       TableColumnID.title(.timeLeft): "23 hr, 59 min", TableColumnID.title(.added): "50 min ago"]
+                       TableColumnID.title(.timeLeft): "23 hr, 59 min"]
         let visible = table.tableColumns.filter { !$0.isHidden }
+        // What a new installation shows (owner, 2026-12-27); the others are in View > Columns.
+        #expect(visible.map(\.title) == [SortColumn.name, .size, .progress, .speed, .timeLeft].map(TableColumnID.title))
+        #expect(!TableColumnID.isDefaultVisible(.added))
         for (title, sample) in samples {
             let column = try #require(visible.first { $0.title == title })
             let needed = (sample as NSString).size(withAttributes: [.font: font]).width

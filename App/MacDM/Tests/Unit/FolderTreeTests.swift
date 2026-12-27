@@ -176,8 +176,12 @@ struct FolderTreeTests {
             let queue = SampleQueue(settings: store, simulates: false)
             return AppModel(services: AppServices(queue: queue, settings: store, sample: queue), defaults: defaults)
         }
+        // A new installation shows the tree; the choice of the list is kept as well.
+        let new = model()
+        #expect(new.listStyle == .tree)
+        new.listStyle = .list
         let first = model()
-        #expect(first.listStyle == .list)
+        #expect(first.listStyle == .list && Fixture().model.listStyle == .list)
         first.listStyle = .tree
         first.handle(.jobChanged(Job(name: "a", sources: [Source(url: URL(string: "https://files.example.com/a")!)],
                                      destinationDirectory: "/nonexistent/macdm-tests")))

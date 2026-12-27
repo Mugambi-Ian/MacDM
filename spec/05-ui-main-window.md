@@ -96,7 +96,7 @@ SwiftUI `Table` with `TableColumnCustomization` persisted in `@AppStorage("table
 | Speed | e.g. "4.1 MB/s"; "—" when not running | 90 | bytes per second | yes |
 | Time Left | e.g. "12 min"; "—" | 90 | eta | yes |
 | Connections | "16" or "16 of 32" when adaptive is still climbing | 90 | active connections | no |
-| Added | relative date ("2 hours ago"), full date in tooltip | 120 | `createdAt` | yes |
+| Added | relative date ("2 hours ago"), full date in tooltip | 120 | `createdAt` | no (owner, 2026-12-27) |
 | Category | name | 90 | category | no |
 | Host | primary URL host | 140 | host | no |
 | Priority | High, Normal, Low (priority above 0, 0, below 0) | 70 | priority | no |
@@ -132,7 +132,7 @@ In order, with separators between groups; items are disabled, not hidden, when t
 
 ### 3.2 List and tree (owner, 2026-12-27)
 
-The table shows the downloads one after the other (List, the default), or under the folders they are saved in (Tree). The switch is a segmented control in the toolbar and View > Show As; the choice is kept.
+The table shows the downloads under the folders they are saved in (Tree, the default on a new installation: owner, 2026-12-27), or one after the other (List). The switch is a segmented control in the toolbar and View > Show As; the choice is kept.
 
 - A download's folder is the folder of its file once it is complete, and its destination before that.
 - Folders are rows that open and close (`DisclosureTableRow`); all are open at first, and what the owner closed stays closed. View > Expand All Folders and Collapse All Folders.
