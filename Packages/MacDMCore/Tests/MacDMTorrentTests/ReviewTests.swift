@@ -252,3 +252,26 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
     // Refused or read, but not at the price of the stack.
     #expect(reply == .invalid || reply == .complete(HTTPReply(status: 200, body: Data("ok".utf8))))
 }
+
+/// Processor time of `work` on a thread of its own, which does not depend on what else the Mac does.
+private func processorTime(_ work: @escaping @Sendable () -> Void) async -> Duration {
+    await withCheckedContinuation { continuation in
+        let thread = Thread {
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            work()
+            continuation.resume(returning: .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)))
+        }
+        thread.start()
+    }
+}
+
+/// Every folder of every path was kept as a string: gigabytes for a torrent file of 10 MiB.
+@Test func deepPathsAreCheapToCheck() async {
+    let depth = 500
+    let files = (0..<600).map { number in
+        "d6:lengthi1e4:pathl4:\(1_000 + number)" + String(repeating: "1:a", count: depth) + "ee"
+    }.joined()
+    let torrent = Data("d4:infod5:filesl\(files)e4:name1:x12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee".utf8)
+    let time = await processorTime { #expect((try? Metainfo(torrentFile: torrent))?.files.count == 600) }
+    #expect(time < .seconds(4))
+}
