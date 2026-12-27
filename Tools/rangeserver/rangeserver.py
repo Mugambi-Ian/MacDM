@@ -30,6 +30,8 @@ Options (any combination)
   auth=basic:USER:PASS 401 without those credentials
   cookie=NAME:VALUE    403 without that cookie
   status=CODE          always this status, no useful body
+  failfirst=N          500 for the first N requests for this name
+  swapafter=N&swapwith=NAME  /static/ only: another file of --static after N requests for this name
 
 If-Range is honoured (strong ETag or exact Last-Modified). If-None-Match and If-Modified-Since give
 304. Multiple ranges in one request are ignored, as the standard allows.
@@ -265,6 +267,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.plain(503, headers=[("Retry-After", "1")])
         self.key = key
         try:
+            if count <= int(options.get("failfirst", 0)):
+                return self.plain(500)
+            if kind == "static" and "swapwith" in options and count > int(options.get("swapafter", 0)):
+                name = options["swapwith"]
             resource = self.static_file(name) if kind == "static" else self.generated(options)
             if resource is None:
                 return self.plain(404)
