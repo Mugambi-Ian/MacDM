@@ -167,6 +167,7 @@ extension TorrentSession {
     /// Not a loop with `Task.yield()`: that leaves the queue for the shared threads, and on a busy
     /// Mac the session was through a short phase before the loop looked again, which then never ended.
     func reaches(_ wanted: Phase, watching: @Sendable () -> Void = {}) async -> Bool {
+        #if DEBUG
         if phase != wanted, phase != .stopping {
             await withCheckedContinuation { continuation in
                 phaseWaiters.append((wanted, continuation))
@@ -175,6 +176,11 @@ extension TorrentSession {
         } else {
             watching()
         }
+        #else
+        // A release build, as the benches use, has no waiters: it looks again and again.
+        watching()
+        while phase != wanted, phase != .stopping { await Task.yield() }
+        #endif
         return phase == wanted
     }
 

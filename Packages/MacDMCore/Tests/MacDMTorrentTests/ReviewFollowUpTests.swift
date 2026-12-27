@@ -10,6 +10,12 @@ import Testing
 
 private let nowhere = [["http://127.0.0.1:9/a"]]
 
+#if DEBUG
+private let isDebugBuild = true
+#else
+private let isDebugBuild = false
+#endif
+
 private extension TorrentSession {
     func greet(_ stream: PlayedStream, _ fixture: TorrentFixture, as name: String) {
         adopt(stream, PeerHandshake(capabilities: [], infoHash: Digest20(fixture.infoHash)!, peerID: PeerID([UInt8](name.utf8))!))
@@ -20,8 +26,13 @@ private extension TorrentSession {
     /// the session can be missed: a download that began earlier could be over unseen.
     func dieWhenFinishing(watching: @Sendable () -> Void) async -> Bool {
         guard await reaches(.finishing, watching: watching) else { return false }
+        #if DEBUG
         await abandon()
         return true
+        #else
+        // A release build cannot stop like a killed process.
+        return false
+        #endif
     }
 }
 
@@ -165,7 +176,8 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         await client.client.shutDown()
     }
 
-    @Test func theRecordIsCompleteBeforeTheFilesGetTheirNames() async throws {
+    /// Only in a debug build, which can stop a session like a killed process.
+    @Test(.enabled(if: isDebugBuild)) func theRecordIsCompleteBeforeTheFilesGetTheirNames() async throws {
         let fixture = TorrentFixture.single("complete.bin", size: 600_000, trackers: nowhere)
         let seeder = try await ScriptedSeeder.start(fixture) { fixture.data(offset: $0, length: $1) }
         let client = try TestClient(environment: { $0.tracker = FakeTracker { _, _ in noPeers } })
