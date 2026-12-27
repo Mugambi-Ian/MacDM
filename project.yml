@@ -51,6 +51,7 @@ targets:
           - MacDMImport
           - MacDMCapture
           - MacDMQueue
+          - MacDMSearch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.macdm.app
@@ -111,6 +112,7 @@ targets:
           - MacDMEngine
           - MacDMImport
           - MacDMQueue
+          - MacDMSearch
           - MacDMTestSupport
     settings:
       base:

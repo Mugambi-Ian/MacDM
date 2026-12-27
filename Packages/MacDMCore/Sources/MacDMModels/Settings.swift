@@ -124,6 +124,10 @@ public struct Settings: Codable, Sendable, Equatable {
 
     public var schemaVersion: Int = Settings.currentSchemaVersion
 
+    // MARK: Search
+    /// Torrent search sources the owner added (spec/13 section 18). Their keys are in the secret store.
+    public var searchSources: [SearchSource] = []
+
     /// Settings written by a newer build.
     public private(set) var unknownKeys: [String: JSONValue] = [:]
 
@@ -148,6 +152,7 @@ public struct Settings: Codable, Sendable, Equatable {
             torrentListenEnabled, torrentMaxPeersPerTorrent, torrentMaxPeersTotal, torrentDHTEnabled,
             torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, torrentEncryption,
             torrentPortForwarding, schemaVersion
+        case searchSources
     }
 
     private struct AnyKey: CodingKey {
@@ -223,6 +228,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&torrentEncryption, .torrentEncryption)
         try c.read(&torrentPortForwarding, .torrentPortForwarding)
         try c.read(&schemaVersion, .schemaVersion)
+        try c.read(&searchSources, .searchSources)
 
         let all = try decoder.container(keyedBy: AnyKey.self)
         for key in all.allKeys where CodingKeys(rawValue: key.stringValue) == nil {
@@ -296,6 +302,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(torrentEncryption, forKey: .torrentEncryption)
         try c.encode(torrentPortForwarding, forKey: .torrentPortForwarding)
         try c.encode(schemaVersion, forKey: .schemaVersion)
+        try c.encode(searchSources, forKey: .searchSources)
 
         var all = encoder.container(keyedBy: AnyKey.self)
         for (key, value) in unknownKeys {

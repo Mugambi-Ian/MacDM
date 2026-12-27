@@ -113,6 +113,7 @@ private var fullSettings: Settings {
     s.torrentEncryption = .require
     s.torrentPortForwarding.toggle()
     s.schemaVersion = 2
+    s.searchSources = [SearchSource(id: UUID(), displayName: "Made up", baseURL: URL(string: "https://source.invalid/api")!, enabled: false)]
     return s
 }
 
