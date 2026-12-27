@@ -104,7 +104,8 @@ struct Metainfo: Sendable, Equatable {
         self.pieceLength = pieceLength
         self.trackers = trackers
         self.webSeeds = webSeeds
-        isPrivate = info["private"]?.integerValue == 1
+        // 1 by the standard; common clients take any other number but 0 the same way.
+        isPrivate = info["private"]?.integerValue ?? 0 != 0
         rawInfo = raw
 
         let tree = version == 2 ? try FileTree(info, name: name, pieceLength: pieceLength) : nil
@@ -239,17 +240,27 @@ struct Metainfo: Sendable, Equatable {
     /// Two files at one path, or a file where another needs a folder. Compares as loosely as any
     /// macOS volume format does.
     private static func checkCollisions(_ files: [File]) throws(EngineError) {
-        var fileKeys: Set<String> = []
-        var folderKeys: Set<String> = []
-        for file in files where !file.isPadding {
-            let parts = file.path.map { part in
-                let isASCII = part.utf8.allSatisfy { $0 < 0x80 }
-                return isASCII ? part.lowercased() : part.uppercased().lowercased().precomposedStringWithCanonicalMapping
-            }
-            guard fileKeys.insert(parts.joined(separator: "/")).inserted else { throw .unsafePath }
-            for depth in 1..<max(parts.count, 1) { folderKeys.insert(parts[..<depth].joined(separator: "/")) }
+        /// Folders are known by number: with whole paths, deep ones would take memory for each of their folders.
+        struct Key: Hashable {
+            var parent: Int
+            var name: String
         }
-        guard fileKeys.isDisjoint(with: folderKeys) else { throw .unsafePath }
+        var fileKeys: Set<Key> = []
+        var folders: [Key: Int] = [:]
+        for file in files where !file.isPadding {
+            var key = Key(parent: 0, name: "")
+            for (depth, part) in file.path.enumerated() {
+                if depth > 0 {
+                    let number = folders[key] ?? folders.count + 1
+                    folders[key] = number
+                    key.parent = number
+                }
+                // Most names, and much faster.
+                key.name = part.utf8.allSatisfy { $0 < 0x80 } ? part.lowercased() : part.uppercased().lowercased().precomposedStringWithCanonicalMapping
+            }
+            guard fileKeys.insert(key).inserted else { throw .unsafePath }
+        }
+        guard !fileKeys.contains(where: { folders[$0] != nil }) else { throw .unsafePath }
     }
 
     // MARK: Addresses
@@ -274,7 +285,7 @@ struct Metainfo: Sendable, Equatable {
     static func cleanTiers(_ tiers: [[String]]) -> [[String]] {
         var seen: Set<String> = []
         return tiers.map { tier in
-            tier.filter { isTracker($0) && seen.count < maximumAddresses && seen.insert($0).inserted }
+            tier.filter { seen.count < maximumAddresses && isTracker($0) && seen.insert($0).inserted }
         }.filter { !$0.isEmpty }
     }
 
