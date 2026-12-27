@@ -20,7 +20,7 @@ actor BlocklistKeeper {
         var url: String?
     }
 
-    private enum Filter: Sendable { case off, loading, list(IPBlocklist) }
+    private enum Filter: Sendable { case off, loading, unreadable, list(IPBlocklist) }
 
     private let filter = Mutex(Filter.off)
     private let list: URL
@@ -56,7 +56,7 @@ actor BlocklistKeeper {
         filter.withLock {
             switch $0 {
             case .off: false
-            case .loading: true
+            case .loading, .unreadable: true
             case .list(let list): list.contains(address)
             }
         }
@@ -65,8 +65,10 @@ actor BlocklistKeeper {
     var status: BlocklistStatus {
         let record = record ?? loadRecord()
         return BlocklistStatus(rangeCount: record?.rangeCount ?? 0, ignoredLines: record?.ignoredLines ?? 0, updatedAt: record?.updatedAt, isBusy: isBusy > 0,
-                               lastError: lastError)
+                               lastError: lastError, refusesEverybody: isUnreadable)
     }
+
+    private var isUnreadable: Bool { filter.withLock { if case .unreadable = $0 { true } else { false } } }
 
     /// Returns when the list is in use.
     func apply(isEnabled: Bool, address: String) async {
@@ -113,14 +115,18 @@ actor BlocklistKeeper {
             return try IPBlocklist(try Self.read(list))
         }
         guard generation == self.generation, isEnabled else { return }
+        record = loadRecord()
         switch result {
         case .success(let found?): filter.withLock { $0 = .list(found) }
-        case .success(nil): filter.withLock { $0 = .off }
-        case .failure(let error):
-            lastError = error
-            filter.withLock { $0 = .off }
+        case .success(nil) where record == nil: filter.withLock { $0 = .off }
+        // The owner relies on it.
+        case .success(nil):
+            lastError = .storedListUnreadable
+            filter.withLock { $0 = .unreadable }
+        case .failure:
+            lastError = .storedListUnreadable
+            filter.withLock { $0 = .unreadable }
         }
-        record = loadRecord()
         changed()
     }
 
@@ -202,7 +208,7 @@ actor BlocklistKeeper {
 
     private func refreshWeekly() async {
         while !Task.isCancelled {
-            let stored = record?.url == address ? record?.updatedAt : nil
+            let stored = record?.url == address && !isUnreadable ? record?.updatedAt : nil
             let next = max(stored.map { $0 + Self.refreshInterval } ?? .distantPast, lastAttempt.map { $0 + Self.retryInterval } ?? .distantPast)
             let wait = next.timeIntervalSince(now())
             // A clock that was set back must not put it off for ever.

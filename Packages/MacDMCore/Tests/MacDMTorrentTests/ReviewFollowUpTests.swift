@@ -291,4 +291,63 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         }
         #expect(turns[0] ?? 0 >= 100 && turns[1] ?? 0 > 0 && turns[2] ?? 0 > 0)
     }
+
+    // MARK: Blocklist
+
+    private func listed(_ folder: TemporaryDirectory, _ text: String) throws -> URL {
+        let url = folder.url.appending(path: UUID().uuidString)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    /// A stored list that could not be read any more was no list, so everybody got through.
+    @Test(arguments: [true, false]) func aListThatCannotBeReadLetsNobodyThrough(isThere: Bool) async throws {
+        let (folder, clock) = (try TemporaryDirectory(), ManualClock())
+        let answer = Mutex(Data("5.5.5.5\n".utf8)), isReachable = Mutex(false)
+        func client() throws -> TestClient {
+            try TestClient(folder: folder, clock: clock) {
+                $0.torrentBlocklistEnabled = true
+                $0.torrentBlocklistURL = "http://127.0.0.1:9/list"
+            } environment: {
+                $0.fetchBlocklist = { _, _ in
+                    guard isReachable.withLock({ $0 }) else { throw BlocklistError.notReachable }
+                    return answer.withLock { $0 }
+                }
+            }
+        }
+        isReachable.withLock { $0 = true }
+        let first = try client()
+        await eventually { await first.client.blocklistStatus().rangeCount == 1 }
+        await first.client.shutDown()
+        isReachable.withLock { $0 = false }
+
+        let list = folder.paths.dataDirectory.appending(path: "blocklist.dat")
+        if isThere { try Data("nonsense".utf8).write(to: list) } else { try FileManager.default.removeItem(at: list) }
+        let second = try client()
+        let other = PeerAddress(host: "9.9.9.9", port: 1)!
+        // The first try to get another one, at once and not in a week.
+        await eventually { await second.client.blocklistStatus().lastError == .notReachable }
+        #expect(second.client.blocklist.blocks(other))
+        #expect(await second.client.blocklistStatus().refusesEverybody)
+        isReachable.withLock { $0 = true }
+        try await second.client.refreshBlocklist()
+        #expect(!second.client.blocklist.blocks(other) && second.client.blocklist.blocks(PeerAddress(host: "5.5.5.5", port: 1)!))
+        #expect(await !second.client.blocklistStatus().refusesEverybody)
+
+        // The owner can also do without.
+        try Data("nonsense".utf8).write(to: list)
+        await second.client.shutDown()
+        let third = try client()
+        isReachable.withLock { $0 = false }
+        await eventually { await third.client.blocklistStatus().refusesEverybody }
+        // Turned off, it is out of the way too, and turned on it is as before.
+        await third.changeSettings { $0.torrentBlocklistEnabled = false; $0.torrentBlocklistURL = "" }
+        #expect(!third.client.blocklist.blocks(other))
+        await third.changeSettings { $0.torrentBlocklistEnabled = true }
+        #expect(third.client.blocklist.blocks(other))
+        #expect(await third.client.blocklistStatus().lastError == .storedListUnreadable)
+        await third.client.removeBlocklist()
+        #expect(!third.client.blocklist.blocks(other))
+        await third.client.shutDown()
+    }
 }

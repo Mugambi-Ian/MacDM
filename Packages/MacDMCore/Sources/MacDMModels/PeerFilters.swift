@@ -28,6 +28,8 @@ public struct BlocklistStatus: Sendable, Equatable {
 
 public enum BlocklistError: Error, Sendable, Equatable {
     case cannotRead, tooLarge, damaged, noRanges, tooManyRanges, invalidAddress, notReachable, cannotSave
+    /// Not a new list but the one in use, which was read when MacDM or the filter started.
+    case storedListUnreadable
 
     /// For the owner. Never contains the address of the list.
     public var message: String {
@@ -39,6 +41,7 @@ public enum BlocklistError: Error, Sendable, Equatable {
         case .tooManyRanges: "The blocklist has more than 500,000 ranges."
         case .invalidAddress: "Enter an address that begins with http or https."
         case .notReachable: "The blocklist could not be downloaded."
+        case .storedListUnreadable: "The stored blocklist could not be read."
         case .cannotSave: "The blocklist could not be saved."
         }
     }
