@@ -25,15 +25,22 @@ Added 2026-12-27 at the owner's request. It reverses the earlier non-goal "BitTo
 | Incoming connections | | Listener on a configurable TCP port; works when the port is reachable |
 | Seeding | | While downloading, and after completion per section 9 |
 
-### Not supported in version 1 (stated in the UI where it matters)
+### Added on the owner's instruction (2026-12-27, second change)
 
-- uTP (BEP 29): TCP only.
-- Protocol encryption (MSE/PE): peers that require it cannot be used.
-- NAT traversal (UPnP, NAT-PMP, PCP): the owner forwards the port manually if they want incoming connections.
-- Version 2 torrents (BEP 52). Hybrid torrents are used as version 1. Pure version 2 torrents and `urn:btmh:` magnets are refused with a clear message.
-- Local peer discovery, super-seeding, torrent creation, tracker scrape, torrent search of any kind.
+These were first listed as unsupported. They are now in scope and specified in sections 14 to 18:
 
-Consequence to state in Settings > Torrents: "MacDM connects over TCP without encryption, so it reaches fewer peers than some torrent apps."
+| Area | Standard | Section |
+|---|---|---|
+| uTP transport | BEP 29 | 14 |
+| Protocol encryption | Message Stream Encryption / Protocol Encryption | 15 |
+| Automatic port forwarding | NAT-PMP (RFC 6886), PCP (RFC 6887), UPnP IGD | 16 |
+| Version 2 and hybrid torrents | BEP 52 | 17 |
+| Torrent search | Torznab-style search sources the owner adds | 18 |
+
+### Still not supported
+
+- Local peer discovery, super-seeding, torrent creation, tracker scrape.
+- A built-in list of search sites. Search works only against sources the owner adds (section 18).
 
 ---
 
@@ -106,6 +113,10 @@ Settings additions:
 | `torrentUploadLimit` | 0 | bytes/s, 0 = none |
 | `torrentUploadSlots` | 4 | Unchoked peers per torrent |
 | `torrentSeedPolicy` | `.untilRatio(1.0)` | |
+| `torrentEncryption` | `.prefer` | `.prefer`, `.require`, `.off` (section 15) |
+| `torrentUTPEnabled` | true | Section 14 |
+| `torrentPortForwarding` | true | Section 16 |
+| `searchSources` | empty | Section 18 |
 
 The global and per-job download limits and the schedule and bandwidth windows of spec/04 apply to torrent downloads. When a schedule window closes, both downloading and seeding stop.
 
@@ -190,7 +201,7 @@ Privacy note (shown in Settings > Torrents next to the DHT switch): "DHT finds p
 
 ### 8.2 Magnet links
 
-1. Parse `xt=urn:btih:<40 hex | 32 base32>` (required), `dn` (display name until metadata arrives), every `tr` (trackers, one tier each), `ws` (web seeds), `x.pe` (peer addresses). Other parameters are ignored. `urn:btmh:` only: refused as version 2.
+1. Parse `xt=urn:btih:<40 hex | 32 base32>` (required), `dn` (display name until metadata arrives), every `tr` (trackers, one tier each), `ws` (web seeds), `x.pe` (peer addresses). Other parameters are ignored. `urn:btmh:1220<64 hex>` is a version 2 info-hash (section 17); a magnet may carry both.
 2. The job is created at once with `metadataComplete = false`, shown as "Getting torrent information…".
 3. Peers come from the magnet's trackers, DHT, and `x.pe`.
 4. Metadata exchange (BEP 9): request `ut_metadata` pieces of 16 KiB from peers that advertise it, from up to 4 peers at once; `metadata_size` must be between 1 byte and 10 MiB and consistent across the peers used; the assembled bytes must hash to the info-hash, else they are discarded and the supplying peers get a strike.
@@ -243,7 +254,7 @@ Replaces the Connections control with:
 
 ### 10.4 Settings > Torrents
 
-Port (with "Randomise"), accept incoming connections, maximum peers per torrent and overall, DHT, peer exchange, upload limit, upload slots, default seeding policy, the limitation sentence from section 1, and the DHT privacy note.
+Port (with "Randomise"), accept incoming connections, forward the port automatically (with the current status: "Forwarded by your router (NAT-PMP)", "Not forwarded"), encryption (Prefer / Require / Off), uTP, maximum peers per torrent and overall, DHT, peer exchange, upload limit, upload slots, default seeding policy, and the DHT privacy note. Search sources are managed in their own Settings tab (section 18).
 
 ### 10.5 Messages
 
@@ -251,7 +262,6 @@ Port (with "Randomise"), accept incoming connections, maximum peers per torrent 
 |---|---|
 | `unsafePath` | "This torrent contains file names MacDM can't save safely." |
 | `invalidTorrent` | "This torrent file is damaged or not a torrent." |
-| `v2Unsupported` | "This is a version 2 torrent, which MacDM can't download yet." |
 | `noPeers` | "No one sharing this torrent could be reached." |
 | `metadataTimeout` | "Couldn't get this torrent's information from other peers." |
 | `filesMissing` | "The downloaded files were moved or deleted." |
@@ -324,3 +334,93 @@ All tests run on loopback. No test contacts a public tracker, DHT router, or pee
 | T22 | Duplicate add of the same info-hash with new trackers | One job; trackers merged |
 | T23 | Queue integration with a fake torrent downloader | Routing, completion, seeding activity without a slot, schedule stop |
 | T24 | Pause sends `stopped` and quits within 3 s when the tracker is unreachable | Yes |
+
+---
+
+## 14. uTP (BEP 29)
+
+1. uTP runs over the same UDP port as the DHT. One UDP socket owner (`UDPMultiplexer`) in the torrent module receives all datagrams on `torrentPort` and routes them: bencoded dictionaries (first byte `d`) to the DHT, packets with a valid uTP version-1 header to uTP, UDP tracker replies arrive on their own ephemeral sockets and are not multiplexed.
+2. Implement the full packet set: `ST_SYN`, `ST_STATE`, `ST_DATA`, `ST_FIN`, `ST_RESET`; connection ids; sequence and ack numbers with wrap-around; selective ACK extension; retransmission with timeout computed from round-trip time and variance (minimum 500 ms); fast retransmit on 3 duplicate acks; packet size starting at 1,400 bytes payload budget with halving on repeated loss down to 150.
+3. Congestion control: LEDBAT with a 100 ms target delay, base-delay history of 13 one-minute minima, window gain of 3,000 bytes per round trip, window never below one packet; window halves on loss at most once per round trip.
+4. Each uTP connection presents the same byte-stream interface as a TCP peer connection, so the peer protocol and encryption layers are unaware of the transport.
+5. Outgoing connections: when `torrentUTPEnabled` is on, try uTP and TCP to a peer together and keep whichever completes the handshake first, closing the other. Peers learned with a uTP-capable flag (peer exchange flag `0x04`) are tried over uTP first.
+6. Incoming uTP connections are accepted under the same limits as incoming TCP (section 6 item 10).
+7. Limits: at most 2,000 buffered out-of-order packets per connection; receive window advertised honestly and enforced on send; a connection with no ack for 60 s is reset; malformed packets are dropped silently; a reset must carry a matching connection id.
+
+## 15. Protocol encryption (MSE/PE)
+
+1. Implements Message Stream Encryption as deployed by mainstream clients: Diffie-Hellman key exchange with the standard 768-bit prime and generator 2, random padding of 0 to 512 bytes, the `req1`/`req2`/`req3` SHA-1 synchronisation hashes over the shared secret and the info-hash (the stream key `SKEY`), RC4 with the first 1,024 bytes of each key stream discarded, the verification constant, and the `crypto_provide` / `crypto_select` negotiation.
+2. Offered methods: RC4 (`0x02`) preferred; plaintext-after-handshake (`0x01`) accepted when the setting is `.prefer`, refused when `.require`.
+3. `torrentEncryption`:
+
+| Value | Outgoing | Incoming |
+|---|---|---|
+| `.prefer` (default) | Try encrypted first; on failure retry the same peer in plaintext once | Accept both |
+| `.require` | Encrypted only | Encrypted only; plaintext handshakes are closed |
+| `.off` | Plaintext only | Plaintext only |
+
+4. Incoming detection: if the first 20 bytes are not `\x13BitTorrent protocol`, treat the stream as an MSE handshake and resynchronise within the 628-byte limit; the `SKEY` is found by testing the `req2`/`req3` value against each active torrent's info-hash.
+5. Cryptography uses only system frameworks: RC4 through CommonCrypto, SHA-1 through CryptoKit. The 768-bit modular exponentiation is implemented in the module with fixed-width limb arithmetic and tested against known vectors; private exponents are 160 random bits from `SecRandomCopyBytes`.
+6. This is obfuscation against traffic shaping, not confidentiality or authentication. The Settings help text says so: "Encryption hides torrent traffic from simple filtering. It does not make downloads anonymous."
+7. Works over both TCP and uTP. Never applied to tracker or DHT traffic.
+
+## 16. Automatic port forwarding
+
+When `torrentPortForwarding` and `torrentListenEnabled` are on, MacDM asks the router to forward `torrentPort` for TCP and UDP.
+
+1. Order: PCP (RFC 6887) and NAT-PMP (RFC 6886) to the default gateway on UDP 5351, tried first; if neither answers within 2 s, UPnP IGD.
+2. Gateway address from the system routing table (`sysctl` route dump or `SCDynamicStore` global IPv4 state); never from untrusted input.
+3. NAT-PMP / PCP: request mappings with a 2-hour lifetime, renew at half-life, honour the returned external port (if the router assigns a different external port, announce that port to trackers and the DHT), learn the external address.
+4. UPnP: SSDP `M-SEARCH` for `urn:schemas-upnp-org:device:InternetGatewayDevice:1` and `:2` on 239.255.255.250:1900; fetch the device description only from the address that answered and only from a private-range address on the local subnet; response limit 256 KiB; XML parsed with external entities off; `AddPortMapping` on `WANIPConnection` or `WANPPPConnection` with lease 7,200 s (retry with 0 if the router rejects leases); `DeletePortMapping` on quit.
+5. Mappings are removed on quit, when the setting is turned off, and when the port changes (3 s limit so quitting is not held up).
+6. Re-run on network change (path monitor) and after wake.
+7. Status is exposed for Settings (method, external port, external address, last error). Failure is not an error state for the app: incoming connections simply may not arrive.
+8. Info.plist gains `NSLocalNetworkUsageDescription`: "MacDM asks your router to forward a port so other BitTorrent users can connect to you." macOS may show its local-network permission prompt the first time; if the owner declines, port forwarding reports "Not allowed" and nothing else is affected.
+9. Nothing here contacts any host outside the local network.
+
+## 17. Version 2 and hybrid torrents (BEP 52)
+
+1. Metainfo: `meta version` 2, `file tree` (nested dictionaries with `length` and `pieces root`), top-level `piece layers`, files aligned to piece boundaries; piece length a power of two of at least 16 KiB.
+2. Info-hashes: version 2 is SHA-256 of the raw `info` bytes (32 bytes). Trackers, the DHT, and the handshake use it truncated to 20 bytes. A hybrid torrent has both a version 1 and a version 2 info-hash and is announced under both; peers from either swarm are used, with each connection speaking the version of the hash in its handshake. `TorrentState` gains `infoHashV2: String?` (64 hex) and `metaVersion`.
+3. Verification: per-file Merkle trees of SHA-256 over 16 KiB blocks, zero-padded to a power of two. Each piece is verified against the piece layer for its file; each block can be verified individually once its uncle hashes are known. A file no larger than one piece is verified against its `pieces root` directly. In a hybrid torrent, a piece counts as verified only when both the SHA-1 piece hash and the SHA-256 tree agree; if they disagree the torrent is failed as inconsistent (`.hybridMismatch`), since that indicates a malicious torrent.
+4. Messages: `hash request` (21), `hashes` (22), `hash reject` (23), with the reserved bit that advertises version 2 support. Proof layers received are verified up to the known root before use; requests are bounded (at most 512 hashes per request served or accepted).
+5. Magnets: `xt=urn:btmh:1220<64 hex>`; metadata exchange delivers the `info` dictionary, and piece layers are then fetched with hash requests.
+6. Padding files of hybrid torrents are never written to disk.
+7. Path-safety rules of section 4 apply to `file tree` keys.
+
+## 18. Torrent search
+
+MacDM searches only the sources the owner adds. It ships with no sources, no list of sites, and no scraping of web pages.
+
+1. A source is a Torznab-compatible search address (the API offered by self-hosted indexer managers and by some trackers): base URL, optional API key (kept in the secret store), display name, enabled flag. Sources are added in Settings > Search with a "Test" button that calls the capabilities endpoint (`?t=caps`).
+2. A search calls `?t=search&q=<query>` (plus `&apikey=` when set, sent only to that source's own host over https; `http` is allowed only for loopback and private addresses) on every enabled source in parallel, 15 s timeout, response limit 5 MiB, redirects not followed across hosts.
+3. Results are RSS items with Torznab attributes; fields used: title, size, publication date, seeders, leechers (or peers), category, info-hash, magnet URI, and the enclosure or link to a `.torrent`. Items without a magnet or torrent link are dropped. Duplicates across sources are merged by info-hash, keeping the highest seeder count and listing all sources.
+4. UI: a "Search" item at the top of the sidebar opens a search view in the detail area: query field, results table (Name, Size, Seeders, Leechers, Age, Source), sortable, default by seeders; double-click or "Download" adds the result through the normal torrent Add sheet (or immediately with Option). With no sources configured, the view shows an empty state explaining how to add one in Settings.
+5. Queries are sent only to configured sources and are not logged. Search history is not kept. API keys never appear in logs, diagnostics, or error messages (errors show the source's display name).
+6. The XML parser is the hardened one used for feeds (no external entities, size limits).
+
+## 19. Additional acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| T25 | uTP loopback transfer between two clients with TCP disabled, 64 MiB | Completes; hash matches |
+| T26 | uTP under injected loss (5 percent), reordering, and duplication, through a test datagram shim | Completes; hash matches; no unbounded buffering |
+| T27 | uTP sequence wrap-around and selective ACK unit tests | Pass against hand-built packet traces |
+| T28 | LEDBAT with injected delay | Window shrinks when delay exceeds target, grows when below |
+| T29 | uTP packet fuzz, 20,000 datagrams | No crash; no state for unknown connection ids |
+| T30 | MSE: both ends `.require` | Encrypted transfer completes; a packet capture shim sees no plaintext handshake string |
+| T31 | MSE: `.require` meets `.off` | No connection; clean failure |
+| T32 | MSE: `.prefer` meets `.off` | Falls back to plaintext; completes |
+| T33 | DH and RC4 against known vectors; modular exponentiation against 200 random cases cross-checked with Python | Equal |
+| T34 | MSE handshake fuzz and oversized padding | Closed within limits |
+| T35 | NAT-PMP and PCP against a scripted loopback gateway | Mapping requested, renewed at half-life (manual clock), removed on shutdown; different external port honoured |
+| T36 | UPnP against a scripted loopback SSDP responder and SOAP endpoint | Add and delete called with the right arguments; description from a non-local address refused |
+| T37 | Version 2 torrent built by the test helper, two clients | Completes; every file's Merkle root matches |
+| T38 | Hybrid torrent: one version 1-only peer and one version 2 peer | Both used; file matches |
+| T39 | Hybrid torrent whose two hash sets disagree | `.hybridMismatch` |
+| T40 | Corrupt block in a version 2 swarm | Detected by block proof; peer struck |
+| T41 | `urn:btmh:` magnet | Metadata then piece layers fetched; completes |
+| T42 | Merkle proof fuzz | No crash; invalid proofs rejected |
+| T43 | Search against a scripted Torznab source on loopback: caps, search, API key, malformed XML, oversize, redirect to another host | Results parsed; key sent only to the source; failures reported by display name |
+| T44 | Two sources returning the same info-hash | One merged row |
+| T45 | No sources configured | Empty state; no network request |

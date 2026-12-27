@@ -48,13 +48,13 @@ No agent implements U1 or U2 until the owner answers the questions listed in spe
 1. Feel like an Apple-made app: standard window, sidebar, table, toolbar, menus, keyboard shortcuts, Settings window, menu bar item, notifications, Quick Look, drag and drop, VoiceOver.
 2. Download faster and more reliably than HyperDM's free tier on the same links: segmented multi-connection HTTP(S) with resume that survives quit, crash, sleep and network change.
 3. Carry over the owner's HyperDM jobs, settings, and partial download progress without data loss or silent corruption.
-4. Zero telemetry. No network request is ever made except to hosts the owner asked to download from, feeds the owner added, webhooks the owner configured, and, for torrents, the trackers, peers, and DHT nodes that BitTorrent requires (spec/13 section 8.1 names the three public bootstrap routers).
+4. Zero telemetry. No network request is ever made except to hosts the owner asked to download from, feeds the owner added, webhooks the owner configured, and, for torrents, the trackers, peers, and DHT nodes that BitTorrent requires (spec/13 section 8.1 names the three public bootstrap routers), the local router for port forwarding, and search sources the owner added.
 5. Zero third-party Swift dependencies. External command-line tools (ffmpeg, 7zz) are optional, discovered at run time, never bundled.
 
 ### Non-goals for version 1
 
 - FTP, SFTP, Metalink.
-- For BitTorrent: uTP, protocol encryption, NAT traversal, version 2 torrents, torrent creation, torrent search.
+- For BitTorrent: torrent creation, and any built-in list of search sites (search works only against sources the owner adds).
 - Video page resolvers (yt-dlp and similar); live streams; DRM-protected streams of any kind.
 - Licensing, accounts, trials, telemetry, crash reporting, auto-update.
 - Localisation beyond English (strings still go in a String Catalog).

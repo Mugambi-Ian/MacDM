@@ -160,7 +160,11 @@ Parallelism: after WP0, WP1, WP2, WP4, WP5, WP6 run in parallel. WP3 starts with
 | WP26 | Torrent contracts, bencode, metainfo, storage, peer protocol, trackers, seeding, test tracker | Opus | WP8 | 13 §3–7, 9, 11, 13 (T1–T10, T16, T18–T21, T24) |
 | WP27 | DHT, magnet metadata, peer exchange | Opus | WP26 | 13 §8 (T11–T15, T17) |
 | WP28 | Torrent UI, settings tab, capture and feed integration, queue routing | Sonnet | WP26 | 13 §2, 10; T22, T23 |
-| WP25 | M3 integration and review | Opus | WP18–WP28 | all M3 |
+| WP29 | Protocol encryption and automatic port forwarding | Opus | WP26 | 13 §15, 16 (T30–T36) |
+| WP30 | uTP | Opus | WP27 | 13 §14 (T25–T29) |
+| WP31 | Version 2 and hybrid torrents | Opus | WP27 | 13 §17 (T37–T42) |
+| WP32 | Torrent search (Torznab sources) and its UI | Sonnet (Opus reviews the parser and key handling) | WP28 | 13 §18 (T43–T45) |
+| WP25 | M3 integration and review | Opus | WP18–WP32 | all M3 |
 
 Before Milestone 3 starts, the integrator makes the contract changes it needs in one step: `ToolLocator`, the `failed -> processing` transition, and the torrent additions to `MacDMModels` (`JobKind.torrent`, `TorrentState`, `TorrentDownloading`, `JobEvent.metadata`, the torrent settings).
 
@@ -208,7 +212,7 @@ Every work-package brief given to an agent contains, in this order:
 - Copy the owner's real URLs, cookies, file names, or `state.json` into the repository, tests, fixtures, reports, or commit messages.
 - Add telemetry, update checks, or any request to a host the owner did not supply.
 - Add code to defeat DRM, captchas, logins, or a server's rate limiting beyond the retry and back-off rules in spec/01.
-- Add torrent search, indexer, or content-discovery features. The torrent client transfers only what the owner adds.
+- Add a built-in list of torrent sites, a scraper for any web site, or any content discovery beyond the owner-configured search sources of spec/13 section 18.
 - Install software, change system settings, or sign in to accounts. If something must be installed (XcodeGen, 7-Zip), ask the owner and give the exact command.
 - Run the app against the real data directory during development; use `scripts/run.sh`.
 - Delete files outside the repository and the per-test temporary directories.
