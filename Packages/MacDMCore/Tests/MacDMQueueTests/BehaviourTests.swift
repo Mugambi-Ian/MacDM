@@ -288,7 +288,7 @@ import Testing
     ("show.mp4", "show.mp4.macdmpart", "show.mp4"), ("show.mp4", "show.macdmpart.sh", "show.mp4"),
 ])
 func theNameTakesTheContainerOfTheFinishedFile(name: String, part: String, expected: String) async throws {
-    let h = try await Harness.started()
+    let h = try await Harness.started(streamingVideo: true)
     var show = draft("show.mpd")
     show.name = name
     let id = await h.queue.add([show])[0]
