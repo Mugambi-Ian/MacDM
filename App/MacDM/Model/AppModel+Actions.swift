@@ -93,7 +93,15 @@ extension AppModel {
         case .retry:
             let failed = items.filter { $0.status == .failed }.map(\.id)
             command { await $0.resume(failed) }
-        case .getInfo: showDetails(targets[0])
+        case .getInfo:
+            // A torrent has a window of its own (spec/13 section 20.18).
+            if items[0].kind == .torrent, let openInspector {
+                selection = [targets[0]]
+                detailsID = nil
+                openInspector()
+            } else {
+                showDetails(targets[0])
+            }
         case .copyLink:
             copy(jobs(targets).compactMap { $0.magnetLink ?? $0.primaryURL?.absoluteString }.joined(separator: "\n"))
         case .copyPath:

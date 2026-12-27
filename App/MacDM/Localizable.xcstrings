@@ -4,6 +4,9 @@
     "%@" : {
 
     },
+    "%@ ago" : {
+
+    },
     "%@ complete in %lld segments" : {
       "localizations" : {
         "en" : {
@@ -57,6 +60,16 @@
         }
       }
     },
+    "%@, %lld of %lld peers encrypted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$lld of %3$lld peers encrypted"
+          }
+        }
+      }
+    },
     "%@, and %lld more" : {
       "localizations" : {
         "en" : {
@@ -77,6 +90,9 @@
         }
       }
     },
+    "%@, incoming" : {
+
+    },
     "%@, partly selected" : {
 
     },
@@ -84,6 +100,9 @@
 
     },
     "%@/s" : {
+
+    },
+    "%lld Downloads Selected" : {
 
     },
     "%lld active — %@" : {
@@ -95,6 +114,9 @@
           }
         }
       }
+    },
+    "%lld connected" : {
+
     },
     "%lld connected, %lld of them complete, %lld known" : {
       "localizations" : {
@@ -118,6 +140,9 @@
           }
         }
       }
+    },
+    "%lld downloading" : {
+
     },
     "%lld downloads" : {
 
@@ -147,6 +172,22 @@
     "%lld links" : {
 
     },
+    "%lld missing" : {
+
+    },
+    "%lld not wanted" : {
+
+    },
+    "%lld pieces, %@ each" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld pieces, %2$@ each"
+          }
+        }
+      }
+    },
     "%lld of %lld" : {
       "localizations" : {
         "en" : {
@@ -163,6 +204,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld of %2$lld files, %3$@"
+          }
+        }
+      }
+    },
+    "%lld of %lld pieces downloaded" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld pieces downloaded"
           }
         }
       }
@@ -415,6 +466,9 @@
     "Ask for More Peers" : {
 
     },
+    "Ask the trackers for more peers as soon as they allow" : {
+
+    },
     "Asking your router…" : {
 
     },
@@ -434,6 +488,9 @@
 
     },
     "Automatic (%@)" : {
+
+    },
+    "Being tried out for a while" : {
 
     },
     "Blocked Sites" : {
@@ -520,6 +577,9 @@
     "Chromium browsers may remind you to disable developer mode extensions when they start." : {
 
     },
+    "Client" : {
+
+    },
     "Clipboard" : {
 
     },
@@ -553,6 +613,9 @@
           }
         }
       }
+    },
+    "Connection" : {
+
     },
     "Connection timeout" : {
 
@@ -600,6 +663,9 @@
     "Copy (needs %@ free)" : {
 
     },
+    "Copy Address" : {
+
+    },
     "Copy Feed Link" : {
 
     },
@@ -630,10 +696,16 @@
     "Custom…" : {
 
     },
+    "DHT" : {
+
+    },
     "DHT finds peers without a tracker by contacting other BitTorrent users, including three public bootstrap servers the first time." : {
 
     },
     "Date Added" : {
+
+    },
+    "Dates" : {
 
     },
     "Debug" : {
@@ -672,16 +744,25 @@
     "Don't Ask Again" : {
 
     },
+    "Don't Download" : {
+
+    },
     "Don't ask again" : {
 
     },
     "Done" : {
 
     },
+    "Down" : {
+
+    },
     "Download" : {
 
     },
     "Download ${url}" : {
+
+    },
+    "Download %@" : {
 
     },
     "Download %@?" : {
@@ -760,6 +841,9 @@
 
     },
     "Enabled" : {
+
+    },
+    "Encrypted" : {
 
     },
     "Encryption" : {
@@ -852,10 +936,19 @@
     "Fixed" : {
 
     },
+    "Flag Legend" : {
+
+    },
+    "Flags" : {
+
+    },
     "Folder" : {
 
     },
     "For a time" : {
+
+    },
+    "Force Re-announce" : {
 
     },
     "Forward the port automatically" : {
@@ -895,6 +988,12 @@
 
     },
     "Getting torrent information… You can add it without waiting." : {
+
+    },
+    "Has every piece" : {
+
+    },
+    "Has stopped sending what was asked" : {
 
     },
     "Header name" : {
@@ -994,6 +1093,9 @@
     "Incoming Connections" : {
 
     },
+    "Info hash" : {
+
+    },
     "Install 7-Zip to extract RAR archives" : {
 
     },
@@ -1022,6 +1124,15 @@
 
     },
     "Keyboard Shortcuts" : {
+
+    },
+    "Large torrents show several pieces in one square." : {
+
+    },
+    "Last announce" : {
+
+    },
+    "Last error" : {
 
     },
     "Launch at login" : {
@@ -1159,6 +1270,9 @@
     "Mirrors of the first" : {
 
     },
+    "Missing" : {
+
+    },
     "Mixed" : {
 
     },
@@ -1207,7 +1321,16 @@
     "Newest %lld" : {
 
     },
+    "Next Section" : {
+
+    },
+    "Next announce" : {
+
+    },
     "Next check %@" : {
+
+    },
+    "No" : {
 
     },
     "No Chrome, Brave, Edge, or Arc was found." : {
@@ -1219,6 +1342,12 @@
     "No Limit" : {
 
     },
+    "No Peers Connected" : {
+
+    },
+    "No Piece Map" : {
+
+    },
     "No Results" : {
 
     },
@@ -1226,6 +1355,9 @@
 
     },
     "No Search Sources" : {
+
+    },
+    "No Torrent Selected" : {
 
     },
     "No Torrents" : {
@@ -1246,6 +1378,9 @@
     "No file type is listed, so browsers take over no downloads." : {
 
     },
+    "No flags" : {
+
+    },
     "No peers" : {
 
     },
@@ -1264,6 +1399,9 @@
     "Not Now" : {
 
     },
+    "Not a Torrent" : {
+
+    },
     "Not a host name, so it matches no site." : {
 
     },
@@ -1271,6 +1409,9 @@
 
     },
     "Not a valid regular expression: %@" : {
+
+    },
+    "Not active" : {
 
     },
     "Not allowed. Turn on Local Network for MacDM in System Settings > Privacy & Security." : {
@@ -1297,10 +1438,16 @@
     "Not seen since MacDM opened" : {
 
     },
+    "Not selected" : {
+
+    },
     "Not verified" : {
 
     },
     "Not verified yet" : {
+
+    },
+    "Not wanted" : {
 
     },
     "Not web or magnet links: %@" : {
@@ -1382,6 +1529,12 @@
     "Partial files will be deleted." : {
 
     },
+    "Partly downloaded" : {
+
+    },
+    "Partly selected" : {
+
+    },
     "Password" : {
 
     },
@@ -1424,6 +1577,9 @@
     "Pauses every download in MacDM." : {
 
     },
+    "Peer exchange" : {
+
+    },
     "Peers" : {
 
     },
@@ -1439,6 +1595,12 @@
     "Peers from other peers" : {
 
     },
+    "Piece map" : {
+
+    },
+    "Pieces" : {
+
+    },
     "Play a sound" : {
 
     },
@@ -1448,10 +1610,16 @@
     "Port %@ is in use" : {
 
     },
+    "Port forwarding" : {
+
+    },
     "Power and Network" : {
 
     },
     "Prefer" : {
+
+    },
+    "Preferred" : {
 
     },
     "Preparing “%@”…" : {
@@ -1463,6 +1631,9 @@
     "Prevent sleep while downloading" : {
 
     },
+    "Previous Section" : {
+
+    },
     "Priority" : {
 
     },
@@ -1472,7 +1643,13 @@
     "Priority of %@" : {
 
     },
+    "Privacy" : {
+
+    },
     "Private torrent" : {
+
+    },
+    "Private: peers come from its trackers only" : {
 
     },
     "Processing" : {
@@ -1484,10 +1661,16 @@
     "Progress" : {
 
     },
+    "Progress unknown" : {
+
+    },
     "Proxy" : {
 
     },
     "Proxy password" : {
+
+    },
+    "Public" : {
 
     },
     "Published" : {
@@ -1613,6 +1796,9 @@
     "Require" : {
 
     },
+    "Required" : {
+
+    },
     "Reset Host Profiles" : {
 
     },
@@ -1643,7 +1829,13 @@
     "Retry" : {
 
     },
+    "Reveal" : {
+
+    },
     "Reveal Data Folder" : {
+
+    },
+    "Reveal in Finder" : {
 
     },
     "Router" : {
@@ -1676,6 +1868,9 @@
     "Save" : {
 
     },
+    "Save location" : {
+
+    },
     "Save to" : {
 
     },
@@ -1694,6 +1889,9 @@
     "Seconds ago" : {
 
     },
+    "Section" : {
+
+    },
     "Seed finished torrents" : {
 
     },
@@ -1701,6 +1899,9 @@
 
     },
     "Seeding" : {
+
+    },
+    "Seeding since" : {
 
     },
     "Seeding — ratio %@" : {
@@ -1719,6 +1920,18 @@
 
     },
     "Select None" : {
+
+    },
+    "Select a torrent in the MacDM window" : {
+
+    },
+    "Select one torrent to see it here" : {
+
+    },
+    "Selected" : {
+
+    },
+    "Selected size" : {
 
     },
     "Send a message when a download ends" : {
@@ -1805,6 +2018,12 @@
     "Sort into category folders" : {
 
     },
+    "Sorted by %@, ascending" : {
+
+    },
+    "Sorted by %@, descending" : {
+
+    },
     "Source" : {
 
     },
@@ -1889,6 +2108,9 @@
     "The API key was not accepted." : {
 
     },
+    "The Files Are Not Known Yet" : {
+
+    },
     "The action for after all downloads could not be carried out." : {
 
     },
@@ -1958,6 +2180,9 @@
     "The lower limit applies while both do." : {
 
     },
+    "The map is shown while the torrent is downloading and when it is complete." : {
+
+    },
     "The pairing token is not available." : {
 
     },
@@ -1968,6 +2193,18 @@
 
     },
     "The password could not be saved. Try again." : {
+
+    },
+    "The peer connected to this Mac" : {
+
+    },
+    "The peer is not sending to this Mac" : {
+
+    },
+    "The peer wants data from this Mac" : {
+
+    },
+    "The positions of missing pieces are approximate." : {
 
     },
     "The replaced or skipped file goes to the Trash." : {
@@ -2033,6 +2270,9 @@
     "These settings arrive in a later update." : {
 
     },
+    "This Mac lets the peer download" : {
+
+    },
     "This address is not a Torznab source." : {
 
     },
@@ -2060,6 +2300,12 @@
     "This torrent is already in your list. You can add its trackers to the one you have." : {
 
     },
+    "This window shows torrents. Get Info on other downloads is in the MacDM window." : {
+
+    },
+    "Tier" : {
+
+    },
     "Time Left" : {
 
     },
@@ -2070,6 +2316,9 @@
 
     },
     "Torrent" : {
+
+    },
+    "Torrent Info" : {
 
     },
     "Torrent search asks only the sources listed here. Add the Torznab address of an indexer manager or tracker you use." : {
@@ -2087,7 +2336,13 @@
     "Total size" : {
 
     },
+    "Tracker" : {
+
+    },
     "Trackers" : {
+
+    },
+    "Transfer" : {
 
     },
     "Treat extra lines as" : {
@@ -2117,10 +2372,16 @@
     "Unlimited" : {
 
     },
+    "Unreadable address" : {
+
+    },
     "Until I stop it" : {
 
     },
     "Until a ratio" : {
+
+    },
+    "Up" : {
 
     },
     "Update Link" : {
@@ -2262,6 +2523,9 @@
 
     },
     "Working" : {
+
+    },
+    "Yes" : {
 
     },
     "You can get files back from the Trash." : {
