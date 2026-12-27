@@ -206,3 +206,16 @@ All additive, with defaults.
 | MacDMModels | `TorrentDownloading.settleMoves(_:)`, default `[:]`; the queue calls it once in `start()` | One copy after a crash during a move, and the queue knows where |
 | MacDMTorrent | Behaviour: a torrent whose files were changed during a move to another volume is checked | It would be seeded with wrong pieces |
 | App | `TorrentFacade.addPeer`, `banPeer`, with defaults; `AppModel.alert: AppAlert?` replaces `alertMessage` | Peers tab; alerts with a title and advice |
+
+## Import from other download managers and torrent apps
+
+All additive.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `JobOrigin.otherApp(name:)`; it counts as captured | Never overwrites an existing file, and the queue knows whose files a torrent has |
+| MacDMModels | `AppPaths.importHomeVariable`; `TorrentState.category(named:)` | Redirected runs; the queue and the importer sort alike |
+| MacDMTorrent | `Bencode`, `BencodeDecoder.decode`, `TorrentDescription`, `MagnetDescription`, `TorrentImportStore` for the package only | One decoder, and records that the client reads |
+| MacDMImport | Depends on MacDMTorrent; no cycle | The same |
+| MacDMQueue | Behaviour: a torrent with this origin that is found damaged is not repaired by itself, and is not moved, renamed or extracted when it is complete | Another app may still use the files |
+| App | `AppModel.importSession` is a `ManagerImportSession`; `SupportServices.otherApps` | One sheet for all apps |

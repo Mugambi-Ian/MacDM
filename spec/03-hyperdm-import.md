@@ -142,7 +142,7 @@ Any key not in these tables is copied verbatim into `import/hyperdm-unmapped.jso
 ### 3.1 Trigger
 
 1. The welcome window (spec/14) has a section for HyperDM when HyperDM's `state.json` exists. It replaces the import sheet that used to open at launch, so there is one offer only.
-2. File > "Import from HyperDM…" and Settings > Import open the import sheet (spec/05 section 9) at any time. A repeat import skips jobs whose `id` or primary URL already exists in MacDM and never overwrites MacDM settings unless the owner ticks "Replace my MacDM settings".
+2. File > "Import from Download Manager…" and Settings > Import open the import sheet (spec/05 section 9) at any time. HyperDM is one of the apps in it; the others are in spec/15. A repeat import skips jobs whose `id` or primary URL already exists in MacDM and never overwrites MacDM settings unless the owner ticks "Replace my MacDM settings".
 
 ### 3.2 Steps
 

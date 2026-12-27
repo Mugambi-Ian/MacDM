@@ -35,6 +35,7 @@ These were chosen by the owner and are not open for agents to change.
 | D19 | List and tree | The main table can show the downloads under the folders they are saved in (owner, 2026-12-27). spec/05 section 3.2. |
 | D20 | Deleted | A completed download whose file is gone is "Deleted" and is shown only in its own list (owner, 2026-12-27). Derived by the app from the disk, not stored by the queue. spec/05 section 3.3. |
 | D21 | Automatic retries | A download that fails because of an outage is tried again by itself, up to 15 times with growing waits (owner, 2026-12-28). spec/04 section 2. |
+| D22 | Other apps | Import from other download managers and torrent apps (owner, 2026-12-28): Transmission, qBittorrent, Deluge, aria2 and Motrix, next to HyperDM in one sheet. Only formats that their own projects publish. Their files are only read; torrents arrive paused or complete, and none seeds by itself. See [spec/15-import-from-other-apps.md](spec/15-import-from-other-apps.md). |
 
 ### Undecided (do not build)
 
@@ -122,7 +123,7 @@ No agent implements U1 or U2 until the owner answers the questions listed in spe
 
 1. `MacDMCore` never imports SwiftUI or AppKit. It is fully testable with `swift test` and drivable from the `macdm-cli` tool without the app.
 2. The app target contains views, the `AppModel`, and thin adapters only. No download, parsing, or persistence logic lives in the app target.
-3. Modules depend only downward in this order: `Models` < `Store` < `Engine` < `Media`, `Post`, `Feeds`, `Import`, `Capture` < `Queue`. `Queue` is the only module that orchestrates the others. No cycles.
+3. Modules depend only downward in this order: `Models` < `Store` < `Engine` < `Media`, `Post`, `Feeds`, `Import`, `Capture` < `Queue`. `Import` also uses `Torrent`, which stands on `Models`, `Store` and `Engine`. `Queue` is the only module that orchestrates the others. No cycles.
 4. All cross-module communication uses the public types and protocols in `MacDMModels`. Those are frozen in work package WP0 before parallel work starts; changing them afterwards requires the integrating Opus agent.
 5. Swift 6 language mode with strict concurrency in every target. `@unchecked Sendable` is allowed only on the classes listed in spec/01 section 12, each with a comment naming the lock that protects it.
 6. Logging through `os.Logger`, subsystem `local.macdm.app`, one category per module. URLs are logged with `privacy: .private`. Cookies, authorization headers, and tokens are never logged.
@@ -198,6 +199,7 @@ MacDM/
 | [spec/12-build-test-agents.md](spec/12-build-test-agents.md) | Project setup, signing, test plan, work packages, agent rules | all |
 | [spec/13-bittorrent.md](spec/13-bittorrent.md) | BitTorrent and magnet links | M3 |
 | [spec/14-onboarding.md](spec/14-onboarding.md) | Welcome window, import from browsers, extension set-up | M3 |
+| [spec/15-import-from-other-apps.md](spec/15-import-from-other-apps.md) | Import from Transmission, qBittorrent, Deluge, aria2, Motrix | M3 |
 
 ---
 

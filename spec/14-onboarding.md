@@ -41,11 +41,11 @@ Stopping an import, or quitting MacDM, adds nothing and removes the copies alrea
 Opens by itself once, over the main window, when the list has loaded; `Settings.welcomeShown` is set as soon as it is on screen. Reopened from Help and Settings > Import. Steps:
 
 1. **Welcome**: two lines, and the download folder with "Choose…".
-2. **Import**: HyperDM (only when its data is there; spec/03) and the browser profiles. Nothing is read before this step. One Import button; HyperDM goes first. A folder chosen in step 1 is kept when settings are imported.
+2. **Import**: other download managers and torrent apps that were found (spec/15), HyperDM (only when its data is there; spec/03) and the browser profiles. Nothing is read before this step. One Import button; HyperDM goes first, then the other apps, then the browsers. A folder chosen in step 1 is kept when settings are imported.
 3. **Browser extension**: section 4.
 4. **Done**: what was set up and what was not, and where each is found later.
 
-"Not Now" closes the window from step 1 and passes over the import. Closing the window stops an import from browsers. One from HyperDM finishes, and its result is there when the window is opened again. Imported downloads never start by themselves. Only one import can be open at a time.
+"Not Now" closes the window from step 1 and passes over the import. Closing the window stops an import from browsers or other apps. One from HyperDM finishes, and its result is there when the window is opened again. Imported downloads never start by themselves. Only one import can be open at a time.
 
 File > "Import from Browser…" opens section 2 as a sheet.
 
