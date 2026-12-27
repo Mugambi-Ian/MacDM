@@ -56,7 +56,7 @@ extension QueueController {
         }
 
         // Steps 2 and 3: block, and release what is no longer blocked.
-        for job in orderedJobs() where job.status == .queued || job.status == .waiting {
+        for job in orderedJobs() where (job.status == .queued || job.status == .waiting) && fileWork[job.id] == nil {
             let reason = holdReason(job.id) ?? blockReason(for: job, startedByOwner: startedNow.contains(job.id))
             if let reason {
                 if job.status == .queued { setStatus(job.id, .waiting) }
@@ -71,7 +71,7 @@ extension QueueController {
         var torrentsRunning = activeTorrentDownloads
         let torrentLimits = TorrentLimits(settings)
         var starting: [Job.ID] = []
-        for job in orderedJobs() where job.status == .queued {
+        for job in orderedJobs() where job.status == .queued && fileWork[job.id] == nil {
             if job.kind == .torrent {
                 // Torrents wait long for peers, so they have limits of their own (spec/13 section 20.11).
                 if !isForced(job) {

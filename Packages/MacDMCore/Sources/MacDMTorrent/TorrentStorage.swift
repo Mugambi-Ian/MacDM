@@ -408,6 +408,8 @@ actor TorrentStorage: QueueActor {
     /// Creates empty files, deletes the pads, marks each file as downloaded, and renames the root.
     /// An existing file is never replaced: the name gets a number. Returns the final path.
     func finish(name: String, magnet: String) throws(StorageError) -> String {
+        // The owner's own files, which were complete from the start.
+        if !isWritable, layout.root == name { return layout.rootPath }
         for (index, file) in geometry.files.enumerated() where layout.locations[index] == .payload && file.length == 0 {
             _ = try self.file(index, create: true)
         }

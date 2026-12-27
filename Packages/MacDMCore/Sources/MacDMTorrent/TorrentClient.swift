@@ -228,6 +228,8 @@ public final class TorrentClient: TorrentDownloading {
         try? files.saveResume(resume, for: InfoHash(v1: digest))
     }
 
+    public func cancelRecheck(_ id: Job.ID) async { await session(id)?.cancelCheck() }
+
     public func reannounce(_ id: Job.ID) async { await session(id)?.reannounce() }
     public func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { await session(id)?.snapshot() }
 

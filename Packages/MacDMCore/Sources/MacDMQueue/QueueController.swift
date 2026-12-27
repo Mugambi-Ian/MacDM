@@ -62,6 +62,8 @@ public actor QueueController: DraftAccepting, JobInserting {
     var slowTimer: (date: Date, task: Task<Void, Never>)?
     /// Seeding that ended by itself: not tried again until something changes.
     var seedHolds: Set<Job.ID> = []
+    /// Torrents whose files are being moved, renamed or deleted. They do not start meanwhile.
+    var fileWork: [Job.ID: FileWork] = [:]
     /// Magnet links that the Add sheet is asking about, by info-hash.
     var previews: [String: Preview] = [:]
     /// Metainfo of torrents taken off the list, for undo.
@@ -85,10 +87,13 @@ public actor QueueController: DraftAccepting, JobInserting {
                 settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>,
                 now: @escaping @Sendable () -> Date = { Date.now },
                 calendar: @escaping @Sendable () -> Calendar = { Calendar.current },
-                torrents: (any TorrentDownloading)? = nil, torrentFiles: (any TorrentFileStoring)? = nil) {
+                torrents: (any TorrentDownloading)? = nil, torrentFiles: (any TorrentFileStoring)? = nil,
+                trash: (@Sendable (URL) async throws -> Void)? = nil) {
+        var environment = QueueEnvironment(now: now, calendar: calendar)
+        environment.trash = trash
         self.init(engine: engine, media: media, post: post, jobs: jobs, resume: resume, secrets: secrets,
                   settings: settings, system: system, clock: clock,
-                  environment: QueueEnvironment(now: now, calendar: calendar), torrents: torrents, torrentFiles: torrentFiles)
+                  environment: environment, torrents: torrents, torrentFiles: torrentFiles)
     }
 
     init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
@@ -184,6 +189,7 @@ public actor QueueController: DraftAccepting, JobInserting {
             stopRun(run, .quit)
         }
         for id in Array(seeds.keys) { stopSeed(id) }
+        await cancelFileWork(Array(fileWork.keys))
         for task in Array(teardowns.values) { await task.value }
         await torrentChain?.value
         await torrents?.shutDown()
@@ -296,6 +302,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         guard !isShutDown else { return }
         var discarding: [Task<Void, Never>] = []
         var directories: Set<String> = []
+        await cancelFileWork(ids)
         for id in ids {
             guard let job = jobs[id] else { continue }
             directories.insert(job.destinationDirectory)
@@ -338,6 +345,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     public func restart(_ ids: [Job.ID]) async {
         guard !isShutDown else { return }
         var discarding: [Task<Void, Never>] = []
+        await cancelFileWork(ids)
         for id in ids {
             guard let job = jobs[id], job.status != .processing else { continue }
             forget(id)
@@ -398,6 +406,7 @@ public actor QueueController: DraftAccepting, JobInserting {
 
     public func update(_ id: Job.ID, _ edit: JobEdit) async {
         guard !isShutDown else { return }
+        if case .torrentFiles(let files) = edit, jobs[id]?.status == .completed { return await reselect(files, of: id) }
         apply(edit, to: id)
         reschedule()
         await settle()

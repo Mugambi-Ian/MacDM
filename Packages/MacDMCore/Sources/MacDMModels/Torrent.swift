@@ -169,6 +169,8 @@ public enum SeedPolicy: Codable, Sendable, Equatable {
 public enum SeedingState: Codable, Sendable, Equatable {
     public enum StopReason: String, Codable, Sendable, CaseIterable {
         case policyMet, byOwner, filesMissing
+        /// "Check Files" found pieces of a completed torrent that are wrong. The queue has them downloaded again.
+        case damaged
     }
 
     case notStarted
@@ -391,6 +393,8 @@ public protocol TorrentDownloading: Sendable {
     func setSeeding(_ id: Job.ID, active: Bool) async
     /// Verifies every piece again, now or, if the job is not running, at its next start.
     func recheck(_ id: Job.ID) async
+    /// Stops "Check Files"; what was known before still counts.
+    func cancelRecheck(_ id: Job.ID) async
     func reannounce(_ id: Job.ID) async
     /// Takes effect at once in a torrent that is active. Others get their options from the job.
     func setOptions(_ id: Job.ID, _ options: TorrentOptions) async
@@ -434,6 +438,7 @@ extension TorrentDownloading {
     public func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func filesOnDisk(_ job: Job) async -> [URL] { [] }
     public func checkpoint() async {}
+    public func cancelRecheck(_ id: Job.ID) async {}
 }
 
 /// The stored metainfo and resume files of torrents, by info-hash. Implemented by `FileTorrentStore`

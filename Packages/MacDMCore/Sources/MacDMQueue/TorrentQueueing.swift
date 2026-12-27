@@ -62,7 +62,10 @@ extension QueueController {
         return !(settings.torrentIgnoreSlow && slowTorrents.isSlow(id, environment.now()))
     }
 
-    var activeTorrentDownloads: Int { jobs.values.count { $0.status == .running && $0.kind == .torrent && countsAsActive($0.id) } }
+    /// A download whose files are being moved keeps its place.
+    var activeTorrentDownloads: Int {
+        jobs.values.count { $0.kind == .torrent && ($0.status == .running || $0.status == .queued && fileWork[$0.id]?.keepsPlace == true) && countsAsActive($0.id) }
+    }
     private var activeSeeds: [Job.ID] { seeds.filter { !$0.value.isCheckOnly && countsAsActive($0.key) }.map(\.key) }
 
     /// Part of every scheduling pass. A download comes before a seed: when there is no place left for
@@ -79,7 +82,7 @@ extension QueueController {
                 stopSeed(job.id)
             }
         }
-        for job in ordered where seeds[job.id] == nil {
+        for job in ordered where seeds[job.id] == nil && fileWork[job.id] == nil {
             guard wantsSeeding(job), !seedHolds.contains(job.id), blockReason(for: job, startedByOwner: false) == nil else {
                 if job.status == .completed, activities[job.id]?.torrent != nil { setActivity(job.id, JobActivity()) }
                 continue

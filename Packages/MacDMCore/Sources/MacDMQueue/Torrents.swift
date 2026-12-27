@@ -356,6 +356,7 @@ extension QueueController {
             // Said while the client was still at it.
             if old.seeding == .stopped(.byOwner), job.status == .completed { state.seeding = old.seeding }
             $0.torrent = state
+            followFiles(state.path, &$0)
             guard state.metadataComplete, job.status != .completed else { return }
             $0.totalBytes = state.wantedBytes
             if $0.autoCategory { $0.category = Self.category($0.name, state) }
@@ -541,7 +542,7 @@ extension QueueController {
             switch event {
             case .metadata(let state):
                 if seed.isCheckOnly {
-                    if state.seeding == .stopped(.filesMissing) { change(id) { $0.torrent?.seeding = state.seeding } }
+                    if [.stopped(.filesMissing), .stopped(.damaged)].contains(state.seeding) { change(id) { $0.torrent?.seeding = state.seeding } }
                 } else {
                     takeTorrentState(state, for: id)
                 }
@@ -565,6 +566,7 @@ extension QueueController {
         setActivity(id, JobActivity())
         summaryChanged()
         reschedule()
+        if jobs[id]?.torrent?.seeding == .stopped(.damaged) { repair(id) }
     }
 
     /// nil when the job was not seeding.
@@ -587,7 +589,7 @@ extension QueueController {
     public func recheck(_ ids: [Job.ID]) async {
         guard !isShutDown, let torrents else { return }
         for id in ids {
-            guard let job = jobs[id], job.torrent != nil else { continue }
+            guard let job = jobs[id], job.torrent != nil, fileWork[id] == nil else { continue }
             await teardowns[id]?.value
             await torrents.recheck(id)
             guard jobs[id]?.status == .completed, seeds[id] == nil, !isShutDown else { continue }

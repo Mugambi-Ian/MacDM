@@ -77,7 +77,7 @@ struct CoreStack: Sendable {
             engine: engine, media: UnavailableMedia(),
             post: TorrentPostProcessor(base: post, settings: { snapshot.value }, system: actions), jobs: jobs, resume: resume, secrets: secrets,
             settings: settings, system: conditions, clock: time.clock, now: time.now, calendar: time.calendar,
-            torrents: torrents, torrentFiles: torrentFiles)
+            torrents: torrents, torrentFiles: torrentFiles, trash: { [actions] in try await actions.moveToTrash($0) })
         list.set(controller)
         feeds = FeedController(environment: FeedEnvironment(
             paths: paths, settings: settings, queue: controller, system: feedConditions ?? conditions,

@@ -216,11 +216,12 @@ extension TorrentClient {
 
     public func reopen(_ job: Job, files selection: [TorrentFile]) async throws -> TorrentState {
         var resting = try await resting(job)
-        guard job.status == .completed, !resting.metainfo.isSingleFile, let path = resting.path, selection.count == resting.files.count,
+        guard job.status == .completed, let path = resting.path, Self.exists(path), selection.count == resting.files.count,
               selection.contains(where: \.wanted)
         else { throw TorrentFilesError.notAvailable }
         let source = resting.layout(path)
-        try await checkPresence(resting, source, isComplete: true)
+        // Missing files are found by a check, and downloaded again.
+        let isWhole = (try? await checkPresence(resting, source, isComplete: true)) != nil
         let before = record(resting, job, path: path)
         for index in resting.files.indices {
             resting.files[index].wanted = selection[index].wanted
@@ -234,6 +235,7 @@ extension TorrentClient {
         } while Self.exists(target.rootPath) && attempt < 1_000
         var after = record(resting, job, path: target.rootPath)
         after.isComplete = false
+        after.needsCheck = after.needsCheck || !isWhole
         // The record is right about either name.
         let mover = TorrentMover(source: source, target: target, lengths: resting.metainfo.files.map(\.length), fault: environment.moveFault)
         var announced = before
