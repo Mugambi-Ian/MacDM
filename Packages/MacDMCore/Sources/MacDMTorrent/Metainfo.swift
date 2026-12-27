@@ -50,7 +50,7 @@ struct Metainfo: Sendable, Equatable {
     init(torrentFile data: Data, isStored: Bool = false) throws(EngineError) {
         let top: (values: [Data: Bencode], ranges: [Data: Range<Int>])
         do {
-            top = try BencodeDecoder.decodeDictionary(data, limit: BencodeDecoder.metainfoLimit)
+            top = try BencodeDecoder.decodeDictionary(data, limit: BencodeDecoder.storedLimit)
         } catch {
             throw .invalidTorrent("bencode: \(error)")
         }

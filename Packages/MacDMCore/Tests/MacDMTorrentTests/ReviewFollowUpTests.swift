@@ -198,6 +198,20 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         await client.client.shutDown()
     }
 
+    /// Accepted from other peers, and gone at the next start.
+    @Test func aLargeInfoDictionaryIsReadAgain() async throws {
+        let folder = try TemporaryDirectory(), store = TorrentFiles(paths: folder.paths)
+        var info = Data("d6:lengthi16384e4:name1:a12:piece lengthi16384e6:pieces20:".utf8) + Data(count: 20)
+        let room = Int(MetadataExchange.maximumSize) - info.count - 1
+        let prefix = "1:x\(room - 3 - String(room).utf8.count - 1):"
+        info += Data(prefix.utf8) + Data(count: room - prefix.utf8.count) + Data("e".utf8)
+        #expect(info.count == Int(MetadataExchange.maximumSize))
+        let metainfo = try Metainfo(rawInfo: info, trackers: nowhere, webSeeds: [])
+        try store.saveMetainfo(metainfo.torrentFile(), for: metainfo.infoHash)
+        let data = try #require(store.loadMetainfo(metainfo.infoHash))
+        #expect(try Metainfo(torrentFile: data, isStored: true).infoHash == metainfo.infoHash)
+    }
+
     // MARK: What trackers say
 
     @Test func whatATrackerSaysIsShownWithoutSecrets() async throws {

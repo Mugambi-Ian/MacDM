@@ -119,7 +119,7 @@ struct TorrentFiles: Sendable {
         try AtomicFile.write(data, to: metainfoURL(hash), permissions: 0o600)
     }
 
-    func loadMetainfo(_ hash: InfoHash) -> Data? { Self.read(metainfoURL(hash), limit: BencodeDecoder.metainfoLimit) }
+    func loadMetainfo(_ hash: InfoHash) -> Data? { Self.read(metainfoURL(hash), limit: BencodeDecoder.storedLimit) }
 
     func saveResume(_ resume: TorrentResume, for hash: InfoHash) throws {
         try prepare()
