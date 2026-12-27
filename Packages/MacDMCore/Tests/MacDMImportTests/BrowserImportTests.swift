@@ -178,6 +178,24 @@ extension RecordingInserter {
         #expect(Set(await harness.inserter.jobs.map(\.name)) == ["done.pdf", "plain.pdf"])
     }
 
+    /// "Move to Trash" acts on the path of a finished download.
+    @Test func finishedEntriesNeverPointIntoABrowserOrMacDM() async throws {
+        try fixture.addBrowser(.chrome, profiles: ["Default": "A"])
+        let own = BrowserFixture.path(fixture.paths.dataDirectory) + "/jobs.json"
+        try Data("{}".utf8).write(to: URL(filePath: own))
+        let alias = fixture.downloads + "/alias"
+        try FileManager.default.createSymbolicLink(atPath: alias, withDestinationPath: BrowserFixture.path(fixture.root(.chrome)))
+        try fixture.write([
+            .init(links: link("1"), target: BrowserFixture.path(fixture.history(.chrome))), .init(links: link("2"), target: own),
+            .init(links: link("3"), target: alias + "/Local State"),
+            .init(links: link("4"), target: BrowserFixture.path(fixture.root(.brave)) + "/gone.crx"),
+        ], to: fixture.history(.chrome))
+        let harness = Harness(fixture)
+        let summary = try await harness.importAll()
+        #expect(summary.imported.isEmpty && summary.leftOut == [.unusable: 4])
+        #expect(await harness.inserter.jobs.isEmpty)
+    }
+
     // MARK: Repeats
 
     @Test func aSecondImportAddsNothing() async throws {

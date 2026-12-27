@@ -153,6 +153,7 @@ struct HistorySorter {
     var now: Date
     private var known: KnownDownloads
     private var seen = Seen()
+    private var places: [String: Bool] = [:]
 
     init(browser: ChromiumBrowser, isRunning: Bool, downloadDirectory: String, forbidden: ForbiddenPlaces, known: KnownDownloads, now: Date) {
         self.browser = browser
@@ -186,7 +187,8 @@ struct HistorySorter {
         var size = row.total
         switch state {
         case .complete:
-            guard let target else { return .leftOut(.unusable) }
+            // The owner can move a finished file to the Trash from the list.
+            guard let target, !isForbidden(target.directory) else { return .leftOut(.unusable) }
             if let present = target.fileSize {
                 kind = .finished
                 // The owner may have changed the file since.
@@ -220,6 +222,14 @@ struct HistorySorter {
         let partial = kind == .unfinished ? BrowserPartial.find(row, size: size, now: now) : nil
         let maker = maker
         return .item(HistoryItem(kind: kind, partial: partial) { maker.job(for: row, kind: kind, url: url, size: size, target: target) })
+    }
+
+    /// Most of a history is in a few folders, so each is looked at once.
+    private mutating func isForbidden(_ directory: String) -> Bool {
+        if let known = places[directory] { return known }
+        let result = forbidden.contains(directory)
+        if places.count < 10_000 { places[directory] = result }
+        return result
     }
 
     private var maker: JobMaker { JobMaker(browser: browser, downloadDirectory: downloadDirectory, forbidden: forbidden, now: now) }
