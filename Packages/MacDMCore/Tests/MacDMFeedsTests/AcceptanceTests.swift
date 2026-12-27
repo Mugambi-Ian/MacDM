@@ -284,7 +284,7 @@ import Testing
         await h.controller.refresh(id)
 
         #expect(h.queue.drafts.count == 3)
-        #expect(h.queue.drafts.allSatisfy { $0.mimeType == "application/x-bittorrent" && $0.kind == nil })
+        #expect(h.queue.drafts.allSatisfy { $0.mimeType == "application/x-bittorrent" && $0.kind == .torrent })
         #expect(h.queue.urls.contains("http://example.invalid/t/one.torrent"))
         #expect(h.queue.urls.contains(Fixtures.magnetAddress))
         let states = await h.states(id)

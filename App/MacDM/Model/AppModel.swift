@@ -52,6 +52,8 @@ final class AppModel {
     var isSearchPresented = false
     var isTableFocused = false
     var settings: Settings
+    /// The newest settings save; each waits for the one before it.
+    @ObservationIgnored var settingsSave: Task<Void, Never>?
 
     // MARK: Presentation
 

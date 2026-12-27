@@ -347,7 +347,11 @@ extension AppModel {
         desktop?.settingsChanged()
         let value = settings
         let store = services.settings
-        command { queue in
+        let queue = queue
+        // One save at a time, in the order the changes were made: unordered tasks could store an
+        // older value last.
+        settingsSave = Task { [previous = settingsSave] in
+            await previous?.value
             await store.save(value)
             await queue.settingsDidChange()
         }

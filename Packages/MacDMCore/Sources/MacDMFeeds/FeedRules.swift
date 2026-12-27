@@ -100,10 +100,9 @@ enum FeedRules {
 
     /// The one place that decides what kind of job an enclosure becomes.
     ///
-    /// `JobKind` has no torrent case yet, so a torrent is handed over with its address intact,
-    /// `kind` nil, and the torrent content type. When the case exists, return `.torrent` here.
+    /// A torrent keeps its address intact and carries the torrent content type.
     static func draftKind(for enclosure: Enclosure) -> (kind: JobKind?, mimeType: String?) {
-        isTorrent(enclosure) ? (nil, SyndicationFeed.torrentType) : (nil, enclosure.type)
+        isTorrent(enclosure) ? (.torrent, SyndicationFeed.torrentType) : (nil, enclosure.type)
     }
 
     /// Where a feed's downloads go. nil leaves the queue's default, with category sorting.
