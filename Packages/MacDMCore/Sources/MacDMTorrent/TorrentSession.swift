@@ -473,6 +473,13 @@ actor TorrentSession: QueueActor {
             let usable = Self.dropMissing(trusted, PieceGeometry(metainfo), present)
             setVerified(usable)
             findUnconfirmed()
+            if isInPlace, let resume {
+                let changed = await Self.changedPieces(resume, storage, geometry)
+                if changed.setCount > 0 { try await check(present, only: changed) }
+                guard !isStopping else { return }
+                // The job does not know yet that it was finished, so it cannot be told that the files are damaged.
+                if unannounced != nil, self.content?.picker.isComplete == false { throw EngineError.filesMissing }
+            }
         } else if options.skipsCheck, resume == nil, isSeedingJob, !zip(wanted, present).contains(where: { $0 && !$1 }) {
             // The owner says that they are right.
             setVerified(Self.dropMissing(Bitfield(count: metainfo.pieceCount, filled: true), PieceGeometry(metainfo), present))
@@ -618,6 +625,18 @@ actor TorrentSession: QueueActor {
 
     private func finalName(_ metainfo: Metainfo) -> String { job.explicitName ? FileName.sanitise(job.name) : metainfo.name }
 
+    /// Pieces of files that are not as they were when they were recorded.
+    private nonisolated static func changedPieces(_ resume: TorrentResume, _ storage: TorrentStorage, _ geometry: PieceGeometry) async -> Bitfield {
+        var result = Bitfield(count: geometry.pieceCount)
+        guard let stamps = try? await storage.stamps() else { return result }
+        let visible = geometry.files.indices.filter { !geometry.files[$0].isPadding }
+        for (index, file) in zip(visible, resume.files) {
+            guard let recorded = file.stamp, let stamp = stamps[index], stamp != recorded else { continue }
+            for piece in geometry.pieces(ofFile: index).map(Array.init) ?? [] { result[piece] = true }
+        }
+        return result
+    }
+
     /// What was downloaded has gone. Beginning again is for the owner to decide.
     private nonisolated static func isDataMissing(_ resume: TorrentResume, _ storage: TorrentStorage, _ geometry: PieceGeometry,
                                                   _ wanted: [Bool]) async throws(StorageError) -> Bool {
@@ -662,8 +681,8 @@ actor TorrentSession: QueueActor {
 
     // MARK: Checking files
 
-    /// Hashes every piece whose files are there. Fills in `content`.
-    private func check(_ present: [Bool], isSaved: Bool = true) async throws {
+    /// Hashes every piece whose files are there, or only those of `only` that count as right. Fills in `content`.
+    private func check(_ present: [Bool], only: Bitfield? = nil, isSaved: Bool = true) async throws {
         guard let content else { return }
         let previous = phase
         phase = .checking
@@ -674,8 +693,13 @@ actor TorrentSession: QueueActor {
         epoch += 1
         let (geometry, storage, verifier) = (content.geometry, content.storage, content.verifier)
         forgetDoubts()
-        let candidates = Self.dropMissing(Bitfield(count: geometry.pieceCount, filled: true), geometry, present).indexes
+        var candidates = Self.dropMissing(only ?? Bitfield(count: geometry.pieceCount, filled: true), geometry, present).indexes
         var verified = Bitfield(count: geometry.pieceCount)
+        if only != nil {
+            candidates.removeAll { !before[$0] }
+            verified = before
+            for piece in candidates { verified[piece] = false }
+        }
         // One for each fast core at least, but not more than 64 MiB in memory.
         let width = max(1, min(max(8, TorrentCreator.fastCores), Int(64 * 1024 * 1024 / geometry.pieceLength)))
         var done = 0
@@ -1460,6 +1484,10 @@ extension TorrentStorage {
     /// Makes the files durable and then saves the record that describes them.
     func checkpoint(_ resume: TorrentResume, for hash: InfoHash, in files: TorrentFiles) -> StorageError? {
         do { try sync() } catch { return error }
+        var resume = resume
+        if resume.isComplete, let stamps = try? stamps() {
+            for (index, stamp) in zip(resume.files.indices, zip(geometry.files, stamps).filter { !$0.0.isPadding }.map(\.1)) { resume.files[index].stamp = stamp }
+        }
         // Not being able to save progress must not stop a download; the files can be checked instead.
         try? files.saveResume(resume, for: hash)
         return nil

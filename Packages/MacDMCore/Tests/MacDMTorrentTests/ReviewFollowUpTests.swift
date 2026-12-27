@@ -162,6 +162,29 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         await eventually(within: .seconds(20)) { store.loadResume(hash).flatMap { Bitfield(count: fixture.pieceCount, wire: $0.pieces) }?.isComplete == true }
     }
 
+    /// It was seeded as if it were still the same.
+    @Test func aFileReplacedWhileMacDMWasClosedIsCheckedBeforeSeeding() async throws {
+        let fixture = TorrentFixture.multiple("swap", [.init(["a.bin"], size: 300_000), .init(["b.bin"], size: 300_000, seed: 2)], trackers: nowhere)
+        let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [] } })
+        let (job, _) = try await client.seed(fixture)
+        await client.client.shutDown()
+        let file = client.downloads.appending(path: "swap/b.bin").path(percentEncoded: false)
+
+        // Another time and the same content: checked, and seeded again.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: file)
+        let second = try TestClient(folder: client.folder, environment: { $0.tracker = FakeTracker.peers { [] } })
+        _ = second.client.start(job, resume: true)
+        await eventually { await second.client.torrentSnapshot(job.id)?.phase == .seeding }
+        await second.client.shutDown()
+
+        try Data(count: 300_000).write(to: URL(filePath: file))
+        let third = try TestClient(folder: client.folder, environment: { $0.tracker = FakeTracker.peers { [] } })
+        let log = EventLog(third.client.start(job, resume: true))
+        await eventually(within: .seconds(60)) { log.isOver }
+        #expect(log.lastState?.seeding == .stopped(.damaged))
+        await third.client.shutDown()
+    }
+
     // MARK: What trackers say
 
     // MARK: Hostile peers

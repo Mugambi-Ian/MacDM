@@ -14,6 +14,15 @@ struct TorrentResume: Codable, Sendable, Equatable {
         var path: [String]?
         /// What it was called before a rename that is only certain once the file has been seen there.
         var formerPath: [String]?
+        /// Of a finished file: its length and the time of its last change, to notice one that was replaced
+        /// while MacDM was closed. nil in older records.
+        var stamp: Stamp?
+    }
+
+    struct Stamp: Codable, Sendable, Equatable {
+        var size: Int64
+        /// Nanoseconds since 1970.
+        var modified: Int64
     }
 
     /// A move or rename of the whole torrent that has been announced and may or may not have happened.

@@ -37,7 +37,7 @@ actor TorrentStorage: QueueActor {
     private static let cacheChunk = 256 * 1024
     static let maximumCachedChunks = 64
 
-    private let geometry: PieceGeometry
+    let geometry: PieceGeometry
     private let preallocation: TorrentPreallocation
     private(set) var layout: FileLayout
     /// False once complete: nothing is created or written then.
@@ -233,7 +233,17 @@ actor TorrentStorage: QueueActor {
     private func existsAt(_ components: [String]) throws(StorageError) -> Bool { try size(of: components) != nil }
 
     /// nil when there is nothing at the path. Anything but a regular file is an error.
-    private func size(of components: [String]) throws(StorageError) -> Int64? {
+    private func size(of components: [String]) throws(StorageError) -> Int64? { try stamp(of: components)?.size }
+
+    /// One for each file of the metainfo; nil for padding and what is not there.
+    func stamps() throws(StorageError) -> [TorrentResume.Stamp?] {
+        try openDirectory()
+        var result: [TorrentResume.Stamp?] = []
+        for index in layout.locations.indices { result.append(try layout.components(index).flatMap { (path) throws(StorageError) in try stamp(of: path) }) }
+        return result
+    }
+
+    private func stamp(of components: [String]) throws(StorageError) -> TorrentResume.Stamp? {
         let parent: OpenFile
         do { parent = try folder(Array(components.dropLast()), create: false) } catch {
             if error.isMissing { return nil }
@@ -246,7 +256,9 @@ actor TorrentStorage: QueueActor {
             throw StorageError(code: errno, path: path)
         }
         switch information.st_mode & S_IFMT {
-        case S_IFREG: return Int64(information.st_size)
+        case S_IFREG:
+            let time = information.st_mtimespec
+            return .init(size: Int64(information.st_size), modified: Int64(time.tv_sec) &* 1_000_000_000 &+ Int64(time.tv_nsec))
         case S_IFLNK: throw StorageError(code: ELOOP, path: path)
         default: throw StorageError(code: EFTYPE, path: path)
         }
