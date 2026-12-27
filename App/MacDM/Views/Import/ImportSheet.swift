@@ -80,10 +80,6 @@ struct ImportSheet: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         HStack {
-            Button("Don’t Ask Again") {
-                model.stopOfferingImport()
-                dismiss()
-            }
             Spacer()
             Button("Not Now", role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
@@ -138,7 +134,7 @@ struct ImportSheet: View {
     }
 }
 
-private struct ImportRowView: View {
+struct ImportRowView: View {
     let row: ImportRow
     @Binding var copies: Set<UUID>
 

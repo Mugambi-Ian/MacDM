@@ -14,6 +14,19 @@
         }
       }
     },
+    "%@ (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ (%2$@)"
+          }
+        }
+      }
+    },
+    "%@ If you quit now, the latest changes to your downloads are lost." : {
+
+    },
     "%@ ago" : {
 
     },
@@ -33,13 +46,29 @@
     "%@ could not be banned" : {
 
     },
+    "%@ could not be opened. The address is copied: open %@ and paste it into the address bar." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ could not be opened. The address is copied: open %2$@ and paste it into the address bar."
+          }
+        }
+      }
+    },
     "%@ downloaded" : {
+
+    },
+    "%@ downloads were imported" : {
 
     },
     "%@ free" : {
 
     },
-    "%@ If you quit now, the latest changes to your downloads are lost." : {
+    "%@ is connected to MacDM." : {
+
+    },
+    "%@ may remind you about developer mode extensions when it starts. MacDM never changes a browser’s files or settings." : {
 
     },
     "%@ of %@" : {
@@ -134,15 +163,6 @@
     "%@/s" : {
 
     },
-    "%lld address ranges" : {
-
-    },
-    "%lld downloads are in progress." : {
-
-    },
-    "%lld downloads could not be moved to the Trash" : {
-
-    },
     "%lld Downloads Selected" : {
 
     },
@@ -155,6 +175,9 @@
           }
         }
       }
+    },
+    "%lld address ranges" : {
+
     },
     "%lld connected" : {
 
@@ -191,10 +214,16 @@
     "%lld downloads and your settings" : {
 
     },
+    "%lld downloads are in progress." : {
+
+    },
     "%lld downloads cannot be resumed and will restart." : {
 
     },
     "%lld downloads complete" : {
+
+    },
+    "%lld downloads could not be moved to the Trash" : {
 
     },
     "%lld downloads, %@" : {
@@ -296,32 +325,16 @@
     "1 download is in progress." : {
 
     },
+    "1 download was imported" : {
+
+    },
     "1 download, %@" : {
 
     },
     "1 setting was imported." : {
 
     },
-    "1. In %@, type %@ in the address bar." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "1. In %1$@, type %2$@ in the address bar."
-          }
-        }
-      }
-    },
-    "2. Turn on Developer Mode." : {
-
-    },
     "24 hours" : {
-
-    },
-    "3. Click “Load unpacked” and choose the extension folder." : {
-
-    },
-    "4. Open the extension’s options and paste the pairing token." : {
 
     },
     "7-Zip at %@" : {
@@ -331,9 +344,6 @@
 
     },
     "7-Zip, included with MacDM" : {
-
-    },
-    "A limit for all downloads, hours for downloading, and pausing on hotspots and Low Data Mode networks are in Settings > Speed & Schedule. The limit for one download is in the Download menu." : {
 
     },
     "A SHA-256 has 64 characters, 0 to 9 and a to f." : {
@@ -348,67 +358,13 @@
     "A download that receives no data for this long is reported as stalled." : {
 
     },
+    "A limit for all downloads, hours for downloading, and pausing on hotspots and Low Data Mode networks are in Settings > Speed & Schedule. The limit for one download is in the Download menu." : {
+
+    },
     "A link is offered when its file type is listed below or its site is allowed. Nothing is requested from the site until you accept. macOS may ask you to allow pasting. A magnet link without trackers looks like any other text to macOS, and MacDM doesn’t read text it can’t tell is a link. Those are offered only if you allow MacDM to read the pasteboard in System Settings." : {
 
     },
     "A new token could not be made. The old one still works." : {
-
-    },
-    "Active downloads" : {
-
-    },
-    "Active seeds" : {
-
-    },
-    "Active torrents in all" : {
-
-    },
-    "Add Peer" : {
-
-    },
-    "Add Peer…" : {
-
-    },
-    "Add to the top of the queue" : {
-
-    },
-    "Add torrent files from" : {
-
-    },
-    "Add Trackers" : {
-
-    },
-    "Add “.part” to the names of unfinished files" : {
-
-    },
-    "Added by you" : {
-
-    },
-    "Adding Downloads" : {
-
-    },
-    "Addresses of the same files on a web server, one in each line." : {
-
-    },
-    "Add…" : {
-
-    },
-    "After a Download" : {
-
-    },
-    "All time" : {
-
-    },
-    "All Torrents" : {
-
-    },
-    "All Torrents; Seeding, Downloading and Paused torrents" : {
-
-    },
-    "Allow it in System Settings > Privacy & Security > Automation, under MacDM, then choose the action again." : {
-
-    },
-    "Announced" : {
 
     },
     "API key" : {
@@ -430,6 +386,15 @@
 
     },
     "Active Downloads" : {
+
+    },
+    "Active downloads" : {
+
+    },
+    "Active seeds" : {
+
+    },
+    "Active torrents in all" : {
 
     },
     "Adaptive" : {
@@ -465,10 +430,19 @@
     "Add Mirror…" : {
 
     },
+    "Add Peer" : {
+
+    },
+    "Add Peer…" : {
+
+    },
     "Add Source…" : {
 
     },
     "Add Timed Limit" : {
+
+    },
+    "Add Trackers" : {
 
     },
     "Add a number to the name" : {
@@ -489,16 +463,40 @@
     "Add to %@" : {
 
     },
+    "Add to the top of the queue" : {
+
+    },
+    "Add torrent files from" : {
+
+    },
+    "Add “.part” to the names of unfinished files" : {
+
+    },
     "Added" : {
+
+    },
+    "Added by you" : {
 
     },
     "Added from clipboard: %@" : {
 
     },
+    "Adding Downloads" : {
+
+    },
     "Address" : {
 
     },
+    "Address copied. If the extensions page is not in front, paste it into the address bar." : {
+
+    },
+    "Addresses of the same files on a web server, one in each line." : {
+
+    },
     "Adds a link to the MacDM download list." : {
+
+    },
+    "Add…" : {
 
     },
     "Advanced" : {
@@ -511,6 +509,9 @@
 
     },
     "After Download" : {
+
+    },
+    "After a Download" : {
 
     },
     "After all downloads" : {
@@ -528,7 +529,16 @@
     "All Downloads Finished" : {
 
     },
+    "All Torrents" : {
+
+    },
+    "All Torrents; Seeding, Downloading and Paused torrents" : {
+
+    },
     "All downloads are finished. Adding a download also cancels this." : {
+
+    },
+    "All time" : {
 
     },
     "All, Active, Queued, Completed, Failed" : {
@@ -537,10 +547,16 @@
     "Allow MacDM in System Settings > General > Login Items." : {
 
     },
+    "Allow it in System Settings > Privacy & Security > Automation, under MacDM, then choose the action again." : {
+
+    },
     "Allowed Sites" : {
 
     },
     "Already downloaded." : {
+
+    },
+    "Already in MacDM" : {
 
     },
     "Already in your list." : {
@@ -550,6 +566,9 @@
 
     },
     "Also run when a download fails" : {
+
+    },
+    "Announced" : {
 
     },
     "Any size" : {
@@ -570,12 +589,6 @@
     "Archives after extracting" : {
 
     },
-    "Ask this tracker earlier" : {
-
-    },
-    "Ask this tracker later" : {
-
-    },
     "Ask Trackers for More Peers" : {
 
     },
@@ -586,6 +599,12 @@
 
     },
     "Ask the trackers for more peers as soon as they allow" : {
+
+    },
+    "Ask this tracker earlier" : {
+
+    },
+    "Ask this tracker later" : {
 
     },
     "Asking your router…" : {
@@ -615,6 +634,9 @@
     "Availability" : {
 
     },
+    "Back" : {
+
+    },
     "Ban" : {
 
     },
@@ -630,10 +652,10 @@
     "Ban Peers" : {
 
     },
-    "Banned addresses" : {
+    "Banned Peers" : {
 
     },
-    "Banned Peers" : {
+    "Banned addresses" : {
 
     },
     "Being tried out for a while" : {
@@ -666,7 +688,19 @@
     "Both help to play a file before it is complete. The torrent may take longer." : {
 
     },
+    "Bring over what you already have. Nothing is moved or changed where it comes from, and imported downloads do not start by themselves." : {
+
+    },
+    "Browser" : {
+
+    },
+    "Browser Extension" : {
+
+    },
     "Browser Integration" : {
+
+    },
+    "Browser Profiles" : {
 
     },
     "Browsers" : {
@@ -681,6 +715,12 @@
     "Cancel" : {
 
     },
+    "Canceled downloads" : {
+
+    },
+    "Canceled: %@" : {
+
+    },
     "Capture" : {
 
     },
@@ -691,6 +731,9 @@
 
     },
     "Category Change" : {
+
+    },
+    "Change it in Settings > General." : {
 
     },
     "Check Again" : {
@@ -741,6 +784,30 @@
     "Choose" : {
 
     },
+    "Choose File > Import from Browser at any time." : {
+
+    },
+    "Choose File > Import from HyperDM at any time." : {
+
+    },
+    "Choose Files" : {
+
+    },
+    "Choose Files…" : {
+
+    },
+    "Choose Help > Set Up Browser Extension, or open Settings > Capture." : {
+
+    },
+    "Choose Safari > Settings > Advanced, and turn on “Show features for web developers”." : {
+
+    },
+    "Choose Torrent File…" : {
+
+    },
+    "Choose an existing folder." : {
+
+    },
     "Choose another folder, or change its permissions in Finder." : {
 
     },
@@ -753,22 +820,10 @@
     "Choose another name." : {
 
     },
-    "Choose Files" : {
-
-    },
-    "Choose Files…" : {
+    "Choose or Skip Files in Torrent Info" : {
 
     },
     "Choose the folder that holds them, or download them again." : {
-
-    },
-    "Choose Torrent File…" : {
-
-    },
-    "Choose an existing folder." : {
-
-    },
-    "Choose or Skip Files in Torrent Info" : {
 
     },
     "Choose “%@”, or the folder it is in." : {
@@ -777,13 +832,10 @@
     "Choose…" : {
 
     },
-    "Chromium Browsers" : {
-
-    },
-    "Chromium browsers may remind you to disable developer mode extensions when they start." : {
-
-    },
     "Clear List" : {
+
+    },
+    "Click “Load unpacked”, and choose MacDM’s extension folder." : {
 
     },
     "Client" : {
@@ -816,7 +868,13 @@
     "Completed On" : {
 
     },
+    "Connect Your Browser" : {
+
+    },
     "Connect to a peer whose address you know" : {
+
+    },
+    "Connected" : {
 
     },
     "Connected (last seen %@)" : {
@@ -832,6 +890,12 @@
         }
       }
     },
+    "Connected, shown as Chrome" : {
+
+    },
+    "Connected: %@" : {
+
+    },
     "Connection" : {
 
     },
@@ -844,13 +908,25 @@
     "Connections per download" : {
 
     },
+    "Continue" : {
+
+    },
     "Continue partial downloads where possible" : {
+
+    },
+    "Continue partial files where possible (%@)" : {
 
     },
     "Continued" : {
 
     },
+    "Continued from %@. Not independently verified." : {
+
+    },
     "Continued from Hyper Download Manager. Not independently verified." : {
+
+    },
+    "Continued where the browser stopped (%@ kept)" : {
 
     },
     "Continued, %@ already downloaded" : {
@@ -896,9 +972,6 @@
     "Copy Info Hash" : {
 
     },
-    "Copy it below, and paste it into the options page of the MacDM extension." : {
-
-    },
     "Copy Link" : {
 
     },
@@ -908,7 +981,22 @@
     "Copy Pairing Token" : {
 
     },
+    "Copy Token" : {
+
+    },
+    "Copy it below, and paste it into the options page of the MacDM extension." : {
+
+    },
+    "Copy the pairing token" : {
+
+    },
+    "Copying the partial file of “%@”…" : {
+
+    },
     "Copying “%@”…" : {
+
+    },
+    "Could Not Be Read" : {
 
     },
     "Counted since %@." : {
@@ -917,10 +1005,10 @@
     "Counting the files…" : {
 
     },
-    "Create a folder for this feed" : {
+    "Create Torrent…" : {
 
     },
-    "Create Torrent…" : {
+    "Create a folder for this feed" : {
 
     },
     "Created" : {
@@ -930,9 +1018,6 @@
 
     },
     "Custom…" : {
-
-    },
-    "Delete the torrent file after adding" : {
 
     },
     "DHT" : {
@@ -960,6 +1045,15 @@
 
     },
     "Default limit per download" : {
+
+    },
+    "Delete the torrent file after adding" : {
+
+    },
+    "Details" : {
+
+    },
+    "Developer mode" : {
 
     },
     "Diagnostics list versions, settings without passwords, and numbers of downloads. They contain no links, cookies, or tokens." : {
@@ -995,13 +1089,10 @@
     "Done" : {
 
     },
-    "Don’t Ask Again" : {
+    "Don’t Download" : {
 
     },
     "Don’t ask again" : {
-
-    },
-    "Don’t Download" : {
 
     },
     "Down" : {
@@ -1031,16 +1122,7 @@
     "Download Immediately" : {
 
     },
-    "Download in Order" : {
-
-    },
-    "Download in order" : {
-
-    },
     "Download Limit" : {
-
-    },
-    "Download limit" : {
 
     },
     "Download Schedule" : {
@@ -1050,6 +1132,18 @@
 
     },
     "Download folder" : {
+
+    },
+    "Download folder: %@" : {
+
+    },
+    "Download in Order" : {
+
+    },
+    "Download in order" : {
+
+    },
+    "Download limit" : {
 
     },
     "Download new items automatically" : {
@@ -1080,6 +1174,9 @@
 
     },
     "Downloads can never run. Select a day, or turn the window off." : {
+
+    },
+    "Downloads from browsers are not accepted" : {
 
     },
     "Downloads pause at %@" : {
@@ -1142,10 +1239,10 @@
     "Enter a speed above 0, without thousands separators." : {
 
     },
-    "Enter an address such as http://proxy.example.com:8080 or socks5://127.0.0.1:1080." : {
+    "Enter an IP address, such as 203.0.113.7 or 2001:db8::7. Names are not looked up." : {
 
     },
-    "Enter an IP address, such as 203.0.113.7 or 2001:db8::7. Names are not looked up." : {
+    "Enter an address such as http://proxy.example.com:8080 or socks5://127.0.0.1:1080." : {
 
     },
     "Enter at least one tracker address." : {
@@ -1154,10 +1251,10 @@
     "Enter it to extract the archive. MacDM hands the password to 7-Zip privately. If only unar is installed, other programs on this Mac can see it while unar runs." : {
 
     },
-    "Every app can read it, and newer ones use version 2. The torrent file is a little larger." : {
+    "Every BitTorrent app can read version 1." : {
 
     },
-    "Every BitTorrent app can read version 1." : {
+    "Every app can read it, and newer ones use version 2. The torrent file is a little larger." : {
 
     },
     "Every paired browser stops working until you paste the new token into its extension." : {
@@ -1170,6 +1267,9 @@
 
     },
     "Export Diagnostics…" : {
+
+    },
+    "Extension" : {
 
     },
     "Extract" : {
@@ -1214,7 +1314,16 @@
     "File > Create Torrent makes a torrent from a file or folder. The watch folder, blocklist, queue limits and proxy for torrents are in Settings > Torrents." : {
 
     },
+    "File > Import from Browser lists downloads from the profiles of Chrome, Chromium, Brave, Edge, Arc and Vivaldi. Finished files stay where they are. Unfinished downloads arrive paused, and continue from the browser’s partial file where that is safe. Importing again adds nothing twice." : {
+
+    },
+    "File gone: %@" : {
+
+    },
     "File or folder" : {
+
+    },
+    "File types and sites are in Settings > Capture." : {
 
     },
     "File types to capture" : {
@@ -1251,6 +1360,15 @@
     "Find peers without a tracker (DHT)" : {
 
     },
+    "Finished downloads" : {
+
+    },
+    "Finished downloads whose file is gone" : {
+
+    },
+    "Finished: %@" : {
+
+    },
     "First and Last Pieces First" : {
 
     },
@@ -1273,6 +1391,9 @@
 
     },
     "For a time" : {
+
+    },
+    "For this MacDM reads only the names of the profiles and their download lists, not the rest of the history, passwords or cookies. To see whether its extension is loaded, it looks at the browser’s list of extensions. It never changes a browser’s files. File > Import from HyperDM brings over downloads and settings from Hyper Download Manager." : {
 
     },
     "Force Re-announce" : {
@@ -1302,7 +1423,7 @@
     "From" : {
 
     },
-    "from %@" : {
+    "From Chrome, Chromium, Brave, Edge, Arc, and Vivaldi. MacDM does not change their files or Hyper Download Manager’s." : {
 
     },
     "From the feed" : {
@@ -1347,6 +1468,9 @@
     "Headers" : {
 
     },
+    "Help > Welcome to MacDM shows the steps of the first launch again." : {
+
+    },
     "Hidden" : {
 
     },
@@ -1371,13 +1495,16 @@
     "Host profiles were reset." : {
 
     },
-    "HyperDM" : {
+    "Hyper Download Manager" : {
 
     },
     "ID" : {
 
     },
-    "If Safari does not list MacDM, turn on Develop > Allow Unsigned Extensions. Safari turns it off when it quits." : {
+    "IP address" : {
+
+    },
+    "IP address:" : {
 
     },
     "If this list is not empty, browsers capture only from these sites. Copied links from them are offered whatever their type." : {
@@ -1395,9 +1522,6 @@
     "Ignore the limits for all downloads" : {
 
     },
-    "ignored lines: %lld" : {
-
-    },
     "Images" : {
 
     },
@@ -1408,6 +1532,9 @@
 
     },
     "Import Report" : {
+
+    },
+    "Import Your Downloads" : {
 
     },
     "Import and continue from %@" : {
@@ -1429,6 +1556,15 @@
     "Import as failed" : {
 
     },
+    "Import downloads" : {
+
+    },
+    "Import from Browser" : {
+
+    },
+    "Import from Browser…" : {
+
+    },
     "Import from Hyper Download Manager" : {
 
     },
@@ -1444,7 +1580,25 @@
     "Imported" : {
 
     },
+    "Imported from Hyper Download Manager: %@" : {
+
+    },
+    "Imported from browsers: %@" : {
+
+    },
+    "Importing" : {
+
+    },
     "Importing…" : {
+
+    },
+    "In some browsers it is at the side." : {
+
+    },
+    "In the Developer tab, turn on “Allow unsigned extensions”." : {
+
+    },
+    "In the Extensions tab, turn on MacDM and allow it on every website." : {
 
     },
     "Include" : {
@@ -1466,12 +1620,6 @@
 
     },
     "Integrity" : {
-
-    },
-    "IP address" : {
-
-    },
-    "IP address:" : {
 
     },
     "It connected here" : {
@@ -1534,6 +1682,9 @@
     "Leechers" : {
 
     },
+    "Left Out" : {
+
+    },
     "Left out, not a file type: %@" : {
 
     },
@@ -1576,6 +1727,12 @@
     "Links, one per line" : {
 
     },
+    "Listed as history only." : {
+
+    },
+    "Listed more than once" : {
+
+    },
     "Listening on port %@" : {
 
     },
@@ -1583,6 +1740,12 @@
 
     },
     "Load Sample Data" : {
+
+    },
+    "Loaded in this profile" : {
+
+    },
+    "Loaded in this profile, but turned off" : {
 
     },
     "Local discovery" : {
@@ -1600,34 +1763,10 @@
     "Login items are turned off in this development run." : {
 
     },
+    "Looking for browsers…" : {
+
+    },
     "Low" : {
-
-    },
-    "MacDM can check a SHA-256 checksum, extract archives, open or reveal the file, and run a command or webhook. Choose what happens in Settings > After Download. If an archive could not be extracted, its row says why." : {
-
-    },
-    "MacDM does not change Hyper Download Manager’s files." : {
-
-    },
-    "MacDM does not change Hyper Download Manager’s files. Imported downloads arrive paused." : {
-
-    },
-    "MacDM may not shut down your Mac" : {
-
-    },
-    "MacDM starts with the default settings. Check them before you download. The damaged file was kept as “%@” in the MacDM data folder." : {
-
-    },
-    "MacDM’s own copy of 7-Zip is missing or damaged. Install MacDM again to restore it: RAR archives need it." : {
-
-    },
-    "Made on" : {
-
-    },
-    "Made with" : {
-
-    },
-    "Make sure the disk has free space, then make the change again." : {
 
     },
     "MB/s" : {
@@ -1645,10 +1784,31 @@
     "MacDM Help" : {
 
     },
+    "MacDM can check a SHA-256 checksum, extract archives, open or reveal the file, and run a command or webhook. Choose what happens in Settings > After Download. If an archive could not be extracted, its row says why." : {
+
+    },
+    "MacDM copies the partial file. The rest start from the beginning." : {
+
+    },
     "MacDM did not finish starting." : {
 
     },
+    "MacDM does not change Hyper Download Manager’s files. Imported downloads arrive paused." : {
+
+    },
+    "MacDM downloads files and torrents, and continues them after a break.\nIt can take over the downloads you start in your browser." : {
+
+    },
+    "MacDM may not shut down your Mac" : {
+
+    },
+    "MacDM reads the browsers’ download lists. It changes nothing in them, and nothing leaves this Mac." : {
+
+    },
     "MacDM searches only the sources you add. Add a Torznab-compatible address in Settings > Search." : {
+
+    },
+    "MacDM starts with the default settings. Check them before you download. The damaged file was kept as “%@” in the MacDM data folder." : {
 
     },
     "MacDM will quit in 10 seconds" : {
@@ -1669,10 +1829,25 @@
     "MacDM, waiting" : {
 
     },
+    "MacDM’s own copy of 7-Zip is missing or damaged. Install MacDM again to restore it: RAR archives need it." : {
+
+    },
+    "Made by a page or an extension, without a web link" : {
+
+    },
+    "Made on" : {
+
+    },
+    "Made with" : {
+
+    },
     "Magnet link" : {
 
     },
     "Make a new pairing token?" : {
+
+    },
+    "Make sure the disk has free space, then make the change again." : {
 
     },
     "Mark All as Seen" : {
@@ -1702,6 +1877,9 @@
     "Move Here" : {
 
     },
+    "Move Up" : {
+
+    },
     "Move the files of %lld downloads to the Trash and remove them from the list?" : {
 
     },
@@ -1715,9 +1893,6 @@
 
     },
     "Move to Trash" : {
-
-    },
-    "Move Up" : {
 
     },
     "Move “%@” to the Trash and remove it from the list?" : {
@@ -1774,7 +1949,7 @@
     "No" : {
 
     },
-    "No Chrome, Brave, Edge, or Arc was found." : {
+    "No Chrome, Chromium, Brave, Edge, Arc, or Vivaldi data was found on this Mac." : {
 
     },
     "No Downloads" : {
@@ -1810,6 +1985,9 @@
     "No active downloads" : {
 
     },
+    "No browser is connected yet" : {
+
+    },
     "No data from Hyper Download Manager was found." : {
 
     },
@@ -1819,6 +1997,9 @@
     "No day is selected, so this window allows no time." : {
 
     },
+    "No downloads" : {
+
+    },
     "No file type is listed, so browsers take over no downloads." : {
 
     },
@@ -1826,6 +2007,9 @@
 
     },
     "No peers" : {
+
+    },
+    "No profile was found." : {
 
     },
     "No settings were imported." : {
@@ -1838,12 +2022,6 @@
 
     },
     "Normal" : {
-
-    },
-    "Not asked" : {
-
-    },
-    "Not needed now" : {
 
     },
     "Not Now" : {
@@ -1867,6 +2045,9 @@
     "Not allowed. Turn on Local Network for MacDM in System Settings > Privacy & Security." : {
 
     },
+    "Not asked" : {
+
+    },
     "Not available" : {
 
     },
@@ -1876,10 +2057,22 @@
     "Not checked" : {
 
     },
+    "Not connected yet" : {
+
+    },
     "Not contacted yet" : {
 
     },
+    "Not detected" : {
+
+    },
+    "Not done" : {
+
+    },
     "Not forwarded" : {
+
+    },
+    "Not needed now" : {
 
     },
     "Not running" : {
@@ -1915,13 +2108,22 @@
     "Nothing Is Seeding" : {
 
     },
+    "Nothing new to import" : {
+
+    },
+    "Nothing new was imported" : {
+
+    },
+    "Nothing was imported from Hyper Download Manager" : {
+
+    },
+    "Nothing was imported from browsers" : {
+
+    },
     "Notifications" : {
 
     },
     "Notifications are turned off in System Settings" : {
-
-    },
-    "now" : {
 
     },
     "OK" : {
@@ -1951,16 +2153,19 @@
     "Open" : {
 
     },
-    "Open a torrent file, or paste a magnet link. Choose the files and their priority before or after adding. A finished torrent seeds until the limit in Settings > Torrents, or its own in Torrent Info > Options." : {
-
-    },
     "Open MacDM" : {
 
     },
     "Open Notification Settings…" : {
 
     },
-    "Open Safari Extension Settings" : {
+    "Open Page" : {
+
+    },
+    "Open Safari’s extension settings" : {
+
+    },
+    "Open Settings" : {
 
     },
     "Open Settings…" : {
@@ -1970,6 +2175,18 @@
 
     },
     "Open Torrent File…" : {
+
+    },
+    "Open a torrent file, or paste a magnet link. Choose the files and their priority before or after adding. A finished torrent seeds until the limit in Settings > Torrents, or its own in Torrent Info > Options." : {
+
+    },
+    "Open the MacDM extension’s options, paste the pairing token, and click Test." : {
+
+    },
+    "Open the extensions page in %@" : {
+
+    },
+    "Open the extensions page in %@." : {
 
     },
     "Open the file" : {
@@ -2015,6 +2232,9 @@
     "Password" : {
 
     },
+    "Paste a link with File > Add from Clipboard, or drag one to the window." : {
+
+    },
     "Paste a link, drag one here, or click +" : {
 
     },
@@ -2022,6 +2242,9 @@
 
     },
     "Paste or type links in New Download, one in each line, or drag them to the MacDM window or its Dock icon. Several links can be separate downloads or mirrors of one file. MacDM can also offer links you copy: turn that on in Settings > Capture." : {
+
+    },
+    "Path copied. In the browser’s dialog, press ⇧⌘G and paste it, or drag the folder in from the Finder." : {
 
     },
     "Pause" : {
@@ -2226,6 +2449,9 @@
     "Read timeout" : {
 
     },
+    "Reading %@…" : {
+
+    },
     "Reading the blocklist…" : {
 
     },
@@ -2274,19 +2500,22 @@
     "Remove 1 download?" : {
 
     },
+    "Remove Header" : {
+
+    },
+    "Remove List" : {
+
+    },
+    "Remove Trackers" : {
+
+    },
     "Remove and Move Data to Trash" : {
 
     },
     "Remove and Move Data to Trash…" : {
 
     },
-    "Remove Header" : {
-
-    },
     "Remove completed downloads" : {
-
-    },
-    "Remove List" : {
 
     },
     "Remove the feed “%@”?" : {
@@ -2299,9 +2528,6 @@
 
     },
     "Remove this window" : {
-
-    },
-    "Remove Trackers" : {
 
     },
     "Remove window %lld" : {
@@ -2394,24 +2620,6 @@
     "Runs whatever the queue limits say. Pausing it, or stopping to seed, turns this off." : {
 
     },
-    "Search and Feeds" : {
-
-    },
-    "Search asks only the Torznab-compatible addresses you add in Settings > Search. A feed (RSS or Atom) adds new items that match its filters by itself; choose Add Feed in the File menu." : {
-
-    },
-    "Search Files" : {
-
-    },
-    "seconds" : {
-
-    },
-    "Seed" : {
-
-    },
-    "Set Location…" : {
-
-    },
     "SHA-256" : {
 
     },
@@ -2421,16 +2629,16 @@
     "SHA-256 to compare with, or empty" : {
 
     },
-    "Safari" : {
+    "Safari could not open its settings. Choose Safari > Settings, then Extensions." : {
 
     },
-    "Safari could not open the settings. Open Safari > Settings > Extensions." : {
-
-    },
-    "Safari needs Develop > Allow Unsigned Extensions each time it is opened." : {
+    "Safari turns it off when it quits." : {
 
     },
     "Save" : {
+
+    },
+    "Save downloads in" : {
 
     },
     "Save location" : {
@@ -2448,6 +2656,15 @@
     "Search %@" : {
 
     },
+    "Search Files" : {
+
+    },
+    "Search and Feeds" : {
+
+    },
+    "Search asks only the Torznab-compatible addresses you add in Settings > Search. A feed (RSS or Atom) adds new items that match its filters by itself; choose Add Feed in the File menu." : {
+
+    },
     "Search your sources" : {
 
     },
@@ -2455,6 +2672,9 @@
 
     },
     "Section" : {
+
+    },
+    "Seed" : {
 
     },
     "Seed finished torrents" : {
@@ -2508,7 +2728,19 @@
     "Server" : {
 
     },
+    "Set Location…" : {
+
+    },
     "Set Speed Limit" : {
+
+    },
+    "Set Up Browser Extension" : {
+
+    },
+    "Set Up Browser Extension…" : {
+
+    },
+    "Settings > General removes completed downloads from the list after %lld days, so older ones will not stay. Their files do." : {
 
     },
     "Settings…" : {
@@ -2526,7 +2758,7 @@
     "Show Data Folder in Finder" : {
 
     },
-    "Show Extension Folder" : {
+    "Show Folder" : {
 
     },
     "Show Last Report" : {
@@ -2551,6 +2783,9 @@
 
     },
     "Show speed in menu bar" : {
+
+    },
+    "Show the extension folder in the Finder and copy its path" : {
 
     },
     "Shown as Chrome" : {
@@ -2628,13 +2863,13 @@
     "Speed & Schedule" : {
 
     },
-    "Speed and Schedule" : {
-
-    },
     "Speed Limit" : {
 
     },
     "Speed Limits" : {
+
+    },
+    "Speed and Schedule" : {
 
     },
     "Speed limit" : {
@@ -2682,6 +2917,25 @@
     "Status" : {
 
     },
+    "Step %lld" : {
+
+    },
+    "Step %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Step %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Steps" : {
+
+    },
+    "Still downloading in the browser" : {
+
+    },
     "Stop" : {
 
     },
@@ -2721,40 +2975,16 @@
     "That password was not right. Try again." : {
 
     },
-    "The action after all downloads failed" : {
-
-    },
     "The API key could not be read or saved." : {
 
     },
     "The API key was not accepted." : {
 
     },
-    "The ban applies to all torrents and lasts until you undo it in Settings > Torrents > Banned Peers." : {
-
-    },
-    "The blocklist is off, so nobody is blocked." : {
-
-    },
-    "The copied link could not be added" : {
-
-    },
-    "The disk is full. Free some space, then try again. If you quit now, the latest changes to your downloads are lost." : {
-
-    },
-    "The download list could not be loaded" : {
-
-    },
-    "The download list could not be restored" : {
-
-    },
-    "The download list was damaged" : {
-
-    },
-    "The file could not be renamed" : {
-
-    },
     "The Files Are Not Known Yet" : {
+
+    },
+    "The action after all downloads failed" : {
 
     },
     "The address could not be saved. Try again." : {
@@ -2766,7 +2996,19 @@
     "The address is not a web address." : {
 
     },
+    "The ban applies to all torrents and lasts until you undo it in Settings > Torrents > Banned Peers." : {
+
+    },
+    "The blocklist is off, so nobody is blocked." : {
+
+    },
     "The browser connection could not be started. Try another port." : {
+
+    },
+    "The browser warned about the file and it was not kept" : {
+
+    },
+    "The browsers’ downloads could not be read. Try again." : {
 
     },
     "The command could not be run." : {
@@ -2778,16 +3020,34 @@
     "The cookies your browser handed over are sent with this download." : {
 
     },
+    "The copied link could not be added" : {
+
+    },
     "The data from Hyper Download Manager could not be read. Try again." : {
 
     },
     "The diagnostics could not be written. Try again." : {
 
     },
+    "The disk is full. Free some space, then try again. If you quit now, the latest changes to your downloads are lost." : {
+
+    },
     "The display may still sleep. A download that runs out of disk space waits, and starts again once there is room for the rest of it plus 100 MB." : {
 
     },
     "The download is not a torrent file." : {
+
+    },
+    "The download list could not be loaded" : {
+
+    },
+    "The download list could not be restored" : {
+
+    },
+    "The download list was damaged" : {
+
+    },
+    "The entry is incomplete" : {
 
     },
     "The extension folder could not be prepared. Reinstall MacDM." : {
@@ -2802,6 +3062,9 @@
     "The file could not be read." : {
 
     },
+    "The file could not be renamed" : {
+
+    },
     "The file does not match the SHA-256 you provided." : {
 
     },
@@ -2812,6 +3075,9 @@
 
     },
     "The files could not be used" : {
+
+    },
+    "The files stay where they are." : {
 
     },
     "The files were moved or deleted. Show MacDM where they are, or download them again." : {
@@ -2901,10 +3167,19 @@
     "The source reported error %lld." : {
 
     },
+    "The steps for Chrome and its relatives and for Safari, one browser profile at a time." : {
+
+    },
+    "The steps of the first launch: the download folder, importing, and the browser extension." : {
+
+    },
     "The stored blocklist cannot be read, so torrents connect to nobody. Import or update the list, or turn the blocklist off." : {
 
     },
     "The token could not be read." : {
+
+    },
+    "The token lets only your browsers hand downloads to MacDM." : {
 
     },
     "The torrent could not be renamed" : {
@@ -2952,10 +3227,10 @@
     "They are still in your list. Show them in Finder to delete them there." : {
 
     },
-    "They will resume when you open MacDM again." : {
+    "They arrive paused." : {
 
     },
-    "This data is from a newer MacDM" : {
+    "They will resume when you open MacDM again." : {
 
     },
     "This Mac lets the peer download" : {
@@ -2964,7 +3239,16 @@
     "This address is not a Torznab source." : {
 
     },
+    "This data is from a newer MacDM" : {
+
+    },
     "This disk cannot clone files. Turn on Copy to continue." : {
+
+    },
+    "This is updated while the window is open." : {
+
+    },
+    "This is updated while the window is open. A browser may save its list of extensions only a while after you load one." : {
 
     },
     "This link came from another app or a web page. It has not been contacted." : {
@@ -2991,16 +3275,25 @@
     "Tier" : {
 
     },
-    "Time active" : {
+    "Time Left" : {
 
     },
-    "Time Left" : {
+    "Time active" : {
 
     },
     "Timed Speed Limits" : {
 
     },
     "Title" : {
+
+    },
+    "To import again, choose File > Import from Browser. Nothing is added twice." : {
+
+    },
+    "To see these steps again, choose Help > Welcome to MacDM." : {
+
+    },
+    "Too many for one import. Import again for the rest" : {
 
     },
     "Torrent" : {
@@ -3045,10 +3338,10 @@
     "Tracker" : {
 
     },
-    "Tracker addresses" : {
+    "Tracker Change" : {
 
     },
-    "Tracker Change" : {
+    "Tracker addresses" : {
 
     },
     "Trackers" : {
@@ -3063,16 +3356,25 @@
     "Try Again" : {
 
     },
+    "Try Extract again, or download the archive again." : {
+
+    },
     "Try again in a moment." : {
 
     },
-    "Try Extract again, or download the archive again." : {
+    "Try step 3 first. Steps 1 and 2 are only needed if MacDM is not in the list." : {
 
     },
     "Turn Off" : {
 
     },
-    "Turn on MacDM, then allow it on every website. Paste the pairing token in its options." : {
+    "Turn On" : {
+
+    },
+    "Turn on Developer mode in the top right corner of the page." : {
+
+    },
+    "URL" : {
 
     },
     "Unban" : {
@@ -3081,28 +3383,10 @@
     "Unban it in Settings > Torrents > Banned Peers first." : {
 
     },
-    "Until the ratio is %@" : {
+    "Unfinished downloads" : {
 
     },
-    "Until then, 7-Zip from Homebrew can extract other kinds of archives, but not RAR." : {
-
-    },
-    "Update Now" : {
-
-    },
-    "Upload" : {
-
-    },
-    "Upload %@" : {
-
-    },
-    "Upload Limit" : {
-
-    },
-    "Upload slots" : {
-
-    },
-    "URL" : {
+    "Unfinished: %@" : {
 
     },
     "Unit" : {
@@ -3129,6 +3413,12 @@
     "Until a ratio" : {
 
     },
+    "Until the ratio is %@" : {
+
+    },
+    "Until then, 7-Zip from Homebrew can extract other kinds of archives, but not RAR." : {
+
+    },
     "Up" : {
 
     },
@@ -3138,6 +3428,18 @@
     "Update Link…" : {
 
     },
+    "Update Now" : {
+
+    },
+    "Upload" : {
+
+    },
+    "Upload %@" : {
+
+    },
+    "Upload Limit" : {
+
+    },
     "Upload Speed" : {
 
     },
@@ -3145,6 +3447,9 @@
 
     },
     "Upload limit" : {
+
+    },
+    "Upload slots" : {
 
     },
     "Upload slots for each torrent" : {
@@ -3181,9 +3486,6 @@
 
     },
     "User-Agent" : {
-
-    },
-    "uTP slows down when other traffic needs the connection. Without it, only TCP is used." : {
 
     },
     "Value" : {
@@ -3270,7 +3572,16 @@
     "Webhook" : {
 
     },
+    "Welcome to MacDM" : {
+
+    },
+    "Welcome to MacDM…" : {
+
+    },
     "What to Capture" : {
+
+    },
+    "What to Import" : {
 
     },
     "When a download completes" : {
@@ -3288,6 +3599,12 @@
     "While “Limit download speed” is on, its limit replaces the timed limits below. A download’s own limit replaces the default. 1 KB is 1,000 bytes." : {
 
     },
+    "Will Be Left Out" : {
+
+    },
+    "Will Start from the Beginning" : {
+
+    },
     "Window %lld" : {
 
     },
@@ -3300,7 +3617,10 @@
     "With no window turned on, downloads may always run. Otherwise they run only inside a window, by this Mac’s clock. Equal start and end times mean 24 hours." : {
 
     },
-    "With the MacDM extension, Safari, Chrome, Brave, Edge and Arc hand their downloads to MacDM. Install it from Settings > Capture, where the steps are, and paste the pairing token into its options. Which file types and sites are taken over is set there too." : {
+    "With the MacDM extension, Safari, Chrome, Chromium, Brave, Edge, Arc and Vivaldi hand their downloads to MacDM. Help > Set Up Browser Extension has the steps for each browser and profile, and shows when it is connected. Which file types and sites are taken over is set in Settings > Capture." : {
+
+    },
+    "With the MacDM extension, downloads you start in the browser go to MacDM. Browsers let only you install it." : {
 
     },
     "Working" : {
@@ -3318,22 +3638,31 @@
     "You downloaded this before, so MacDM left it to your browser. “Download Again” gets another copy with MacDM; cancel it in the browser if you don’t need both." : {
 
     },
-    "Your download list could not be saved" : {
-
-    },
-    "Your downloads are finished. Put your Mac to sleep or shut it down from the Apple menu." : {
-
-    },
     "Your Mac will shut down in 60 seconds." : {
 
     },
     "Your Mac will sleep in 60 seconds." : {
 
     },
+    "Your download list could not be saved" : {
+
+    },
+    "Your downloads are finished. Put your Mac to sleep or shut it down from the Apple menu." : {
+
+    },
+    "You’re Ready" : {
+
+    },
     "and %lld more…" : {
 
     },
     "example.com" : {
+
+    },
+    "from %@" : {
+
+    },
+    "ignored lines: %lld" : {
 
     },
     "just now" : {
@@ -3348,10 +3677,19 @@
     "not set" : {
 
     },
+    "now" : {
+
+    },
+    "seconds" : {
+
+    },
     "set" : {
 
     },
     "to" : {
+
+    },
+    "uTP slows down when other traffic needs the connection. Without it, only TCP is used." : {
 
     },
     "unar at %@" : {

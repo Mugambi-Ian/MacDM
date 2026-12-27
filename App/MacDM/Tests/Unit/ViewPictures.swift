@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MacDMImport
 import MacDMModels
 import MacDMQueue
 import MacDMTestSupport
@@ -254,6 +255,92 @@ struct ViewPictures {
         try await commit("import-committing", PictureImporter(plan, events: [.copying(plan.jobs[0].id, fraction: 0.4)], ends: false))
         try await commit("import-finished", PictureImporter(plan, events: [.finished(PictureSamples.report(plan))]))
         try await Camera.take("import-report", width: 560) { ImportReportSheet(report: PictureSamples.report(plan)) }
+    }
+
+    // MARK: Welcome, importing from browsers, and the browser extension
+
+    @Test func welcome() async throws {
+        let stage = PictureStage()
+        let model = stage.model
+        let plan = PictureSamples.plan
+        let importer = PictureImporter(plan, events: [.finished(PictureSamples.report(plan))])
+        let browsers = FakeBrowserImporter()
+        browsers[\.scan] = BrowserSamples.scan
+        browsers[\.summary] = BrowserSamples.summary
+        let extensions = FakeExtensions([BrowserSamples.personal, BrowserSamples.work])
+        extensions.set(BrowserSamples.personal, .loaded)
+        let control = FakeCapture()
+        func open(_ step: WelcomeModel.Step, hyperDM: Bool = true) -> WelcomeModel {
+            model.support.importer = hyperDM ? importer : FakeImporter()
+            if !hyperDM { (model.support.importer as? FakeImporter)?[\.available] = false }
+            model.support.browserImporter = browsers
+            model.support.extensions = extensions
+            model.support.installedBrowsers = { [.chrome, .arc] }
+            let welcome = WelcomeModel(app: model, control: control)
+            while welcome.step != step { welcome.next() }
+            return welcome
+        }
+        let size = PictureCamera.Height.fixed(600)
+        try await Camera.take("welcome-1", width: 620, height: size) { WelcomeView(model: model, welcome: open(.welcome)) }
+        try await Camera.take("welcome-2-import", width: 620, height: size) { WelcomeView(model: model, welcome: open(.importing)) }
+        try await Camera.take("welcome-2-browsersOnly", width: 620, height: size) { WelcomeView(model: model, welcome: open(.importing, hyperDM: false)) }
+        var shown: WelcomeModel?
+        try await Camera.take("welcome-2-finished", width: 620, height: size, then: { await shown?.startImport() }) {
+            shown = open(.importing)
+            return WelcomeView(model: model, welcome: shown!)
+        }
+        try await Camera.take("welcome-3-extension", width: 620, height: size) { WelcomeView(model: model, welcome: open(.browserExtension)) }
+        await control.see("Chrome", at: .now)
+        try await Camera.take("welcome-4-done", width: 620, height: size, then: { await shown?.startImport() }) {
+            let welcome = open(.importing)
+            shown = welcome
+            return WelcomeView(model: model, welcome: welcome)
+                .task { await welcome.prepareImport(); await welcome.startImport(); await welcome.setup.refresh(); welcome.next(); welcome.next() }
+        }
+        browsers[\.scan] = BrowserScan(profiles: [])
+        try await Camera.take("welcome-2-nothing", width: 620, height: size) { WelcomeView(model: model, welcome: open(.importing, hyperDM: false)) }
+    }
+
+    @Test func browserImportAndExtension() async throws {
+        let model = PictureStage().model
+        let browsers = FakeBrowserImporter()
+        browsers[\.scan] = BrowserSamples.scan
+        browsers[\.summary] = BrowserSamples.summary
+        try await Camera.take("browserImport-found", width: 560) { BrowserImportSheet(model: model, session: BrowserImportSession(importer: browsers)) }
+        var session: BrowserImportSession?
+        try await Camera.take("browserImport-finished", width: 560, then: { await session?.startImport() }) {
+            session = BrowserImportSession(importer: browsers)
+            return BrowserImportSheet(model: model, session: session!)
+        }
+        var work: Task<Void, Never>?
+        try await Camera.take("browserImport-copying", width: 560, then: {
+            browsers[\.progress] = [.continuing(name: "Ubuntu Studio 26.04 Desktop.iso", fraction: 0.42)]
+            browsers[\.hangs] = true
+            work = Task { [session] in await session?.startImport() }
+        }) {
+            (browsers[\.progress], browsers[\.hangs]) = ([], false)
+            session = BrowserImportSession(importer: browsers)
+            return BrowserImportSheet(model: model, session: session!)
+        }
+        work?.cancel()
+
+        let extensions = FakeExtensions([BrowserSamples.personal])
+        extensions.set(BrowserSamples.personal, .loaded)
+        model.support.extensions = extensions
+        let control = FakeCapture()
+        await control.see("Chrome", at: .now)
+        var setup: ExtensionSetupModel?
+        func window(_ browsers: [ChromiumBrowser], _ control: any CaptureControlling) -> ExtensionSetupWindow {
+            model.support.installedBrowsers = { browsers }
+            setup = ExtensionSetupModel(app: model, control: control)
+            return ExtensionSetupWindow(setup: setup!)
+        }
+        try await Camera.take("extension-connected", width: 580, height: .fixed(620), then: {
+            await setup?.openExtensionsPage()
+            setup?.showFolder()
+        }) { window([.chrome], control) }
+        try await Camera.take("extension-safari", width: 580, height: .fixed(620)) { window([], FakeCapture()) }
+        try await Camera.take("extension-captureOff", width: 580, height: .fixed(620)) { window([.chrome], UnavailableCapture()) }
     }
 
     // MARK: Search and feeds, on this Mac only

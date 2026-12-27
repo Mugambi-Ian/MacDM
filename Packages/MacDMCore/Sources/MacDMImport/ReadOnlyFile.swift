@@ -1,6 +1,6 @@
 import Foundation
 
-/// The only way this module opens a HyperDM file: `O_RDONLY`, regular files only.
+/// The only way this module opens a file of HyperDM or of a browser: `O_RDONLY`, regular files only.
 final class ReadOnlyFile: Sendable {
     struct Failure: Error {
         var code: Int32
@@ -66,6 +66,9 @@ final class ReadOnlyFile: Sendable {
         }
         return result
     }
+
+    /// At most `count` bytes; empty at the end of the file.
+    func readSome(at offset: Int64, count: Int) throws -> [UInt8] { try Self.readSome(descriptor, at: offset, count: count) }
 
     /// Empty at the end of the file.
     private static func readSome(_ descriptor: Int32, at offset: Int64, count: Int) throws -> [UInt8] {

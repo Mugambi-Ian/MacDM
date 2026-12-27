@@ -1,4 +1,5 @@
 import Foundation
+import MacDMImport
 import MacDMModels
 import Testing
 @testable import MacDM
@@ -93,7 +94,7 @@ struct ExtensionInstallerTests {
                 ? URL(filePath: "/nonexistent/Browser.app") : nil
         }
         #expect(found == [.brave, .arc])
-        #expect(asked == ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser"])
+        #expect(asked == ChromiumBrowser.allCases.map(\.bundleIdentifier))
         #expect(ChromiumBrowser.installed { _ in nil }.isEmpty)
     }
 

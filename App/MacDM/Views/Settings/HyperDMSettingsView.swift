@@ -1,6 +1,7 @@
 import MacDMImport
 import SwiftUI
 
+/// The Import tab.
 struct HyperDMSettingsView: View {
     let model: AppModel
     @State private var report: ImportReport?
@@ -9,7 +10,7 @@ struct HyperDMSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Hyper Download Manager") {
                 Button("Import from HyperDM…") {
                     openWindow(id: "main")
                     model.showImportSheet()
@@ -21,8 +22,21 @@ struct HyperDMSettingsView: View {
                     }
                 }
                 .disabled(report == nil)
+            }
+            Section {
+                Button("Import from Browser…") {
+                    openWindow(id: "main")
+                    model.showBrowserImport()
+                }
+            } header: {
+                Text("Browsers")
             } footer: {
-                Text("MacDM does not change Hyper Download Manager’s files.")
+                Text("From Chrome, Chromium, Brave, Edge, Arc, and Vivaldi. MacDM does not change their files or Hyper Download Manager’s.")
+            }
+            Section {
+                Button("Welcome to MacDM…") { openWindow(id: WelcomeView.id) }
+            } footer: {
+                Text("The steps of the first launch: the download folder, importing, and the browser extension.")
             }
         }
         .formStyle(.grouped)

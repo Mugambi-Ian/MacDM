@@ -301,7 +301,7 @@ struct LiveAppTests {
         #expect(!app.model.support.isFirstLaunch)
         #expect(app.model.settings.maxRunningJobs == 7)
         #expect(app.model.settings.globalLimit == 3_000_000 && !app.model.settings.limitEnabled)
-        #expect(!app.model.settings.offerHyperDMImport)
+        #expect(app.model.settings.welcomeShown)
         await app.wait { app.model.boxes.count == 2 }
         let adopted = try #require(app.job(partial.id))
         #expect(adopted.origin == .hyperDM(adopted: true))
@@ -315,6 +315,49 @@ struct LiveAppTests {
         #expect(app.job(fresh.id)?.finalPath?.hasPrefix(HyperDMFixture.path(missingFolder)) == true)
         #expect(fetchedBytes(try server.requests().filter { $0.path.hasSuffix("carried.bin") }) < size)
         #expect(try fixture.fingerprints() == before, "HyperDM's own files were changed")
+        await app.quit()
+        #expect(app.blocked.isEmpty)
+    }
+
+    @Test func browserDownloadsPersistAndAPartialOneCompletes() async throws {
+        let server = try await RangeServer.start()
+        let app = try LiveApp()
+        let size = 24 * mebibyte, received = 10 * mebibyte + 99
+        let fixture = try BrowserFixture()
+        try fixture.writeFile("done.zip")
+        try fixture.writeFile("big.bin.crdownload", RangeContent(seed: 21, size: size).data(0..<received))
+        try fixture.addChrome([
+            .init(links: ["https://files.example.com/done.zip"], target: "done.zip"),
+            .init(state: .interrupted, links: [server.url("big.bin", size: size, seed: 21, ["etag": "v1"]).absoluteString],
+                  target: "big.bin", current: "big.bin.crdownload", received: received, total: size, ended: nil, etag: "\"v1\""),
+        ])
+        let before = try fixture.fingerprints()
+
+        await app.launch()
+        app.model.support.browserImporter = LiveBrowserImporter(
+            paths: app.paths, supportDirectory: fixture.support, queue: app.model.queue, settings: app.stack.settings,
+            resume: app.stack.resume, isRunning: { _ in false })
+        app.model.showBrowserImport()
+        let session = try #require(app.model.browserImport)
+        await session.load()
+        await session.startImport()
+        guard case .finished(let summary) = session.phase else { Issue.record("not finished: \(session.phase)"); return }
+        #expect(summary.imported == [.finished: 1, .unfinished: 1] && summary.continued == 1)
+        await app.quit()
+
+        await app.launch()
+        await app.wait { app.model.boxes.count == 2 }
+        let jobs = app.model.boxes.values.map(\.row.job)
+        let done = try #require(jobs.first { $0.name == "done.zip" }), big = try #require(jobs.first { $0.name == "big.bin" })
+        #expect(done.status == .completed && done.finalPath == fixture.downloads + "/done.zip")
+        #expect(big.status == .paused && big.origin == .browserHistory(name: "Google Chrome", adopted: true))
+        #expect(try server.requests().isEmpty, "nothing is fetched before the owner resumes it")
+        await app.model.queue.resume([big.id])
+        await app.waitFor(.completed, big.id)
+        #expect(try sha256(try #require(app.job(big.id)?.finalPath)) == RangeContent(seed: 21, size: size).sha256)
+        let asked = try server.requests().filter { $0.range != "bytes=0-0" }.compactMap(\.first)
+        #expect(!asked.isEmpty && asked.allSatisfy { $0 >= big.receivedBytes }, "what the browser had is not fetched again: \(asked)")
+        #expect(try fixture.fingerprints() == before, "the browser's own files were changed")
         await app.quit()
         #expect(app.blocked.isEmpty)
     }

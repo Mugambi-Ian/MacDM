@@ -278,7 +278,10 @@ extension QueueController {
     /// needed (spec/03 section 2). A folder the owner chose and then deleted is not: the engine reports it.
     private func createDestination(of job: Job) {
         var isWanted = job.destinationDirectory == settings.downloadDirectory
-        if case .hyperDM = job.origin { isWanted = true }
+        switch job.origin {
+        case .hyperDM, .browserHistory: isWanted = true
+        default: break
+        }
         // A feed's own folder inside the default one.
         if case .feed = job.origin,
            (job.destinationDirectory as NSString).deletingLastPathComponent == settings.downloadDirectory { isWanted = true }

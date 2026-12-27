@@ -141,8 +141,8 @@ Any key not in these tables is copied verbatim into `import/hyperdm-unmapped.jso
 
 ### 3.1 Trigger
 
-1. On first launch (no `settings.json` yet), if HyperDM's `state.json` exists, show the import sheet (spec/05 section 9). The owner can import, skip, or decide later.
-2. Settings > HyperDM Import offers "Import from HyperDM…" at any time. A repeat import skips jobs whose `id` or primary URL already exists in MacDM and never overwrites MacDM settings unless the owner ticks "Replace my MacDM settings".
+1. The welcome window (spec/14) has a section for HyperDM when HyperDM's `state.json` exists. It replaces the import sheet that used to open at launch, so there is one offer only.
+2. File > "Import from HyperDM…" and Settings > Import open the import sheet (spec/05 section 9) at any time. A repeat import skips jobs whose `id` or primary URL already exists in MacDM and never overwrites MacDM settings unless the owner ticks "Replace my MacDM settings".
 
 ### 3.2 Steps
 
@@ -153,7 +153,7 @@ Any key not in these tables is copied verbatim into `import/hyperdm-unmapped.jso
 3. **Map** jobs and settings per section 2. Build an `ImportPlan`: for each job, the mapped `Job`, the adoption candidate if any (section 5), and warnings.
 4. **Preview**: the sheet lists each job with one of: "Import and continue from X of Y" (adoptable), "Import, start from the beginning" (with reason), "Skip" (with reason). Nothing has been written yet.
 5. **Commit** when the owner clicks Import: write secrets, settings, jobs; perform adoptions (section 5.4); write `import/hyperdm-report.json`.
-6. **Report**: a summary line per job and totals. Available later from Settings > HyperDM Import > "Show Last Report".
+6. **Report**: a summary line per job and totals. Available later from Settings > Import > "Show Last Report".
 
 The commit is all-or-nothing for settings and the job list (prepared in memory, written with the atomic store). Adoption is per job: a failed adoption downgrades that job to "start from the beginning" and never fails the import.
 

@@ -206,16 +206,20 @@ public struct SourceResume: Codable, Sendable, Equatable {
 
 public enum AdoptionOrigin: Codable, Sendable, Equatable {
     case hyperDM(metaPath: String, adoptedBytes: Int64, date: Date)
+    case browser(name: String, adoptedBytes: Int64, date: Date)
 
-    private enum CodingKeys: String, CodingKey { case type, metaPath, adoptedBytes, date }
+    private enum CodingKeys: String, CodingKey { case type, metaPath, name, adoptedBytes, date }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(String.self, forKey: .type)
-        guard type == "hyperDM" else { throw c.unknownType(.type, type) }
-        self = .hyperDM(metaPath: try c.decode(String.self, forKey: .metaPath),
-                        adoptedBytes: try c.decode(Int64.self, forKey: .adoptedBytes),
-                        date: try c.decode(Date.self, forKey: .date))
+        let bytes = try c.decode(Int64.self, forKey: .adoptedBytes)
+        let date = try c.decode(Date.self, forKey: .date)
+        switch type {
+        case "hyperDM": self = .hyperDM(metaPath: try c.decode(String.self, forKey: .metaPath), adoptedBytes: bytes, date: date)
+        case "browser": self = .browser(name: try c.decode(String.self, forKey: .name), adoptedBytes: bytes, date: date)
+        default: throw c.unknownType(.type, type)
+        }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -224,6 +228,11 @@ public enum AdoptionOrigin: Codable, Sendable, Equatable {
         case .hyperDM(let metaPath, let adoptedBytes, let date):
             try c.encode("hyperDM", forKey: .type)
             try c.encode(metaPath, forKey: .metaPath)
+            try c.encode(adoptedBytes, forKey: .adoptedBytes)
+            try c.encode(date, forKey: .date)
+        case .browser(let name, let adoptedBytes, let date):
+            try c.encode("browser", forKey: .type)
+            try c.encode(name, forKey: .name)
             try c.encode(adoptedBytes, forKey: .adoptedBytes)
             try c.encode(date, forKey: .date)
         }

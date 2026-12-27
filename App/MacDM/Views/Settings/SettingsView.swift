@@ -17,7 +17,7 @@ enum SettingsTab: CaseIterable {
         case .notifications: "Notifications"
         case .afterDownload: "After Download"
         case .video: "Video"
-        case .hyperDM: "HyperDM"
+        case .hyperDM: "Import"
         case .advanced: "Advanced"
         }
     }

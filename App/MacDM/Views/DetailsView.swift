@@ -293,6 +293,9 @@ struct DetailsView: View {
             if isComplete, case .hyperDM(adopted: true) = job.origin {
                 return String(localized: "Continued from Hyper Download Manager. Not independently verified.")
             }
+            if isComplete, case .browserHistory(let name, adopted: true) = job.origin {
+                return String(localized: "Continued from \(name). Not independently verified.")
+            }
             return String(localized: "Not verified")
         }
     }

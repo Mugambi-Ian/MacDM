@@ -88,7 +88,7 @@ whether Safari support is worth it.
 | `scripts/test.sh [module]` | `swift test` for the package (parallel), starting and stopping `rangeserver` as needed; then `xcodebuild test` for UI smoke tests when run without arguments. |
 | `scripts/run.sh` | Builds debug and opens the app with `MACDM_DATA_DIR` pointing at `build/dev-data` so development never touches the real Application Support folder. |
 
-`MACDM_DATA_DIR` (environment variable, debug builds only) overrides the data directory. `MACDM_HYPERDM_DIR` overrides where the importer looks, so import can be exercised against fixtures.
+`MACDM_DATA_DIR` (environment variable, debug builds only) overrides the data directory. `MACDM_HYPERDM_DIR` overrides where the importer looks, so import can be exercised against fixtures. `MACDM_BROWSER_DIR` does the same for the browsers: it stands in for `~/Library/Application Support` when their profiles are looked for. A run with its own data directory and without this variable looks in `browsers` inside that directory, never at the owner's browsers.
 
 ---
 

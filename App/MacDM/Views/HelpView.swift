@@ -23,7 +23,12 @@ struct HelpView: View {
                 Text("Paste or type links in New Download, one in each line, or drag them to the MacDM window or its Dock icon. Several links can be separate downloads or mirrors of one file. MacDM can also offer links you copy: turn that on in Settings > Capture.")
             }
             Section("Browsers") {
-                Text("With the MacDM extension, Safari, Chrome, Brave, Edge and Arc hand their downloads to MacDM. Install it from Settings > Capture, where the steps are, and paste the pairing token into its options. Which file types and sites are taken over is set there too.")
+                Text("With the MacDM extension, Safari, Chrome, Chromium, Brave, Edge, Arc and Vivaldi hand their downloads to MacDM. Help > Set Up Browser Extension has the steps for each browser and profile, and shows when it is connected. Which file types and sites are taken over is set in Settings > Capture.")
+            }
+            Section("Importing") {
+                Text("File > Import from Browser lists downloads from the profiles of Chrome, Chromium, Brave, Edge, Arc and Vivaldi. Finished files stay where they are. Unfinished downloads arrive paused, and continue from the browser’s partial file where that is safe. Importing again adds nothing twice.")
+                Text("For this MacDM reads only the names of the profiles and their download lists, not the rest of the history, passwords or cookies. To see whether its extension is loaded, it looks at the browser’s list of extensions. It never changes a browser’s files. File > Import from HyperDM brings over downloads and settings from Hyper Download Manager.")
+                Text("Help > Welcome to MacDM shows the steps of the first launch again.")
             }
             Section("Torrents") {
                 Text("Open a torrent file, or paste a magnet link. Choose the files and their priority before or after adding. A finished torrent seeds until the limit in Settings > Torrents, or its own in Torrent Info > Options.")

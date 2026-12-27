@@ -5,6 +5,8 @@ import Foundation
 public struct AppPaths: Sendable, Equatable {
     public static let dataDirectoryVariable = "MACDM_DATA_DIR"
     public static let hyperDMDirectoryVariable = "MACDM_HYPERDM_DIR"
+    /// Stands in for `~/Library/Application Support` when looking for browsers.
+    public static let browserDirectoryVariable = "MACDM_BROWSER_DIR"
 
     public var dataDirectory: URL
     public var hyperDMDirectory: URL

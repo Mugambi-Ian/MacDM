@@ -27,8 +27,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var removeCompletedAfterDays: Int = 0
     /// Cleared by "Don't ask again" in the quit alert.
     public var confirmQuitWhileDownloading: Bool = true
-    /// Cleared by "Don't Ask Again" in the import sheet.
-    public var offerHyperDMImport: Bool = true
+    /// The Welcome window has been on screen once. It does not open by itself again.
+    public var welcomeShown: Bool = false
 
     // MARK: Downloads
     public var defaultConnectionPolicy: ConnectionPolicy = .default
@@ -166,7 +166,7 @@ public struct Settings: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case downloadDirectory, duplicatePolicy, sortIntoCategoryFolders, compactRows, launchAtLogin,
             showMenuBarItem, showSpeedInMenuBar, keepRunningWhenWindowCloses, removeCompletedAfterDays,
-            confirmQuitWhileDownloading, offerHyperDMImport, defaultConnectionPolicy, adaptiveStart,
+            confirmQuitWhileDownloading, welcomeShown, defaultConnectionPolicy, adaptiveStart,
             maxRunningJobs, maxTotalConnections, userAgent, connectTimeout, readIdleTimeout, stallTimeout,
             proxy, proxyBypass, globalLimit, defaultJobLimit, limitEnabled, scheduleWindows, bandwidthWindows,
             preventSleepWhileDownloading, pauseOnConstrainedNetwork, pauseOnExpensiveNetwork, clipboardWatch,
@@ -201,7 +201,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&keepRunningWhenWindowCloses, .keepRunningWhenWindowCloses)
         try c.read(&removeCompletedAfterDays, .removeCompletedAfterDays)
         try c.read(&confirmQuitWhileDownloading, .confirmQuitWhileDownloading)
-        try c.read(&offerHyperDMImport, .offerHyperDMImport)
+        try c.read(&welcomeShown, .welcomeShown)
         try c.read(&defaultConnectionPolicy, .defaultConnectionPolicy)
         try c.read(&adaptiveStart, .adaptiveStart)
         try c.read(&maxRunningJobs, .maxRunningJobs)
@@ -288,7 +288,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(keepRunningWhenWindowCloses, forKey: .keepRunningWhenWindowCloses)
         try c.encode(removeCompletedAfterDays, forKey: .removeCompletedAfterDays)
         try c.encode(confirmQuitWhileDownloading, forKey: .confirmQuitWhileDownloading)
-        try c.encode(offerHyperDMImport, forKey: .offerHyperDMImport)
+        try c.encode(welcomeShown, forKey: .welcomeShown)
         try c.encode(defaultConnectionPolicy, forKey: .defaultConnectionPolicy)
         try c.encode(adaptiveStart, forKey: .adaptiveStart)
         try c.encode(maxRunningJobs, forKey: .maxRunningJobs)
