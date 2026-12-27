@@ -1,0 +1,51 @@
+import SwiftUI
+
+/// A text field that saves when editing ends, not on every keystroke: a half-typed address or
+/// password must not be stored. `commit` returns what is wrong when nothing was saved.
+struct CommittedField: View {
+    let title: LocalizedStringKey
+    let value: String
+    var prompt: Text?
+    var isSecure = false
+    let commit: (String) -> String?
+
+    @State private var draft = ""
+    @State private var message: String?
+    @State private var saves = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if isSecure {
+                    SecureField(title, text: $draft, prompt: prompt)
+                } else {
+                    TextField(title, text: $draft, prompt: prompt)
+                }
+            }
+            .focused($focused)
+            .onSubmit(save)
+            if let message {
+                Text(message).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .onAppear { draft = value }
+        .onChange(of: value) {
+            draft = value
+            message = nil
+        }
+        // The stored form may differ from what was typed, for example without the password.
+        .onChange(of: saves) { draft = value }
+        .onChange(of: focused) { if !focused { save() } }
+        .onDisappear(perform: save)
+    }
+
+    private func save() {
+        guard draft != value else {
+            message = nil
+            return
+        }
+        message = commit(draft)
+        if message == nil { saves += 1 }
+    }
+}

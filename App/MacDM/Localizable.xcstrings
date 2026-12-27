@@ -70,6 +70,12 @@
         }
       }
     },
+    "%lld downloads" : {
+
+    },
+    "%lld downloads and your settings" : {
+
+    },
     "%lld downloads are in progress. They will resume when you open MacDM again." : {
 
     },
@@ -89,19 +95,40 @@
         }
       }
     },
+    "%lld seconds" : {
+
+    },
+    "%lld settings were imported." : {
+
+    },
+    "1 download" : {
+
+    },
+    "1 download and your settings" : {
+
+    },
     "1 download cannot be resumed and will restart." : {
 
     },
     "1 download is in progress. It will resume when you open MacDM again." : {
 
     },
+    "1 setting was imported." : {
+
+    },
     "A SHA-256 has 64 hexadecimal characters." : {
+
+    },
+    "A download that receives no data for this long is reported as stalled." : {
 
     },
     "Active" : {
 
     },
     "Adaptive" : {
+
+    },
+    "Adaptive start" : {
 
     },
     "Add" : {
@@ -116,6 +143,9 @@
     "Add Mirror…" : {
 
     },
+    "Add a number to the name" : {
+
+    },
     "Add from Clipboard" : {
 
     },
@@ -123,6 +153,15 @@
 
     },
     "Advanced" : {
+
+    },
+    "After %lld days" : {
+
+    },
+    "After 1 day" : {
+
+    },
+    "After Download" : {
 
     },
     "All" : {
@@ -143,6 +182,9 @@
     "Archives" : {
 
     },
+    "Ask each time" : {
+
+    },
     "Authorization header" : {
 
     },
@@ -158,7 +200,13 @@
     "Browser capture is not available in this version. Copy a link in your browser, then choose Add from Clipboard, or drag the link to the MacDM window or Dock icon." : {
 
     },
+    "Bypass proxy for" : {
+
+    },
     "Cancel" : {
+
+    },
+    "Capture" : {
 
     },
     "Categories" : {
@@ -170,31 +218,74 @@
     "Category Change" : {
 
     },
+    "Check Again" : {
+
+    },
     "Checking the link…" : {
 
     },
     "Choose…" : {
 
     },
+    "Close" : {
+
+    },
     "Columns" : {
+
+    },
+    "Compact rows" : {
 
     },
     "Completed" : {
 
     },
+    "Connection timeout" : {
+
+    },
     "Connections" : {
+
+    },
+    "Connections per download" : {
+
+    },
+    "Continue partial downloads where possible" : {
+
+    },
+    "Continued" : {
 
     },
     "Continued from Hyper Download Manager. Not independently verified." : {
 
     },
+    "Continued, %@ already downloaded" : {
+
+    },
+    "Continued: %lld. Imported: %lld. Skipped: %lld." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Continued: %1$lld. Imported: %2$lld. Skipped: %3$lld."
+          }
+        }
+      }
+    },
+    "Continuing partial downloads is turned off" : {
+
+    },
     "Cookie" : {
+
+    },
+    "Copy (needs %@ free)" : {
 
     },
     "Copy File Path" : {
 
     },
     "Copy Link" : {
+
+    },
+    "Copying “%@”…" : {
 
     },
     "Created" : {
@@ -212,16 +303,31 @@
     "Default" : {
 
     },
+    "Default connections" : {
+
+    },
+    "Diagnostics list versions, settings without passwords, and numbers of downloads. They contain no links, cookies, or tokens." : {
+
+    },
     "Documents" : {
 
     },
+    "Don't Ask Again" : {
+
+    },
     "Don't ask again" : {
+
+    },
+    "Done" : {
 
     },
     "Download" : {
 
     },
     "Download Again" : {
+
+    },
+    "Download folder" : {
 
     },
     "Downloading" : {
@@ -236,6 +342,12 @@
     "Downloads resume at %@" : {
 
     },
+    "Enter an address such as http://proxy.example.com:8080 or socks5://127.0.0.1:1080." : {
+
+    },
+    "Export Diagnostics…" : {
+
+    },
     "Extract" : {
 
     },
@@ -248,7 +360,13 @@
     "Find" : {
 
     },
+    "Fixed" : {
+
+    },
     "From the server" : {
+
+    },
+    "General" : {
 
     },
     "Get Info" : {
@@ -272,19 +390,71 @@
     "Host" : {
 
     },
+    "Host names, separated by commas" : {
+
+    },
+    "Host profiles were reset." : {
+
+    },
+    "HyperDM" : {
+
+    },
     "ID" : {
 
     },
     "Images" : {
 
     },
+    "Import" : {
+
+    },
+    "Import Report" : {
+
+    },
+    "Import and continue from %@" : {
+
+    },
+    "Import and continue from %@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Import and continue from %1$@ of %2$@"
+          }
+        }
+      }
+    },
+    "Import as completed" : {
+
+    },
+    "Import as failed" : {
+
+    },
+    "Import from Hyper Download Manager" : {
+
+    },
     "Import from HyperDM…" : {
+
+    },
+    "Import settings" : {
+
+    },
+    "Import, start from the beginning" : {
+
+    },
+    "Imported" : {
+
+    },
+    "Importing…" : {
 
     },
     "Integrity" : {
 
     },
     "Keep partial files" : {
+
+    },
+    "Keep running when the window closes" : {
 
     },
     "Keyboard Shortcuts" : {
@@ -326,6 +496,12 @@
     "MacDM Help" : {
 
     },
+    "MacDM does not change Hyper Download Manager's files." : {
+
+    },
+    "MacDM does not change Hyper Download Manager's files. Imported downloads arrive paused." : {
+
+    },
     "Messages" : {
 
     },
@@ -359,6 +535,9 @@
     "Name" : {
 
     },
+    "Never" : {
+
+    },
     "New Download" : {
 
     },
@@ -377,10 +556,19 @@
     "No active downloads" : {
 
     },
+    "No data from Hyper Download Manager was found." : {
+
+    },
+    "No settings were imported." : {
+
+    },
     "None" : {
 
     },
     "Normal" : {
+
+    },
+    "Not Now" : {
 
     },
     "Not available" : {
@@ -402,6 +590,9 @@
 
     },
     "Nothing Failed" : {
+
+    },
+    "Notifications" : {
 
     },
     "OK" : {
@@ -440,6 +631,9 @@
     "Paused" : {
 
     },
+    "Preparing “%@”…" : {
+
+    },
     "Priority" : {
 
     },
@@ -455,6 +649,15 @@
     "Progress" : {
 
     },
+    "Proxy" : {
+
+    },
+    "Proxy password" : {
+
+    },
+    "Queue" : {
+
+    },
     "Queue Order" : {
 
     },
@@ -467,7 +670,16 @@
     "Quit" : {
 
     },
+    "Quit Hyper Download Manager to carry over partial downloads" : {
+
+    },
     "Raw header instead" : {
+
+    },
+    "Read timeout" : {
+
+    },
+    "Reading…" : {
 
     },
     "Recent" : {
@@ -494,7 +706,19 @@
     "Remove and Delete File…" : {
 
     },
+    "Remove completed downloads" : {
+
+    },
     "Reorder" : {
+
+    },
+    "Replace my MacDM settings" : {
+
+    },
+    "Replace the file" : {
+
+    },
+    "Reset Host Profiles" : {
 
     },
     "Resume" : {
@@ -515,6 +739,9 @@
     "Retry" : {
 
     },
+    "Reveal Data Folder" : {
+
+    },
     "SHA-256" : {
 
     },
@@ -533,16 +760,19 @@
     "Separate downloads" : {
 
     },
+    "Server" : {
+
+    },
     "Set Speed Limit" : {
 
     },
-    "Settings" : {
-
-    },
-    "Settings are not available yet." : {
-
-    },
     "Show" : {
+
+    },
+    "Show Last Report" : {
+
+    },
+    "Show Report" : {
 
     },
     "Show in Finder" : {
@@ -551,16 +781,34 @@
     "Show or Hide Sidebar" : {
 
     },
+    "Simultaneous downloads" : {
+
+    },
     "Size" : {
 
     },
+    "Skip" : {
+
+    },
+    "Skip the download" : {
+
+    },
+    "Skipped" : {
+
+    },
     "Sort By" : {
+
+    },
+    "Sort into category folders" : {
 
     },
     "Sources" : {
 
     },
     "Speed" : {
+
+    },
+    "Speed & Schedule" : {
 
     },
     "Speed Limit" : {
@@ -572,6 +820,9 @@
     "Speed over the last minute" : {
 
     },
+    "Stall timeout" : {
+
+    },
     "Start Now" : {
 
     },
@@ -581,10 +832,31 @@
     "Started" : {
 
     },
+    "System proxy" : {
+
+    },
+    "The data from Hyper Download Manager could not be read. Try again." : {
+
+    },
+    "The diagnostics could not be written. Try again." : {
+
+    },
     "The download list could not be loaded. %@" : {
 
     },
+    "The import did not finish. Try again." : {
+
+    },
     "The partial file will be deleted." : {
+
+    },
+    "The password could not be saved. Try again." : {
+
+    },
+    "These settings arrive in a later update." : {
+
+    },
+    "This disk cannot clone files. Turn on Copy to continue." : {
 
     },
     "This server does not support resume. Pausing will restart the download." : {
@@ -593,7 +865,13 @@
     "Time Left" : {
 
     },
+    "Total connection budget" : {
+
+    },
     "Treat extra lines as" : {
+
+    },
+    "Try Again" : {
 
     },
     "Unit" : {
@@ -603,6 +881,9 @@
 
     },
     "Unknown size" : {
+
+    },
+    "Unlimited" : {
 
     },
     "Update Link" : {
@@ -648,6 +929,9 @@
 
     },
     "Waiting for the other parts" : {
+
+    },
+    "When a file already exists" : {
 
     },
     "Working" : {

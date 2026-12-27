@@ -10,11 +10,14 @@ struct MacDMApp: App {
         let model = AppModel()
         _model = State(initialValue: model)
         AppDelegate.model = model
+        // Notes whether this is the first launch before anything can write the settings.
+        _ = model.support
     }
 
     var body: some Scene {
         Window("MacDM", id: "main") {
             MainWindow(model: model)
+                .modifier(ImportPresentation(model: model))
         }
         .defaultSize(width: 1000, height: 620)
         .commands {
@@ -30,10 +33,7 @@ struct MacDMApp: App {
         .commandsRemoved()
 
         SwiftUI.Settings {
-            // The Settings tabs (spec/05 section 10) go here.
-            ContentUnavailableView("Settings", systemImage: "gearshape",
-                                   description: Text("Settings are not available yet."))
-                .frame(width: 420, height: 220)
+            SettingsView(model: model)
         }
 
         // The menu bar extra (spec/06) goes here.

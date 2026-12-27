@@ -11,9 +11,7 @@ struct MacDMCommands: Commands {
                 .keyboardShortcut("n")
             Button("Add from Clipboard") { inWindow { model.addFromClipboard() } }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
-            // WP7 enables this and presents the import sheet (spec/05 section 9).
-            Button("Import from HyperDM…") {}
-                .disabled(true)
+            Button("Import from HyperDM…") { inWindow { model.showImportSheet() } }
         }
 
         CommandGroup(after: .pasteboard) {

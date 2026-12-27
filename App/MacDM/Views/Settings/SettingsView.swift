@@ -1,0 +1,21 @@
+import SwiftUI
+
+/// The Settings window (spec/05 section 10).
+struct SettingsView: View {
+    let model: AppModel
+
+    var body: some View {
+        TabView {
+            Tab("General", systemImage: "gearshape") { GeneralSettingsView(model: model) }
+            Tab("Downloads", systemImage: "bolt") { DownloadsSettingsView(model: model) }
+            Tab("Speed & Schedule", systemImage: "calendar.badge.clock") { SpeedScheduleSettingsView() }
+            Tab("Capture", systemImage: "link") { CaptureSettingsView() }
+            Tab("Notifications", systemImage: "bell") { NotificationSettingsView() }
+            Tab("After Download", systemImage: "checkmark.seal") { AfterDownloadSettingsView() }
+            Tab("Video", systemImage: "play.rectangle") { VideoSettingsView() }
+            Tab("HyperDM", systemImage: "square.and.arrow.down.on.square") { HyperDMSettingsView(model: model) }
+            Tab("Advanced", systemImage: "wrench.and.screwdriver") { AdvancedSettingsView(model: model) }
+        }
+        .frame(width: 660, height: 500)
+    }
+}
