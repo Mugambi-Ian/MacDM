@@ -569,7 +569,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         case "$1" in
         i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
         l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
-        x) for a in "$@"; do case "$a" in -o*) echo part > "${a#-o}/partial";; esac; done; echo ' 1%'; /bin/sleep 600;;
+        x) for a in "$@"; do case "$a" in -o*) echo part > "${a#-o}/partial";; esac; done; echo ' 1%'; while :; do :; done;;
         esac
         exit 0
         """.utf8))
