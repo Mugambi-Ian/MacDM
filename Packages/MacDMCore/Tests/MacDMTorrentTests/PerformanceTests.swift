@@ -326,6 +326,8 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
                 peers.append(peer)
                 // The listener takes ten a second, so that a flood cannot keep it busy.
                 if peers.count % 8 == 0 { try await Task.sleep(for: .milliseconds(1_100)) }
+                // Whoever says nothing for two minutes is let go.
+                if peers.count % 200 == 0 { for peer in peers { try await peer.send(Data(count: 4)) } }
             }
         }
         var connected = 0
