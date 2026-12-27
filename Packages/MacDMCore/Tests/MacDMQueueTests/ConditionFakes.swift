@@ -130,7 +130,7 @@ struct Rig {
     let queue: QueueController
 
     init(at start: String = "2027-01-04T12:00:00Z", zone: TimeZone = utc, network: NetworkState = NetworkState(),
-         jobs saved: [Job] = [], _ configure: (inout Settings) -> Void = { _ in }) async throws {
+         jobs saved: [Job] = [], places: [Job.ID: String] = [:], _ configure: (inout Settings) -> Void = { _ in }) async throws {
         var value = Settings()
         value.downloadDirectory = Self.folder
         configure(&value)
@@ -144,6 +144,7 @@ struct Rig {
             secrets: MemorySecretStore(), settings: settings, system: conditions, clock: clock,
             environment: QueueEnvironment(now: { time.now }, calendar: { time.calendar }, sleep: sleep, trash: { [trash] in try trash.take($0) }),
             torrents: torrents, torrentFiles: torrentFiles)
+        torrents.state.withLock { $0.places = places }
         try await queue.start()
     }
 

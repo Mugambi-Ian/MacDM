@@ -32,6 +32,8 @@ final class FakeTorrents: TorrentDownloading {
         /// What `pause` waits for.
         var pausing: Task<Void, Never>?
         var created: CreatedTorrent?
+        /// What `settleMoves` finds.
+        var places: [Job.ID: String] = [:]
         /// What a call that works on files does. nil: it is not possible.
         var fileWork: (@Sendable (String, Job, @Sendable (Double) -> Void) async throws -> TorrentState)?
     }
@@ -85,6 +87,7 @@ final class FakeTorrents: TorrentDownloading {
     func networkDidChange() async { state.withLock { $0.networkChanges += 1 } }
     func checkpoint() async { state.withLock { $0.checkpoints += 1 } }
 
+    func settleMoves(_ jobs: [Job]) async -> [Job.ID: String] { state.withLock { state in state.places.filter { place in jobs.contains { $0.id == place.key } } } }
     func cancelRecheck(_ id: Job.ID) async { state.withLock { $0.cancelledChecks.append(id) } }
     private func work(_ what: String, _ job: Job, _ progress: @Sendable (Double) -> Void = { _ in }) async throws -> TorrentState {
         guard let body = state.withLock({ $0.fileWork }) else { throw TorrentFilesError.notAvailable }
