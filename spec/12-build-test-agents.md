@@ -14,7 +14,7 @@ Read by every agent. Milestone: all.
 | Package manager | SwiftPM for `Packages/MacDMCore`; no remote packages |
 | Project generation | XcodeGen from `project.yml` (`brew install xcodegen`). The generated `MacDM.xcodeproj` is not committed. The owner approves installing XcodeGen before WP0 starts; if declined, WP0 creates the Xcode project by hand and commits it. |
 | Python | system `python3`, standard library only, for `Tools/rangeserver` |
-| Version control | `git init` in WP0; one branch per work package; conventional short commit messages |
+| Version control | Local git, no remote. The commit rules in `AGENTS.md` apply and override this file: no agent commits or pushes without the owner's word in that turn; one-line `{type}({module}): {short_msg}` messages; no assistant attribution. |
 
 No other tools are installed by agents. ffmpeg is present. `7zz` is absent; tests that need it are skipped with a clear message, and the owner is told once (at the start of M3) that `brew install sevenzip` enables them.
 
