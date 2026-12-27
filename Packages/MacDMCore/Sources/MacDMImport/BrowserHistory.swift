@@ -359,6 +359,11 @@ struct ForbiddenPlaces {
         return roots.contains { place == $0 || place.hasPrefix($0 + "/") }
     }
 
+    func isAround(_ directory: String) -> Bool {
+        let place = Self.resolved(URL(filePath: directory, directoryHint: .isDirectory))
+        return roots.contains { $0.hasPrefix(place + "/") }
+    }
+
     private static func resolved(_ url: URL) -> String {
         url.resolvingSymlinksInPath().path(percentEncoded: false).lowercased().asAbsoluteDirectory ?? "/"
     }

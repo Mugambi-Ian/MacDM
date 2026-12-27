@@ -9,6 +9,8 @@ struct OtherAppResolver {
         /// The other apps' own folders, and MacDM's.
         private let forbidden: ForbiddenPlaces
         private var known: [String: Bool] = [:]
+        /// Whether `folder` is one of them, is inside one, or has one inside.
+        func overlaps(_ folder: String) -> Bool { forbidden.contains(folder) || forbidden.isAround(folder) }
 
         init(_ folders: [URL]) { forbidden = ForbiddenPlaces(folders) }
 
@@ -150,7 +152,7 @@ struct OtherAppResolver {
             guard let file = present[index], file.isNamed, file.size == torrent.files[index].length else { return false }
             return isClaimed(torrent, index, entry.progress, hasControlFile: entry.controlSuffix != nil)
         }
-        if isComplete, let whole = whole(torrent, wanted, present, renamed), !forbidden.contains((whole.path as NSString).deletingLastPathComponent),
+        if isComplete, let whole = whole(torrent, wanted, present, renamed), !forbidden.contains((whole.path as NSString).deletingLastPathComponent), torrent.isSingleFile || !forbidden.overlaps(whole.path),
            entry.controlSuffix.map({ Self.exists(whole.path + $0) }) != true {
             for (index, name) in whole.names.enumerated() where !torrent.isSingleFile { job.torrent?.files[index].path = name }
             let name = (whole.path as NSString).lastPathComponent

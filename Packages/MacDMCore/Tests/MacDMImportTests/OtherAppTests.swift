@@ -536,4 +536,17 @@ private let piece = 256 * 1024
         #expect(job.torrent?.files.map(\.path) == [["a.bin"], ["sub", "b.bin"], ["c.bin"]])
         #expect(try await h.check(job) == 0)
     }
+
+    @Test func theFolderAroundAnAppsOwnDataIsNoTorrent() async throws {
+        // A torrent whose folder would be the one in which Transmission keeps its list.
+        let bad = TorrentFixture.multiple("Transmission", [.init(["a.bin"], size: 1_000, seed: 6)])
+        let around = TorrentFixture.multiple("Library", [.init(["a.bin"], size: 1_000, seed: 7)])
+        try bad.write(to: fixture.home.appending(path: "Library/Application Support"))
+        try around.write(to: fixture.home)
+        try fixture.addTransmission(bad, ["destination": .string(path(fixture.home) + "/Library/Application Support"), "progress": .object(["blocks": .string("all")])])
+        try fixture.addTransmission(around, ["destination": .string(path(fixture.home)), "progress": .object(["blocks": .string("all")])])
+        let h = Harness(fixture)
+        #expect(try await h.importAll().imported == [.unfinishedTorrent: 2])
+        #expect(await h.inserter.jobs.allSatisfy { $0.finalPath == nil })
+    }
 }
