@@ -64,6 +64,10 @@ final class AppModel {
     var fileRemoval: Removal?
     var prompt: Prompt?
     var alertMessage: String?
+    var importSession: ImportSession?
+
+    @ObservationIgnored var didOfferImport = false
+    @ObservationIgnored lazy var support = SupportServices.make(for: services)
 
     @ObservationIgnored var visibleRowIDs: Set<Job.ID> = []
     @ObservationIgnored weak var undoManager: UndoManager?
