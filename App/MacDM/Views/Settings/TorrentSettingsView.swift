@@ -61,7 +61,7 @@ struct TorrentSettingsView: View {
                 Text("Require").tag(TorrentEncryption.require)
                 Text("Off").tag(TorrentEncryption.off)
             }
-            note(String(localized: "Encryption hides torrent traffic from simple filtering. It does not make downloads anonymous."))
+            note(Self.encryptionNote)
             Stepper(value: model.setting(\.torrentMaxPeersPerTorrent, in: SettingsRange.torrentPeers),
                     in: SettingsRange.torrentPeers, step: 5) {
                 LabeledContent("Peers for each torrent") { number(model.settings.torrentMaxPeersPerTorrent) }
@@ -108,6 +108,11 @@ struct TorrentSettingsView: View {
         if let limit = SettingsRange.uploadLimit(uploadLimit, uploadUnit) {
             model.setting(\.torrentUploadLimit).wrappedValue = limit
         }
+    }
+
+    /// `TorrentEncryption.helpText`, where the string catalog can see it.
+    static var encryptionNote: String {
+        String(localized: "Encryption hides torrent traffic from simple filtering. It does not make downloads anonymous.")
     }
 
     static func describe(_ status: PortForwardingStatus) -> String {
