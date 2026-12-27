@@ -2,6 +2,19 @@ import MacDMModels
 
 /// Which files are worth taking over. Shared by everything that applies the capture settings.
 public enum CaptureRules {
+    /// True when `host` is one of `sites` or a subdomain of one, as the browser extension decides
+    /// it. An entry may be written `example.com`, `*.example.com` or `Example.com.`.
+    public static func isListed(host: String, in sites: [String]) -> Bool {
+        let host = host.lowercased()
+        guard !host.isEmpty else { return false }
+        return sites.contains { entry in
+            var listed = entry.trimmingCharacters(in: .whitespaces).lowercased()
+            if listed.hasPrefix("*.") { listed.removeFirst(2) }
+            while listed.hasSuffix(".") { listed.removeLast() }
+            return !listed.isEmpty && (host == listed || host.hasSuffix("." + listed))
+        }
+    }
+
     /// True when the file's extension is in `extensions` (`Settings.captureExtensions`), or when the
     /// name is a numbered archive volume (`x.r00`, `x.7z.001`, `x.z01`) and the archive's own type
     /// is. A bare `x.001` has no type of its own, so only listing `001` captures it.

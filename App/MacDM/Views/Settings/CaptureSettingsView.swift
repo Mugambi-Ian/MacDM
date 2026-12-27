@@ -20,13 +20,13 @@ struct CaptureSettingsView: View {
             integration
             pairing
             browsers
-            CaptureBrowserSetupSlot()
+            CaptureBrowserSetupSlot(model: model)
             clipboard
             files
             SiteListSection(title: "Allowed Sites", list: \.captureAllowedSites, model: model, capture: capture,
                             note: "If this list is not empty, browsers capture only from these sites. Copied links from them are offered whatever their type.")
             SiteListSection(title: "Blocked Sites", list: \.captureBlockedSites, model: model, capture: capture,
-                            note: "Never captured. Browsers also apply both lists to subdomains; clipboard watching matches the host exactly.")
+                            note: "Never captured. An entry also covers its subdomains.")
         }
         .formStyle(.grouped)
         .task {

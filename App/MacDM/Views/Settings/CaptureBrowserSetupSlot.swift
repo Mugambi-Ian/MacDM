@@ -1,12 +1,20 @@
 import SwiftUI
 
-/// The place in the Capture tab for the browser install steps (spec/07 section 5). Its body goes
-/// inside a grouped `Form`: the integrator replaces it with the view from `Capture/`.
+/// The browser install steps inside the Capture tab's grouped `Form` (spec/07 section 5).
 struct CaptureBrowserSetupSlot: View {
+    let model: AppModel
+
     var body: some View {
-        Section("Set Up a Browser") {
-            Text("Install steps arrive in a later update.")
-                .foregroundStyle(.secondary)
-        }
+        BrowserIntegrationView(model: model, tokens: Self.tokens(from: CaptureSettingsServices.control))
+    }
+
+    /// Nil while there is no server, which leaves "Copy Pairing Token" unavailable.
+    static func tokens(from control: any CaptureControlling) -> (any PairingTokenProviding)? {
+        control is UnavailableCapture ? nil : ControlTokens(control: control)
+    }
+
+    private struct ControlTokens: PairingTokenProviding {
+        let control: any CaptureControlling
+        func token() async throws -> String { try await control.token() }
     }
 }
