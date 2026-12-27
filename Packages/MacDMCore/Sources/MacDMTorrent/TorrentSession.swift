@@ -84,6 +84,8 @@ actor TorrentSession: QueueActor {
     var schedule: TrackerSchedule
     private let trackerKey = UInt32.random(in: .min ... .max)
     private var announces: [Int: Task<Void, Never>] = [:]
+    /// Which of them says `completed`, by the tracker's address. It is waited for at the end.
+    private var completing: [String: Int] = [:]
     private var announceCounter = 0
     private var hasEditedTrackers: Bool
     /// The hashes each tracker has accepted.
@@ -756,6 +758,7 @@ actor TorrentSession: QueueActor {
                 let results = await Self.announce(requests, to: announce.address, tracker)
                 self?.post { $0.announced(id, announce, results) }
             }
+            if announce.event == .completed { completing[announce.address] = id }
         }
     }
 
@@ -815,6 +818,7 @@ actor TorrentSession: QueueActor {
 
     private func announced(_ id: Int, _ announce: TrackerSchedule.Announce, _ results: [(AnnounceRequest, Result<AnnounceResponse, any Error>)]) {
         guard announces.removeValue(forKey: id) != nil, !isStopping else { return }
+        if completing[announce.address] == id { completing[announce.address] = nil }
         guard schedule.contains(announce.address) else {
             // Removed while it was being asked.
             let accepted = results.compactMap { request, result in (try? result.get()).map { _ in request.infoHash } }
@@ -893,8 +897,10 @@ actor TorrentSession: QueueActor {
         restartSources {}
     }
 
-    /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds.
-    private func sayGoodbye() async {
+    /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds. `completed`: what
+    /// is on its way to a tracker and has to arrive first.
+    private func sayGoodbye(after completed: [String: Task<Void, Never>]) async {
+        defer { for task in completed.values { task.cancel() } }
         let farewells = schedule.stop().flatMap { messages in
             // One conversation for each hash the tracker knows.
             identity.wireHashes.compactMap { hash in
@@ -907,7 +913,10 @@ actor TorrentSession: QueueActor {
             await withTaskGroup(of: Void.self) { group in
                 for messages in farewells {
                     group.addTask {
-                        for (address, request) in messages { _ = try? await tracker.announce(request, to: address) }
+                        for (address, request) in messages {
+                            if let first = completed[address] { await withTaskCancellationHandler { await first.value } onCancel: { first.cancel() } }
+                            _ = try? await tracker.announce(request, to: address)
+                        }
                     }
                 }
             }
@@ -1134,7 +1143,8 @@ actor TorrentSession: QueueActor {
         isStopping = true
         phase = .stopping
         ticker?.cancel()
-        for task in announces.values { task.cancel() }
+        let completed = completing.compactMapValues { announces[$0] }
+        for (id, task) in announces where !completing.values.contains(id) { task.cancel() }
         announces = [:]
         for source in activeSources { source.stop(identity) }
         activeSources = []
@@ -1192,7 +1202,7 @@ actor TorrentSession: QueueActor {
         output?.finish()
         output = nil
 
-        await sayGoodbye()
+        await sayGoodbye(after: completed)
         hasEnded = true
         onEnd(self)
         for waiter in endWaiters { waiter.resume() }

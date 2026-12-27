@@ -253,6 +253,41 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
         }
     }
 
+    /// `completed` was cancelled when the torrent stopped, and not said again because it might have
+    /// arrived. When it had not even left, the tracker never counted the download.
+    @Test func completedStillArrivesWhenTheTorrentStops() async throws {
+        let fixture = TorrentFixture.single("counted.bin", size: 100_000, trackers: nowhere)
+        let seeder = try TestClient()
+        try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        let mayLeave = Mutex(false)
+        let arrived = Mutex<[AnnounceEvent]>([])
+        let tracker = FakeTracker { request, _ in
+            if request.event == .completed { while !mayLeave.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) } }
+            try Task.checkCancellation()
+            arrived.withLock { $0.append(request.event) }
+            return AnnounceResponse(interval: 1_800, peers: [PeerAddress(host: "127.0.0.1", port: port)!])
+        }
+        let clock = ManualClock()
+        let leecher = try TestClient(clock: clock, environment: { $0.tracker = tracker })
+        let job = try await leecher.job(fixture)
+        _ = leecher.client.start(job, resume: false)
+        let session = try #require(leecher.client.session(job.id))
+        await eventually {
+            await clock.advance(by: .milliseconds(200))
+            return tracker.all.contains { $0.request.event == .completed }
+        }
+        // From here the clock stands still, so no limit runs out.
+        // It does not seed, so it ends by itself.
+        await eventually { await session.phase == .stopping }
+        mayLeave.withLock { $0 = true }
+        await session.ended()
+        #expect(arrived.withLock { $0 } == [.started, .completed, .stopped])
+        #expect(tracker.all.count { $0.request.event == .completed } == 1)
+        await leecher.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
     // MARK: Data
 
     /// The files were in their place, but the record and the job still named the partial ones.
