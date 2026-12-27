@@ -397,6 +397,22 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
         }
     }
 
+    /// bsdtar knows RAR5 dictionaries of up to 64 MB. No fixture has a larger one, so one real archive
+    /// is made to announce 128 MB, with the header's checksum redone.
+    @Test func aDictionaryTooLargeForBsdtarIsNotCalledDamage() async throws {
+        let world = try ArchiveWorld()
+        var data = [UInt8](try Data(contentsOf: Fixture.url("rar5_compressed.rar")))
+        try #require(data[28] == 0x26 && data[45] == 0x05)
+        data[45] = 0x55
+        let sum = RarVerification.crc32(Data(data[28..<67]))
+        for index in 0..<4 { data[24 + index] = UInt8(truncatingIfNeeded: sum >> (8 * index)) }
+        try Data(data).write(to: world.downloads.appending(path: "large.rar"))
+        let outcome = await Outcome(world.processor().run(world.job("large.rar"), partPath: ""))
+        #expect(outcome.warnings.count == 1)
+        #expect(outcome.warnings.first?.contains("uses a RAR feature that macOS cannot unpack") == true, "\(outcome.warnings)")
+        #expect(world.listing() == ["large.rar"])
+    }
+
     @Test func aFailedManualExtractionSaysWhy() async throws {
         let world = try ArchiveWorld()
         let locked = await Outcome(world.processor().extract(try world.place(fixture: "rar5_encrypted.rar")))
