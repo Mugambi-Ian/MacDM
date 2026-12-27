@@ -160,11 +160,28 @@ final class FakeTracker: TrackerAnnouncing {
 }
 
 extension TorrentSession {
+    /// Returns in the first turn of the session's queue after the step that entered `wanted`: true
+    /// when it is still there. False when the session ended first. `watching` is called once
+    /// nothing can be missed any more.
+    ///
+    /// Not a loop with `Task.yield()`: that leaves the queue for the shared threads, and on a busy
+    /// Mac the session was through a short phase before the loop looked again, which then never ended.
+    func reaches(_ wanted: Phase, watching: @Sendable () -> Void = {}) async -> Bool {
+        if phase != wanted, phase != .stopping {
+            await withCheckedContinuation { continuation in
+                phaseWaiters.append((wanted, continuation))
+                watching()
+            }
+        } else {
+            watching()
+        }
+        return phase == wanted
+    }
+
     /// Runs on the session's own queue, so that a fast check cannot end before the pause.
     func pauseDuringCheck() async {
         async let check: Void = recheck()
-        while phase != .checking { await Task.yield() }
-        await end(.pause)
+        if await reaches(.checking) { await end(.pause) }
         await check
     }
 

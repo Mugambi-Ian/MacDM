@@ -505,8 +505,7 @@ extension TorrentSession {
     /// On the session's own queue, so that a fast check cannot end first.
     func cancelDuringCheck() async {
         async let check: Void = recheck()
-        while phase != .checking { await Task.yield() }
-        cancelCheck()
+        if await reaches(.checking) { cancelCheck() }
         await check
     }
 }

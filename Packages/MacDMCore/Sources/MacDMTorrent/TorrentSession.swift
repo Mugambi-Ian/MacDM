@@ -86,7 +86,22 @@ actor TorrentSession: QueueActor {
 
     // MARK: State
 
-    var phase = Phase.preparing
+    var phase = Phase.preparing {
+        didSet {
+            #if DEBUG
+            // Woken in the step that enters the phase, so they are next on the queue. At the end all
+            // are woken: nothing they wait for comes any more.
+            let isOver = phase == .stopping
+            let woken = phaseWaiters.filter { isOver || $0.phase == phase }
+            phaseWaiters.removeAll { isOver || $0.phase == phase }
+            for waiter in woken { waiter.continuation.resume() }
+            #endif
+        }
+    }
+    #if DEBUG
+    /// For tests: who waits for a phase that may last no longer than one step.
+    var phaseWaiters: [(phase: Phase, continuation: CheckedContinuation<Void, Never>)] = []
+    #endif
     private var output: AsyncStream<JobEvent>.Continuation?
     private var checkFraction = 0.0
     /// The record on disk must keep asking for a check until one has run to its end.

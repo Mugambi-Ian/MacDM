@@ -16,12 +16,12 @@ private extension TorrentSession {
     }
 
     /// Stops like a killed process once the download is complete, before anybody hears of it.
-    /// `watching` is called once it sees every step of the session: a download that began
-    /// earlier could be over unseen, and this would then wait for ever.
-    func dieWhenFinishing(watching: @Sendable () -> Void) async {
-        watching()
-        while phase != .finishing { await Task.yield() }
+    /// False when the session ended before it was complete. `watching` is called once no step of
+    /// the session can be missed: a download that began earlier could be over unseen.
+    func dieWhenFinishing(watching: @Sendable () -> Void) async -> Bool {
+        guard await reaches(.finishing, watching: watching) else { return false }
         await abandon()
+        return true
     }
 }
 
@@ -175,10 +175,16 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         // Nobody to download from until the session is watched: on a busy Mac so small a
         // download was over before, and the wait for its last step never ended.
         let (watched, watching) = AsyncStream<Void>.makeStream()
-        async let death: Void = session.dieWhenFinishing { watching.yield() }
+        async let death = session.dieWhenFinishing { watching.yield() }
         for await _ in watched { break }
-        try await client.client.addPeer(job.id, "127.0.0.1", port: Int(seeder.port))
-        await death
+        do {
+            try await client.client.addPeer(job.id, "127.0.0.1", port: Int(seeder.port))
+        } catch {
+            // Ended here, or the wait for the last step would never be over.
+            Issue.record("the seeder was not added: \(error)")
+            await client.client.shutDown()
+        }
+        #expect(await death, "the session ended before the download was complete")
         let store = TorrentFiles(paths: client.folder.paths), hash = InfoHash(v1: Digest20(fixture.infoHash)!)
         await eventually(within: .seconds(20)) { store.loadResume(hash).flatMap { Bitfield(count: fixture.pieceCount, wire: $0.pieces) }?.isComplete == true }
     }
