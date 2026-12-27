@@ -93,16 +93,23 @@ struct FilteringTests {
         }
     }
 
+    /// Ten times the downloads take about ten times as long. Compared with work in the same run, so
+    /// that a busy Mac does not matter; anything that looks at every pair would take a hundred times.
     @Test func fiveThousandJobsFilterQuickly() {
-        let fixture = Fixture()
-        let jobs = SampleData.jobs(5_000, directory: "/nonexistent")
-        let elapsed = ContinuousClock().measure {
-            fixture.show(jobs)
-            fixture.model.sidebar = .completed
-            fixture.model.sidebar = .all
+        func best(_ count: Int) -> Duration {
+            let jobs = SampleData.jobs(count, directory: "/nonexistent")
+            return (0..<3).map { _ in
+                let fixture = Fixture()
+                let elapsed = ContinuousClock().measure {
+                    fixture.show(jobs)
+                    fixture.model.sidebar = .completed
+                    fixture.model.sidebar = .all
+                }
+                #expect(fixture.model.visible.count == count)
+                return elapsed
+            }.min()!
         }
-        #expect(fixture.model.visible.count == 5_000)
-        // Generous: a debug build on a busy machine.
-        #expect(elapsed < .seconds(2))
+        let ratio = best(5_000) / best(500)
+        #expect(ratio < 40, "10 times the downloads took \(ratio) times as long")
     }
 }

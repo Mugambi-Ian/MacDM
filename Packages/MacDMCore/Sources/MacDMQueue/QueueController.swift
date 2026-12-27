@@ -22,7 +22,10 @@ public actor QueueController: DraftAccepting, JobInserting {
     let clock: any Clock<Duration>
     let environment: QueueEnvironment
 
-    var jobs: [Job.ID: Job] = [:]
+    var jobs: [Job.ID: Job] = [:] { didSet { addIndex = nil } }
+    /// What adding needs to know of the list; nil after any change. Without it a long pasted list of
+    /// links goes through all the jobs once for each link.
+    var addIndex: AddIndex?
     var settings = Settings()
     var isStarted = false
     var isShutDown = false
@@ -141,6 +144,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         settings = loadedSettings
         // A summary asked for before now was worked out from the default settings.
         timetable = nil
+        let knownFiles = Set(loadedJobs.compactMap(\.finalPath))
         for var job in loadedJobs where jobs[job.id] == nil {
             let saved = job.status
             job.recoverAfterLaunch()
@@ -149,6 +153,7 @@ public actor QueueController: DraftAccepting, JobInserting {
                 job.lastError = .streamingUnavailable
             }
             if saved == .processing { finishInterruptedTorrent(&job) }
+            if saved == .processing || saved == .running { finishInterruptedDownload(&job, knownFiles: knownFiles) }
             jobs[job.id] = job
             if job.status != saved { persist(job) }
         }
@@ -205,12 +210,17 @@ public actor QueueController: DraftAccepting, JobInserting {
 
     public func submit(_ drafts: [JobDraft]) async -> [AddOutcome] {
         var outcomes: [AddOutcome] = []
+        var directories: Set<String> = []
         for draft in drafts {
             switch await resolveTorrent(draft) {
-            case .success(let draft): outcomes.append(accept(draft))
+            case .success(let draft):
+                let outcome = accept(draft)
+                outcomes.append(outcome)
+                if let id = outcome.addedID, let job = jobs[id] { directories.insert(job.destinationDirectory) }
             case .failure(let refusal): outcomes.append(.rejected(refusal.error))
             }
         }
+        for directory in directories { assignArchiveSets(in: directory) }
         reschedule()
         await settle()
         return outcomes
