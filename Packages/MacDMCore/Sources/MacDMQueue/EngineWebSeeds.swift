@@ -1,6 +1,7 @@
 import Foundation
 import MacDMEngine
 import MacDMModels
+import Network
 
 /// Web seeds of torrents, fetched with the download engine's rules: proxy, user agent, redirects,
 /// certificates, and the checks of every range (spec/13 section 20.1).
@@ -27,9 +28,12 @@ public struct EngineWebSeeds: WebSeedFetching {
         if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
         if host.isEmpty || host == "localhost" || host.hasSuffix(".localhost") { return 0 }
         if host.hasSuffix(".local") { return 1 }
-        // As the resolver reads it: `127.1`, `2130706433` and `0177.0.0.1` are this Mac too.
+        // `127.1` and `2130706433` are this Mac too. A leading zero means octal to some and nothing to
+        // the resolver of macOS, so the nearer of the two readings counts.
         var four = in_addr()
-        if inet_aton(host, &four) == 1 { return distance(withUnsafeBytes(of: &four) { Array($0) }) }
+        let readings = [inet_aton(host, &four) == 1 ? withUnsafeBytes(of: &four) { Array($0) } : nil,
+                        IPv4Address(host).map { Array($0.rawValue) }]
+        if let nearest = readings.compactMap({ $0.map(distance) }).min() { return nearest }
         var six = in6_addr()
         guard inet_pton(AF_INET6, host, &six) == 1 else { return 2 }
         let bytes = withUnsafeBytes(of: &six) { Array($0) }
