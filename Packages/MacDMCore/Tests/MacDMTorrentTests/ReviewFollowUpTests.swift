@@ -453,6 +453,21 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         await seeder.client.shutDown()
     }
 
+    @Test func filesAreLocatedWhileTheClientSaysGoodbye() async throws {
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        let job = try await client.seedJob(pair)
+        let elsewhere = client.folder.url.path(percentEncoded: false) + "elsewhere"
+        let events = client.client.start(job, resume: true)
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .seeding }
+        try FileManager.default.moveItem(atPath: try #require(job.finalPath), toPath: elsewhere)
+        await client.client.recheck(job.id)
+        for await event in events {
+            guard case .metadata(let state) = event, state.seeding == .stopped(.filesMissing) else { continue }
+            #expect(try await client.client.locateFiles(job, at: elsewhere).path == elsewhere)
+        }
+        await client.client.shutDown()
+    }
+
     // MARK: Add Peer and Ban Peer
 
     @Test func thePeersOfTheOwner() async throws {

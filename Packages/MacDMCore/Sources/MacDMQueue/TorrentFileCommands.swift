@@ -222,6 +222,8 @@ extension QueueController {
     private func workOnFiles(of id: Job.ID, stops: Bool = true,
                              _ work: @escaping @Sendable (any TorrentDownloading, Job, @escaping @Sendable (Double) -> Void) async throws -> TorrentState?,
                              finish: (inout Job, TorrentState) -> Void) async throws {
+        // The owner sees already that files are missing, and the client is about to let go of the torrent.
+        if case .stopped(.filesMissing)? = jobs[id]?.torrent?.seeding, let seed = seeds[id] { await seed.task?.value }
         guard let torrents, let job = jobs[id], job.torrent != nil, job.status != .processing, fileWork[id] == nil, !isShutDown,
               seeds[id]?.isCheckOnly != true else { throw TorrentFilesError.notAvailable }
         let isRunning = job.status == .running

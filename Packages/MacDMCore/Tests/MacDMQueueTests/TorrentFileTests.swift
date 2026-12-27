@@ -224,3 +224,21 @@ private func completed(_ number: Int = 1) -> Job {
     await h.queue.setSeeding([job.id], active: false)
     #expect(await h.job(job.id)?.torrent?.options.superSeeding == false)
 }
+
+@Test func filesAreLocatedAsSoonAsTheyAreMissed() async throws {
+    let job = completed()
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    h.torrents.state.withLock { $0.fileWork = { _, job, _ in moved(job, "/found/t") } }
+    var state = try #require(job.torrent)
+    state.seeding = .stopped(.filesMissing)
+    h.torrents.send(.metadata(state), to: job.id)
+    await eventually { await h.job(job.id)?.torrent?.seeding == .stopped(.filesMissing) }
+    // The client is still saying goodbye.
+    let locate = Task { try await h.queue.locateTorrent(job.id, at: URL(filePath: "/found/t", directoryHint: .notDirectory)) }
+    await settleTasks()
+    h.torrents.end(job.id)
+    try await locate.value
+    await eventually { h.torrents.starts(job.id) == 2 }
+    #expect(await h.job(job.id)?.finalPath == "/found/t")
+}

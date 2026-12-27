@@ -27,8 +27,15 @@ extension TorrentClient {
         await withCheckedContinuation { continuation in HashQueue.shared.async { continuation.resume(returning: work()) } }
     }
 
+    /// nil also when the session was at its end, which is waited for.
+    private func active(_ id: Job.ID) async -> TorrentSession? {
+        guard let session = session(id), await session.hasStopped else { return session(id) }
+        await session.ended()
+        return nil
+    }
+
     private func resting(_ job: Job) async throws(TorrentFilesError) -> Resting {
-        guard session(job.id) == nil, let state = job.torrent, let hash = InfoHash(state) else { throw .notAvailable }
+        guard await active(job.id) == nil, let state = job.torrent, let hash = InfoHash(state) else { throw .notAvailable }
         await ending(job.id)?.ended()
         let (files, fault) = (files, environment.moveFault)
         let found: Resting? = await Self.offQueue {
@@ -193,7 +200,7 @@ extension TorrentClient {
     // MARK: Files that are elsewhere, or not wanted any more
 
     public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState {
-        guard path.hasPrefix("/"), session(job.id) == nil else { throw TorrentFilesError.notAvailable }
+        guard path.hasPrefix("/") else { throw TorrentFilesError.notAvailable }
         let resting = try await resting(job)
         guard let known = resting.path else { throw TorrentFilesError.notAvailable }
         let isComplete = job.status == .completed
