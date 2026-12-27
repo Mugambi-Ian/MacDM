@@ -54,6 +54,7 @@ final class Connection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         var waitedForLimit = false
         /// The response covers bytes beyond the segment, so the end of the segment is not its end.
         var responseEnd: Int64?
+        var received: Int64 = 0
         var promisesToStayOpen = false
         var continuation: CheckedContinuation<FetchOutcome, Never>
     }
@@ -235,6 +236,7 @@ final class Connection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard current?.outcome == nil, let plan = current?.plan else { return }
+        current?.received += Int64(data.count)
         (data as NSData).enumerateBytes { bytes, range, stop in
             var done = 0
             while done < range.length {
@@ -317,6 +319,9 @@ final class Connection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         } else if let error {
             outcome = .transport(code: (error as? URLError)?.code.rawValue ?? URLError.unknown.rawValue,
                                  hadResponse: fetch.hasResponse, wasThrottled: fetch.waitedForLimit)
+        } else if let range = fetch.plan.range, let end = fetch.responseEnd, fetch.received == end - range.lowerBound {
+            // A server may answer with less than was asked for. The rest is asked for next.
+            outcome = .finished
         } else {
             outcome = fetch.plan.total == nil ? .streamEnded(isUnproven: fetch.promisesToStayOpen) : .endedEarly
         }

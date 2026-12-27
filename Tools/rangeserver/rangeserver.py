@@ -21,6 +21,7 @@ Options (any combination)
   etagflip=N           a different ETag after N requests for this name
   noetag=1, nolastmodified=1   leave the header out
   badrange=1           Content-Range starts one byte too high
+  maxrange=BYTES       answer a longer range request with its first BYTES bytes, as a correct 206
   full200=1            answer a range request with 200 and the whole body
   after=N              badrange and full200 start after N requests for this name
   redirect=signed      302 to a tokenised URL that turns into 403 after ttl=SECONDS (default 5)
@@ -344,6 +345,8 @@ class Handler(BaseHTTPRequestHandler):
             headers.append(("Accept-Ranges", "bytes"))
         first, last = wanted or (0, resource.size - 1)
         if wanted:
+            if "maxrange" in options:
+                last = min(last, first + max(1, int(options["maxrange"])) - 1)
             shown = first + 1 if on("badrange") and misbehaves else first
             headers.append(("Content-Range", "bytes %d-%d/%d" % (shown, last, resource.size)))
         length = last - first + 1
