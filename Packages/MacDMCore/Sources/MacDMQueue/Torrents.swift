@@ -1,13 +1,6 @@
 import Foundation
 import MacDMModels
 
-/// How many torrents may be active. The defaults of spec/13 section 20.11, which makes them settings.
-enum TorrentLimits {
-    static let downloads = 5
-    static let seeds = 10
-    static let total = 15
-}
-
 /// A completed torrent that is uploading. It holds no slot and does not change the job's status.
 final class Seed {
     let id: Job.ID
@@ -65,7 +58,7 @@ extension QueueController {
     public func fetchMetadata(_ preview: TorrentPreview) async throws -> TorrentPreview {
         guard let torrents, let torrentFiles, !isShutDown else { throw EngineError.metadataTimeout }
         let hash = preview.state.infoHash.lowercased()
-        guard previews[hash] == nil, job(withHash: hash) == nil else { throw EngineError.jobAlreadyRunning }
+        guard previews[hash] == nil, job(sameAs: preview.state) == nil else { throw EngineError.jobAlreadyRunning }
         let folder = try torrentFiles.fetchDirectory()
         var state = preview.state
         state.seedPolicy = .stopWhenComplete
@@ -162,9 +155,11 @@ extension QueueController {
         torrentFiles?.delete(infoHash)
     }
 
-    func job(withHash hash: String) -> Job? {
-        let hash = hash.lowercased()
-        return orderedJobs().first { $0.torrent?.infoHash.lowercased() == hash }
+    /// By any hash of the torrent (`TorrentState.knownHashes`).
+    func job(withHash hash: String) -> Job? { orderedJobs().first { $0.torrent?.isKnown(as: hash) == true } }
+
+    func job(sameAs torrent: TorrentState, except id: Job.ID? = nil) -> Job? {
+        orderedJobs().first { $0.id != id && $0.torrent?.isSameTorrent(as: torrent) == true }
     }
 
     /// Magnet links and `.torrent` files on this Mac get their torrent from the client. Other drafts
@@ -206,7 +201,7 @@ extension QueueController {
     /// A draft whose torrent is known. The same torrent is never added twice.
     func acceptTorrent(_ draft: JobDraft) -> AddOutcome {
         guard let state = draft.torrent, torrents != nil else { return .rejected(.torrentsUnavailable) }
-        if let existing = job(withHash: state.infoHash) {
+        if let existing = job(sameAs: state) {
             merge(state, into: existing.id)
             return .duplicate(existing: existing.id)
         }
@@ -232,6 +227,7 @@ extension QueueController {
         persist(job)
         emit(.jobChanged(job))
         summaryChanged()
+        tellTorrents { await $0.countAdded(1) }
         return .added(job.id)
     }
 
@@ -244,6 +240,11 @@ extension QueueController {
     /// Adds the trackers of the same torrent from elsewhere, and what a magnet link did not know.
     private func merge(_ new: TorrentState, into id: Job.ID) {
         guard let old = jobs[id]?.torrent else { return }
+        if new.infoHash != old.infoHash, let torrentFiles {
+            // Added by another hash of the same torrent. Its file belongs under the name the job has.
+            if !old.metadataComplete, let data = torrentFiles.metainfo(new.infoHash) { try? torrentFiles.save(metainfo: data, old.infoHash) }
+            if !jobs.values.contains(where: { $0.torrent?.infoHash == new.infoHash }) { torrentFiles.delete(new.infoHash) }
+        }
         // A private torrent may only be announced to the trackers it came with.
         let trackers = old.isPrivate || new.isPrivate ? old.trackers : Self.union(old.trackers, new.trackers)
         let learns = !old.metadataComplete && new.metadataComplete
@@ -252,8 +253,11 @@ extension QueueController {
             if learns {
                 let torrent = $0.torrent
                 $0.torrent = new
+                // The files of the job are stored under the hash it was added by.
+                $0.torrent?.infoHash = old.infoHash
                 $0.torrent?.magnet = torrent?.magnet
                 $0.torrent?.seedPolicy = torrent?.seedPolicy
+                $0.torrent?.options = old.options
                 $0.torrent?.isPrivate = new.isPrivate
                 $0.torrent?.hasEditedTrackers = !new.isPrivate && old.hasEditedTrackers
                 $0.totalBytes = new.wantedBytes
@@ -317,7 +321,7 @@ extension QueueController {
         case .failure(let error):
             fail(id, (error as? EngineError ?? .invalidTorrent("\(type(of: error))")).jobError())
         case .success(let preview):
-            if let existing = job(withHash: preview.state.infoHash) {
+            if let existing = job(sameAs: preview.state, except: id) {
                 merge(preview.state, into: existing.id)
                 if let job = jobs[id] { drop(job, deletePartFile: true) }
                 break
@@ -346,6 +350,11 @@ extension QueueController {
         change(id) {
             var state = new
             state.seedPolicy = old.seedPolicy
+            // The client only ever turns super-seeding off.
+            state.options = old.options
+            if !new.options.superSeeding { state.options.superSeeding = false }
+            // Good for the first start only. After that there is a record.
+            if new.metadataComplete { state.options.skipsCheck = false }
             state.magnet = old.magnet ?? new.magnet
             if old.hasEditedTrackers {
                 // The owner's list is kept as the owner left it, whatever order the session works in.
@@ -357,6 +366,7 @@ extension QueueController {
             // Said while the client was still at it.
             if old.seeding == .stopped(.byOwner), job.status == .completed { state.seeding = old.seeding }
             $0.torrent = state
+            followFiles(state.path, &$0)
             guard state.metadataComplete, job.status != .completed else { return }
             $0.totalBytes = state.wantedBytes
             if $0.autoCategory { $0.category = Self.category($0.name, state) }
@@ -449,6 +459,13 @@ extension QueueController {
         relaunchTorrent(id)
     }
 
+    func setTorrentOptions(_ options: TorrentOptions, of id: Job.ID) {
+        let options = options.normalised
+        guard let torrent = jobs[id]?.torrent, torrent.options != options else { return }
+        change(id) { $0.torrent?.options = options }
+        tellTorrents { await $0.setOptions(id, options) }
+    }
+
     /// The client takes trackers, name and policy only when a torrent starts.
     func relaunchTorrent(_ id: Job.ID) {
         if let run = runs[id], run.backend == .torrent, run.phase != .processing, run.finished == nil, jobs[id]?.status == .running {
@@ -481,7 +498,10 @@ extension QueueController {
                     if torrent.seeding == .stopped(.policyMet) || isGoalReached(torrent) { $0.torrent?.seedPolicy = .forever }
                 }
             } else {
-                change(id) { $0.torrent?.seeding = .stopped(.byOwner) }
+                change(id) {
+                    $0.torrent?.seeding = .stopped(.byOwner)
+                    $0.torrent?.options.isForced = false
+                }
                 stopSeed(id)
             }
         }
@@ -512,26 +532,7 @@ extension QueueController {
         }
     }
 
-    /// Part of every scheduling pass.
-    func startSeeds() {
-        guard torrents != nil else { return }
-        let downloading = jobs.values.count { $0.status == .running && $0.kind == .torrent }
-        var free = max(0, min(TorrentLimits.seeds, TorrentLimits.total - downloading) - seeds.count)
-        for job in orderedJobs() where seeds[job.id] == nil {
-            guard wantsSeeding(job), !seedHolds.contains(job.id), blockReason(for: job, startedByOwner: false) == nil else {
-                if job.status == .completed, activities[job.id]?.torrent != nil { setActivity(job.id, JobActivity()) }
-                continue
-            }
-            guard free > 0 else {
-                setActivity(job.id, JobActivity(torrent: TorrentActivity(phase: .seeding, isQueuedForSeeding: true)))
-                continue
-            }
-            free -= 1
-            startSeed(job.id, checkOnly: false)
-        }
-    }
-
-    private func startSeed(_ id: Job.ID, checkOnly: Bool) {
+    func startSeed(_ id: Job.ID, checkOnly: Bool) {
         let seed = Seed(id: id, isCheckOnly: checkOnly, previous: teardowns.removeValue(forKey: id))
         seeds[id] = seed
         let uploaded = jobs[id]?.torrent?.uploadedBytes ?? 0
@@ -551,7 +552,7 @@ extension QueueController {
             switch event {
             case .metadata(let state):
                 if seed.isCheckOnly {
-                    if state.seeding == .stopped(.filesMissing) { change(id) { $0.torrent?.seeding = state.seeding } }
+                    if [.stopped(.filesMissing), .stopped(.damaged)].contains(state.seeding) { change(id) { $0.torrent?.seeding = state.seeding } }
                 } else {
                     takeTorrentState(state, for: id)
                 }
@@ -575,6 +576,7 @@ extension QueueController {
         setActivity(id, JobActivity())
         summaryChanged()
         reschedule()
+        if jobs[id]?.torrent?.seeding == .stopped(.damaged) { repair(id) }
     }
 
     /// nil when the job was not seeding.
@@ -597,7 +599,7 @@ extension QueueController {
     public func recheck(_ ids: [Job.ID]) async {
         guard !isShutDown, let torrents else { return }
         for id in ids {
-            guard let job = jobs[id], job.torrent != nil else { continue }
+            guard let job = jobs[id], job.torrent != nil, fileWork[id] == nil else { continue }
             await teardowns[id]?.value
             await torrents.recheck(id)
             guard jobs[id]?.status == .completed, seeds[id] == nil, !isShutDown else { continue }
@@ -623,7 +625,8 @@ extension QueueController {
         var otherRate = 0.0
         var hasTorrents = false
         var hasOthers = false
-        for job in jobs.values where job.status == .running {
+        // What is exempt from the limit takes no part of it.
+        for job in jobs.values where job.status == .running && job.torrent?.options.ignoresGlobalLimits != true {
             let rate = latestProgress[job.id]?.bytesPerSecond ?? 0
             if job.kind == .torrent, job.torrent != nil {
                 hasTorrents = true

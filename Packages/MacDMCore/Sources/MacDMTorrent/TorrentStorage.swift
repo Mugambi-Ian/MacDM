@@ -35,9 +35,10 @@ actor TorrentStorage: QueueActor {
 
     private static let maximumOpenFiles = 64
     private static let cacheChunk = 256 * 1024
-    private static let maximumCachedChunks = 64
+    static let maximumCachedChunks = 64
 
     private let geometry: PieceGeometry
+    private let preallocation: TorrentPreallocation
     private(set) var layout: FileLayout
     /// False once complete: nothing is created or written then.
     private var isWritable: Bool
@@ -48,8 +49,9 @@ actor TorrentStorage: QueueActor {
     /// and verified data does not change, so entries need no invalidation while a layout lasts.
     private var cache: [Int64: (data: Data, use: Int)] = [:]
 
-    init(geometry: PieceGeometry, layout: FileLayout, isWritable: Bool) {
+    init(geometry: PieceGeometry, layout: FileLayout, isWritable: Bool, preallocation: TorrentPreallocation = .sparse) {
         self.geometry = geometry
+        self.preallocation = preallocation
         self.layout = layout
         self.isWritable = isWritable
     }
@@ -59,18 +61,25 @@ actor TorrentStorage: QueueActor {
     /// Opens the destination folder and puts files where the selection wants them. Returns which
     /// files are on disk at full length.
     func prepare() throws(StorageError) -> [Bool] {
-        let descriptor = open(layout.directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard descriptor >= 0 else { throw StorageError(code: errno, path: "") }
-        directory = OpenFile(descriptor: descriptor, isWritable: false)
-
+        try openDirectory()
         if isWritable, !layout.isSingleFile { _ = try folder([layout.root], create: true) }
         for index in layout.locations.indices {
             if layout.locations[index] == .pad {
                 // An unwanted file that was finished before it was deselected stays where it is.
-                if try size(of: [layout.root] + layout.paths[index]) != nil { layout.locations[index] = .payload }
+                if try size(of: [layout.root] + layout.paths[index]) != nil {
+                    layout.locations[index] = .payload
+                    layout.suffixed.remove(index)
+                }
             } else if isWritable {
                 try place(index)
+            } else if let former = layout.former[index], let now = layout.components(index), try size(of: now) == nil,
+                      try size(of: [layout.root] + former) != nil {
+                // The rename that was recorded was never carried out.
+                layout.paths[index] = former
             }
+        }
+        if isWritable, preallocation == .full {
+            for index in layout.locations.indices where layout.locations[index] == .payload && geometry.files[index].length > 0 { _ = try file(index, create: true) }
         }
         var present: [Bool] = []
         present.reserveCapacity(layout.locations.count)
@@ -82,6 +91,31 @@ actor TorrentStorage: QueueActor {
             present.append(try size(of: components) == geometry.files[index].length)
         }
         return present
+    }
+
+    private func openDirectory() throws(StorageError) {
+        let descriptor = open(layout.directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw StorageError(code: errno, path: "") }
+        directory = OpenFile(descriptor: descriptor, isWritable: false)
+    }
+
+    /// Which files are at one of their places with their full length. Creates and moves nothing.
+    func survey() throws(StorageError) -> [Bool] {
+        try openDirectory()
+        var present: [Bool] = []
+        for index in layout.locations.indices {
+            var isThere = layout.locations[index] == .virtual
+            for place in layout.places(index) where !isThere { isThere = try size(of: place) == geometry.files[index].length }
+            present.append(isThere)
+        }
+        return present
+    }
+
+    /// Whether the partial or final file or folder itself is there.
+    func hasRoot() -> Bool {
+        guard (try? openDirectory()) != nil, let directory else { return false }
+        var information = stat()
+        return fstatat(directory.descriptor, layout.root, &information, AT_SYMLINK_NOFOLLOW) == 0
     }
 
     /// Bytes free for this owner, or nil if the volume does not say.
@@ -107,16 +141,96 @@ actor TorrentStorage: QueueActor {
 
     /// Moves a file that lies at the other of its two places to where the layout wants it.
     private func place(_ index: Int) throws(StorageError) {
-        guard !layout.isSingleFile, layout.locations[index] != .virtual, let target = layout.components(index) else { return }
-        let wantsPad = layout.locations[index] == .pad
-        var other = layout
-        other.locations[index] = wantsPad ? .payload : .pad
-        guard let source = other.components(index), try size(of: source) != nil, try size(of: target) == nil else { return }
+        guard !layout.isSingleFile, let target = layout.components(index), try size(of: target) == nil else { return }
+        var found: [String]?
+        for place in layout.places(index) where found == nil && place != target {
+            if try size(of: place) != nil { found = place }
+        }
+        guard let source = found else { return }
         let from = try folder(Array(source.dropLast()), create: false)
         let to = try folder(Array(target.dropLast()), create: true)
-        guard renameatx_np(from.descriptor, source[source.count - 1], to.descriptor, target[target.count - 1], UInt32(RENAME_EXCL)) == 0
+        guard Self.renameExclusively(from.descriptor, source[source.count - 1], to.descriptor, target[target.count - 1])
         else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
     }
+
+    /// The file is complete: it gets its real name.
+    func dropSuffix(_ index: Int) throws(StorageError) {
+        guard isWritable, directory != nil, layout.suffixed.remove(index) != nil else { return }
+        try place(index)
+    }
+
+    /// Never replaces anything. Volumes that cannot promise that in one step (exFAT) are asked first.
+    static func renameExclusively(_ from: Int32, _ old: String, _ to: Int32, _ new: String) -> Bool {
+        if renameatx_np(from, old, to, new, UInt32(RENAME_EXCL)) == 0 { return true }
+        guard errno == ENOTSUP || errno == EINVAL else { return false }
+        var information = stat()
+        if fstatat(to, new, &information, AT_SYMLINK_NOFOLLOW) == 0 {
+            errno = EEXIST
+            return false
+        }
+        return renameat(from, old, to, new) == 0
+    }
+
+    // MARK: Moving
+
+    /// One rename of the whole torrent. Nothing is read or written here meanwhile, and files that are
+    /// open stay open.
+    func relocate(_ mover: TorrentMover) throws(StorageError) {
+        for (index, file) in files where file.isDirty { try sync(file, index) }
+        try mover.transferNow()
+        try adopt(mover.target)
+    }
+
+    func undo(_ mover: TorrentMover) throws(StorageError) {
+        try mover.undoNow()
+        try adopt(mover.source)
+    }
+
+    /// The files are there as well, or only there.
+    func adopt(_ target: FileLayout) throws(StorageError) {
+        files = [:]
+        layout.directory = target.directory
+        layout.root = target.root
+        try openDirectory()
+    }
+
+    /// For a storage that was not prepared.
+    func openForRenaming() throws(StorageError) { if directory == nil { try openDirectory() } }
+
+    /// Changes the last part of the path of a file. The caller has made sure that the name is free
+    /// within the torrent; one that is taken on disk is an error, and nothing has changed then.
+    func rename(_ index: Int, to path: [String]) throws(StorageError) {
+        let before = layout
+        guard let source = layout.components(index) else { return }
+        layout.paths[index] = path
+        layout.former[index] = nil
+        guard let target = layout.components(index), target != source, try existsAt(source) else { return }
+        do throws(StorageError) {
+            let folder = try folder(Array(source.dropLast()), create: false)
+            guard Self.renameExclusively(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1])
+                || Self.isSameName(source, target) && renameat(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1]) == 0
+            else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
+        } catch {
+            layout = before
+            throw error
+        }
+    }
+
+    func hasFile(_ components: [String]) throws(StorageError) -> Bool { try size(of: components) != nil }
+
+    /// For a torrent that is not active: the file is at `place`, which can also be among the pads.
+    func rename(_ index: Int, from place: [String], to path: [String]) throws(StorageError) {
+        if place.count > 1, place[1] == FileLayout.padDirectory, place != [layout.root] + layout.paths[index] { return }
+        let isSuffixed = place == FileLayout.suffixed([layout.root] + layout.paths[index])
+        if isSuffixed { layout.suffixed.insert(index) } else { layout.suffixed.remove(index) }
+        layout.locations[index] = .payload
+        try rename(index, to: path)
+    }
+
+    /// Only upper and lower case differ, so the file in the way is the file itself.
+    static func isSameName(_ a: [String], _ b: [String]) -> Bool { a != b && FileLayout.key(a) == FileLayout.key(b) }
+
+    private func existsAt(_ components: [String]) throws(StorageError) -> Bool { try size(of: components) != nil }
 
     /// nil when there is nothing at the path. Anything but a regular file is an error.
     private func size(of components: [String]) throws(StorageError) -> Int64? {
@@ -169,6 +283,7 @@ actor TorrentStorage: QueueActor {
         guard fstat(descriptor, &information) == 0 else { throw StorageError(code: errno, path: path) }
         guard information.st_mode & S_IFMT == S_IFREG else { throw StorageError(code: EFTYPE, path: path) }
         let length = geometry.files[index].length
+        if create, preallocation == .full, information.st_blocks == 0, layout.locations[index] == .payload { try reserve(descriptor, length, path) }
         if create, Int64(information.st_size) != length, ftruncate(descriptor, length) != 0 {
             throw StorageError(code: errno, path: path)
         }
@@ -181,9 +296,21 @@ actor TorrentStorage: QueueActor {
         return opened
     }
 
+    /// Takes the space now. A volume that cannot do that gets a sparse file.
+    private func reserve(_ descriptor: Int32, _ length: Int64, _ path: String) throws(StorageError) {
+        guard length > 0 else { return }
+        var request = fstore_t(fst_flags: UInt32(F_ALLOCATEALL), fst_posmode: F_PEOFPOSMODE, fst_offset: 0, fst_length: length, fst_bytesalloc: 0)
+        guard fcntl(descriptor, F_PREALLOCATE, &request) == -1, errno == ENOSPC || errno == EDQUOT else { return }
+        throw StorageError(code: errno, path: path)
+    }
+
     // MARK: Reading and writing
 
     /// Writes one verified piece, with one `pwrite` for each file it touches.
+    /// `pwrite` calls so far.
+    private(set) var writeCalls = 0
+    var cachedChunks: Int { cache.count }
+
     func write(_ data: Data, piece: Int) throws(StorageError) {
         guard isWritable, geometry.isValid(piece), data.count == geometry.size(of: piece) else { throw StorageError(code: EINVAL, path: "") }
         var position = data.startIndex
@@ -194,6 +321,7 @@ actor TorrentStorage: QueueActor {
             file.isDirty = true
             var done = 0
             while done < span.length {
+                writeCalls += 1
                 let written = part.withUnsafeBytes { buffer in
                     pwrite(file.descriptor, buffer.baseAddress! + done, buffer.count - done, off_t(span.fileOffset) + off_t(done))
                 }
@@ -285,12 +413,15 @@ actor TorrentStorage: QueueActor {
     /// Creates empty files, deletes the pads, marks each file as downloaded, and renames the root.
     /// An existing file is never replaced: the name gets a number. Returns the final path.
     func finish(name: String, magnet: String) throws(StorageError) -> String {
+        // The owner's own files, which were complete from the start.
+        if !isWritable, layout.root == name { return layout.rootPath }
         for (index, file) in geometry.files.enumerated() where layout.locations[index] == .payload && file.length == 0 {
             _ = try self.file(index, create: true)
         }
         try sync()
         files = [:]
         cache = [:]
+        for index in layout.suffixed.sorted() { try dropSuffix(index) }
         if !layout.isSingleFile { try removePads() }
         for index in layout.locations.indices where layout.locations[index] == .payload {
             // Kept but unwanted files that are not there are fine.
@@ -301,7 +432,7 @@ actor TorrentStorage: QueueActor {
         guard let directory else { throw StorageError(code: EBADF, path: "") }
         var final = name
         var attempt = 0
-        while renameatx_np(directory.descriptor, layout.root, directory.descriptor, final, UInt32(RENAME_EXCL)) != 0 {
+        while layout.root != final, !Self.renameExclusively(directory.descriptor, layout.root, directory.descriptor, final) {
             attempt += 1
             guard errno == EEXIST, attempt < 1_000 else { throw StorageError(code: errno, path: final) }
             final = FileName.deduplicated(name, in: URL(filePath: layout.directory, directoryHint: .isDirectory))
@@ -376,8 +507,10 @@ actor TorrentStorage: QueueActor {
         var folders: Set<[String]> = [[layout.root]]
         for index in layout.locations.indices where layout.locations[index] != .virtual {
             let components = [layout.root] + layout.paths[index]
-            guard let parent = try? folder(Array(components.dropLast()), create: false) else { continue }
-            unlinkat(parent.descriptor, components[components.count - 1], 0)
+            for place in layout.places(index) {
+                guard let parent = try? folder(Array(place.dropLast()), create: false) else { continue }
+                unlinkat(parent.descriptor, place[place.count - 1], 0)
+            }
             for depth in 1..<components.count { folders.insert(Array(components[..<depth])) }
         }
         for components in folders.sorted(by: { $0.count > $1.count }) {

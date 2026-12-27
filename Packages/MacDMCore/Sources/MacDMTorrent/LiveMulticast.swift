@@ -6,12 +6,16 @@ actor LiveMulticast: QueueActor, MulticastChannel {
     nonisolated let queue = DispatchSerialQueue(label: "local.macdm.torrent.multicast")
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
+    private let policy: NetworkPolicy
     private var sockets: [DHTFamily: (descriptor: Int32, source: any DispatchSourceRead)] = [:]
     private var networks: [LocalSubnet] = []
     private var receive: (@Sendable (Data, PeerAddress) -> Void)?
 
     /// nil where only this Mac may be reached: a multicast packet always leaves it.
-    init?(policy: NetworkPolicy) { if policy.loopbackOnly { return nil } }
+    init?(policy: NetworkPolicy) {
+        guard !policy.loopbackOnly else { return nil }
+        self.policy = policy
+    }
 
     nonisolated func open(_ receive: @escaping @Sendable (Data, PeerAddress) -> Void) { post { $0.opened(receive) } }
     nonisolated func close() { post { $0.closed() } }
@@ -35,7 +39,8 @@ actor LiveMulticast: QueueActor, MulticastChannel {
     /// Without this family only its half is missing, so failures are not reported.
     private func join(_ family: DHTFamily) {
         let interfaces = interfaces(family)
-        guard !interfaces.isEmpty else { return }
+        guard !interfaces.isEmpty, policy.allowsDatagrams() else { return }
+        policy.observe(.datagramSocket)
         let descriptor = socket(family == .ipv4 ? AF_INET : AF_INET6, SOCK_DGRAM, 0)
         guard descriptor >= 0 else { return }
         var isOpen = false
@@ -93,7 +98,8 @@ actor LiveMulticast: QueueActor, MulticastChannel {
     }
 
     private func sendNow(_ packet: Data, _ family: DHTFamily) {
-        guard let descriptor = sockets[family]?.descriptor else { return }
+        guard policy.allowsDatagrams(), let descriptor = sockets[family]?.descriptor else { return }
+        policy.observe(.datagram)
         let group = LocalAnnouncement.group(family)
         for index in interfaces(family) {
             switch family {

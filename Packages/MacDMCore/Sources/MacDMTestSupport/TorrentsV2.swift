@@ -145,6 +145,19 @@ public struct TestMerkleTree: Sendable {
     }
 }
 
+/// Runs `Tools/bep3/bep3.py`.
+public struct Version1Reference: Decodable, Sendable {
+    /// Hex.
+    public var info: String
+    public var v1: String
+
+    public static func build(_ path: URL, pieceLength: Int, isPrivate: Bool = false, source: String? = nil) async throws -> Version1Reference {
+        let data = try await Version2Reference.runPython("bep3", ["--piece-length", String(pieceLength)] + (isPrivate ? ["--private"] : [])
+            + (source.map { ["--source", $0] } ?? []) + [path.path(percentEncoded: false)])
+        return try JSONDecoder().decode(Version1Reference.self, from: data)
+    }
+}
+
 /// Runs `Tools/bep52/bep52.py build`.
 public struct Version2Reference: Decodable, Sendable {
     public struct File: Decodable, Sendable {
@@ -172,7 +185,10 @@ public struct Version2Reference: Decodable, Sendable {
         try JSONDecoder().decode([String].self, from: try await run(["tree", "--leaves", sizes.map(String.init).joined(separator: ",")]))
     }
 
-    private static func run(_ arguments: [String]) async throws -> Data {
+    private static func run(_ arguments: [String]) async throws -> Data { try await runPython("bep52", arguments) }
+
+    /// The tool of this name in `Tools`.
+    static func runPython(_ tool: String, _ arguments: [String]) async throws -> Data {
         let folder = try TemporaryDirectory()
         let output = folder.url.appending(path: "out")
         try Data().write(to: output)
@@ -180,7 +196,7 @@ public struct Version2Reference: Decodable, Sendable {
         for _ in 0..<5 { root.deleteLastPathComponent() }
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/python3")
-        process.arguments = [root.appending(path: "Tools/bep52/bep52.py").path(percentEncoded: false)] + arguments
+        process.arguments = [root.appending(path: "Tools/\(tool)/\(tool).py").path(percentEncoded: false)] + arguments
         process.standardOutput = try FileHandle(forWritingTo: output)
         let status: Int32 = try await withCheckedThrowingContinuation { continuation in
             process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }

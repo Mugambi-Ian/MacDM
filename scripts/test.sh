@@ -31,6 +31,8 @@ print "== BitTorrent tracker"
 python3 Tools/bttracker/test_tracker.py
 print "== Stream encryption reference"
 python3 Tools/mse/test_mse.py
+print "== Version 1 torrent reference"
+python3 Tools/bep3/test_bep3.py
 print "== Version 2 torrent reference"
 python3 Tools/bep52/test_bep52.py
 print "== uTP reference"

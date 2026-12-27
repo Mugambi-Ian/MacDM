@@ -31,7 +31,8 @@ struct FastState {
 extension TorrentSession {
     /// The first message of a connection: what we have.
     func sendPieces(to peer: Peer) {
-        let verified = content?.picker.verified
+        // While each piece is shown to one peer at a time, the first one follows as `have`.
+        let verified = superSeeder == nil ? content?.picker.verified : nil
         guard peer.fast != nil else {
             if let verified, verified.setCount > 0 { send(.bitfield(verified.data), to: peer) }
             return
@@ -112,7 +113,7 @@ extension TorrentSession {
     /// Tells a peer that has next to nothing which pieces it may have while choked. `new`: we have
     /// just got this one.
     func grantFastPieces(to peer: Peer, new: Int? = nil) {
-        guard var fast = peer.fast, let content, let have = peer.have, have.setCount < AllowedFast.count, let hash = peer.swarm else { return }
+        guard superSeeder == nil, var fast = peer.fast, let content, let have = peer.have, have.setCount < AllowedFast.count, let hash = peer.swarm else { return }
         let entitled = fast.entitled ?? AllowedFast.pieces(for: peer.stream.remote, infoHash: hash, pieceCount: content.geometry.pieceCount)
         fast.entitled = entitled
         for piece in entitled where new == nil || piece == new {

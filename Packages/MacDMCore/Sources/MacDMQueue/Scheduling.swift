@@ -57,7 +57,7 @@ extension QueueController {
         }
 
         // Steps 2 and 3: block, and release what is no longer blocked.
-        for job in orderedJobs() where job.status == .queued || job.status == .waiting {
+        for job in orderedJobs() where (job.status == .queued || job.status == .waiting) && fileWork[job.id] == nil {
             let reason = holdReason(job.id) ?? blockReason(for: job, startedByOwner: startedNow.contains(job.id))
             if let reason {
                 if job.status == .queued { setStatus(job.id, .waiting) }
@@ -69,13 +69,14 @@ extension QueueController {
 
         // Steps 4 to 7: fill the free slots. There is no pre-emption.
         var occupied = jobs.values.count { $0.status == .running && $0.kind != .torrent && !startedNow.contains($0.id) }
-        var torrentsRunning = jobs.values.count { $0.status == .running && $0.kind == .torrent && !startedNow.contains($0.id) }
+        var torrentsRunning = activeTorrentDownloads
+        let torrentLimits = TorrentLimits(settings)
         var starting: [Job.ID] = []
-        for job in orderedJobs() where job.status == .queued {
+        for job in orderedJobs() where job.status == .queued && fileWork[job.id] == nil {
             if job.kind == .torrent {
                 // Torrents wait long for peers, so they have limits of their own (spec/13 section 20.11).
-                if !startedNow.contains(job.id) {
-                    guard torrentsRunning < TorrentLimits.downloads else { continue }
+                if !isForced(job) {
+                    guard torrentsRunning < min(torrentLimits.downloads, torrentLimits.total) else { continue }
                     torrentsRunning += 1
                 }
             } else if !startedNow.contains(job.id) {
@@ -91,6 +92,7 @@ extension QueueController {
         // All are `running` before any is launched, so each sees the final connection share.
         for id in starting { launch(id) }
         startSeeds()
+        trackSlowTorrents()
         applyEngineSettings()
         armTimers()
         updatePower()

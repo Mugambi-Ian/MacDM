@@ -57,7 +57,7 @@ extension TorrentSession {
         }
         for address in addresses where known.count < maximum {
             if let swarm, known[address] != nil, known[address]?.swarm == nil { known[address]?.swarm = swarm }
-            guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !banned.contains(address.banKey) else { continue }
+            guard address.port != 0, known[address] == nil, !selfAddresses.contains(address), !services.bans.contains(address.banKey) else { continue }
             known[address] = KnownPeer(origin: origin, swarm: swarm)
         }
     }
@@ -65,7 +65,7 @@ extension TorrentSession {
     func connectMore(_ now: Duration) {
         guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers else { return }
         let ready = known.filter { address, peer in
-            peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !banned.contains(address.banKey)
+            peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !services.bans.contains(address.banKey)
         }
         for address in order(ready) {
             guard peers.count < limits.maximumPeers, services.budget.beginOutgoing() else { return }
@@ -102,7 +102,7 @@ extension TorrentSession {
     /// Called through `ExtensionHost`: both sides of a hole punch call each other at the same moment.
     /// False when that is not possible or there is a connection already.
     func punch(to address: PeerAddress) -> Bool {
-        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, !selfAddresses.contains(address), !banned.contains(address.banKey),
+        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, !selfAddresses.contains(address), !services.bans.contains(address.banKey),
               known[address]?.connection == nil, !peers.values.contains(where: { $0.stream.remote == address || $0.listenAddress == address })
         else { return false }
         addPeers([address], .exchange)
@@ -140,7 +140,7 @@ extension TorrentSession {
 
     /// An incoming connection whose handshake names this torrent.
     func adopt(_ stream: any ByteStream, _ handshake: PeerHandshake) {
-        guard isNetworking, peers.count < limits.maximumPeers, !banned.contains(stream.remote.banKey), services.budget.beginIncoming()
+        guard isNetworking, peers.count < limits.maximumPeers, !services.bans.contains(stream.remote.banKey), services.budget.beginIncoming()
         else { return stream.close() }
         let peer = addPeer(stream, isIncoming: true)
         let swarm = answeredSwarm(handshake)
@@ -182,6 +182,7 @@ extension TorrentSession {
         }
         // Before the first block: a peer whose data contradicts the hashes is soon gone.
         maintainHashes(now)
+        showNextPiece(to: peer)
         read(peer)
     }
 
@@ -230,6 +231,7 @@ extension TorrentSession {
         peer.stream.close()
         if let have = peer.have { content?.picker.removeSource(peer.id, have) }
         hashPeerGone(peer.id)
+        superSeedingPeerLeft(peer)
         if peer.handshake != nil, let host { for handler in handlers { handler.peerGone(peer.id, host) } }
 
         for address in Set([peer.stream.remote, peer.listenAddress].compactMap { $0 }) where known[address]?.connection == peer.id {
@@ -265,9 +267,27 @@ extension TorrentSession {
         let key = source.address.banKey
         strikes[key, default: 0] += 1
         guard strikes[key, default: 0] >= Self.maximumStrikes else { return }
-        banned.insert(key)
+        services.bans.insert(key)
         for peer in Array(peers.values) where peer.identity.address == key || peer.stream.remote.banKey == key { disconnect(peer, .banned) }
         for address in known.keys where address.banKey == key { known[address] = nil }
+    }
+
+    /// The owner lets it in again.
+    func forgive(_ key: PeerAddress) { strikes[key] = nil }
+
+    /// The blocklist has changed.
+    func dropPeers(unless isAllowed: (PeerAddress) -> Bool) {
+        for peer in Array(peers.values) where !isAllowed(peer.stream.remote) { disconnect(peer, .useless) }
+        for address in Array(known.keys) where !isAllowed(address) { known[address] = nil }
+    }
+
+    /// Everything goes another way from now on, and the trackers must hear of us from there.
+    func proxyChanged() {
+        guard isNetworking else { return }
+        disconnectAll()
+        changeIdentity()
+        for address in known.keys { known[address]?.nextAttempt = .zero }
+        reannounce()
     }
 
     func strike(_ source: BlockSource) {
@@ -416,6 +436,7 @@ extension TorrentSession {
         guard peer.have?[piece] == false else { return true }
         peer.have?[piece] = true
         if let have = peer.have { self.content?.picker.sourceGained(piece, have) }
+        peerGained(piece, peer)
         haveChanged(peer)
         if !peer.amInterested, !content.isFinished, content.picker.isNeeded(piece) { setInterested(true, peer) }
         return true
@@ -439,6 +460,7 @@ extension TorrentSession {
         guard let have = peer.have else { return }
         content?.picker.addSource(have)
         grantFastPieces(to: peer)
+        peerBegan(peer)
         haveChanged(peer)
         updateInterest(peer)
     }
@@ -446,7 +468,10 @@ extension TorrentSession {
     private func haveChanged(_ peer: Peer) {
         guard peer.wantsNothing else { return }
         if let address = peer.listenAddress { known[address]?.isSeed = true }
-        if phase == .seeding { disconnect(peer, .useless) }
+        if phase == .seeding {
+            if peer.isSeed { seedAppeared() }
+            disconnect(peer, .useless)
+        }
     }
 
     func updateInterest(_ peer: Peer) {
@@ -462,13 +487,23 @@ extension TorrentSession {
 
     // MARK: Downloading
 
+    /// Lets the picker start pieces as far as all torrents together have room for them.
+    func withinWriteCache(_ pick: (inout PiecePicker) -> [BlockRequest]?) -> [BlockRequest]? {
+        guard content != nil else { return nil }
+        return services.writeCache.take(job.id) { limit in
+            content?.picker.cacheLimit = limit
+            return (content?.picker.run(pick) ?? nil, content?.picker.bufferedBytes ?? 0)
+        }
+    }
+
     func requestMore(_ peer: Peer) {
         guard phase == .downloading, peer.isReady, peer.amInterested, let have = requestable(of: peer) else { return }
         // About one second of data on its way.
         let target = peer.isSnubbed ? 1 : max(Peer.initialPipeline, Int(min(peer.download.bytesPerSecond, 1e9)) / PieceGeometry.blockSize + Peer.initialPipeline)
         peer.pipeline = min(target, Peer.maximumPipeline, peer.handshake?.requestQueue ?? Peer.maximumPipeline)
         let count = peer.pipeline - peer.requests.count
-        guard count > 0, let blocks = content?.picker.pick(for: peer.id, have: have, count: count, preferring: peer.fast?.suggested ?? []) else { return }
+        guard count > 0 else { return }
+        let blocks = withinWriteCache { $0.pick(for: peer.id, have: have, count: count, preferring: peer.fast?.suggested ?? []) } ?? []
         for block in blocks {
             peer.requests[block] = now
             peer.dropped.remove(block)
@@ -487,6 +522,7 @@ extension TorrentSession {
         peer.download.add(data.count)
         peer.downloaded += Int64(data.count)
         downloadMeter.add(data.count)
+        services.statistics.downloaded(data.count)
         sessionDownloaded += Int64(data.count)
         accept(block, data, from: peer.id)
         return true
@@ -559,6 +595,7 @@ extension TorrentSession {
             let guilty = Set(accused.filter { $0.block < digests.count && $0.digest != digests[$0.block] }.map(\.source))
             for source in guilty { strike(source) }
         }
+        nameCompletedFiles(piece)
         for peer in peers.values where peer.isReady {
             send(.have(piece), to: peer)
             grantFastPieces(to: peer, new: piece)
@@ -605,9 +642,13 @@ extension TorrentSession {
 
     private func receivedRequest(_ block: BlockRequest, from peer: Peer) -> Bool {
         guard let content, content.geometry.containsServable(block), block.length <= Self.largestServedBlock else { return false }
-        let isServable = content.picker.verified[block.piece] && peer.uploads.count < Self.maximumUploadQueue
+        // Pieces it was not told of while we are super-seeding: there is no harm in asking.
+        let isShown = superSeeder?.mayRequest(block.piece, peer.id) != false
+        // Once complete, pieces shared with files that were left out are gone, but it may have been told of them.
+        let isGone = content.isFinished && !content.picker.verified[block.piece]
+        let isServable = isShown && content.picker.verified[block.piece] && peer.uploads.count < Self.maximumUploadQueue
         // Choking, or something only a peer with the fast extension may ask for.
-        guard isServable || peer.amChoking || peer.fast != nil else { return false }
+        guard isServable || peer.amChoking || peer.fast != nil || !isShown || isGone else { return false }
         guard !peer.uploads.contains(block) else { return true }
         guard isServable, !peer.amChoking || spendGrant(block, of: peer) else {
             // Normal for a moment after a choke; a flood is not.
@@ -661,6 +702,7 @@ extension TorrentSession {
         peer.upload.add(data.count)
         peer.uploaded += Int64(data.count)
         uploadMeter.add(data.count)
+        services.statistics.uploaded(data.count)
         uploaded += Int64(data.count)
         sessionUploaded += Int64(data.count)
         peer.stream.write(frame) { [weak self] isOpen in
@@ -702,7 +744,7 @@ extension TorrentSession {
         if peer.isIncoming, peer.listenAddress == nil, let port = handshake.port, let address = PeerAddress(ip: peer.stream.remote.ip, port: port) {
             peer.listenAddress = address
             identities[peer.id] = peer.identity
-            if banned.contains(address.banKey) {
+            if services.bans.contains(address.banKey) {
                 disconnect(peer, .banned)
                 return true
             }

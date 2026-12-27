@@ -263,7 +263,7 @@ final class AddForm {
     }
 
     /// Reads the torrent, and asks peers about a magnet link. Never blocks adding.
-    func runTorrent(_ queue: any QueueFacade, existing: (_ infoHash: String) -> Job.ID?) async {
+    func runTorrent(_ queue: any QueueFacade, existing: (TorrentState) -> Job.ID?) async {
         guard let look = torrentLook else { return torrent.reset() }
         let given = captured[look.url]
         await torrent.run(look, JobDraft(url: look.url, origin: origin, kind: given?.kind, mimeType: given?.mimeType,

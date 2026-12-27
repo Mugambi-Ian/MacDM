@@ -72,7 +72,11 @@ struct CoreStack: Sendable {
             paths: paths, settings: { snapshot.value }, network: torrentAccess.policy, configureSession: trackerSession)
         // An engine of its own that is never given speed limits: the torrent client counts these bytes
         // against its own, and limiting them twice would halve them.
-        torrentEnvironment.webSeeds = EngineWebSeeds(engine: DownloadEngine(environment: engineEnvironment))
+        // It follows the proxy as torrents do, and fetches the blocklist too.
+        let torrentEngine = DownloadEngine(environment: engineEnvironment.forTorrents { snapshot.value })
+        torrentEnvironment.webSeeds = EngineWebSeeds(engine: torrentEngine)
+        torrentEnvironment.fetchBlocklist = { try await EngineBlocklists(engine: torrentEngine).fetch($0, limit: $1) }
+        torrentEnvironment.proxyPassword = { try? secrets.get(.proxyPassword) }
         torrents = TorrentClient(environment: torrentEnvironment)
         torrentFiles = FileTorrentStore(paths: paths)
         post = PostProcessor(environment: PostEnvironment(
@@ -82,7 +86,7 @@ struct CoreStack: Sendable {
             engine: engine, media: UnavailableMedia(),
             post: TorrentPostProcessor(base: post, settings: { snapshot.value }, system: actions), jobs: jobs, resume: resume, secrets: secrets,
             settings: settings, system: conditions, clock: time.clock, now: time.now, calendar: time.calendar,
-            torrents: torrents, torrentFiles: torrentFiles)
+            torrents: torrents, torrentFiles: torrentFiles, trash: { [actions] in try await actions.moveToTrash($0) })
         list.set(controller)
         feeds = FeedController(environment: FeedEnvironment(
             paths: paths, settings: settings, queue: controller, system: feedConditions ?? conditions,

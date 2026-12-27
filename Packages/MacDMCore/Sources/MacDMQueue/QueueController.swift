@@ -61,10 +61,16 @@ public actor QueueController: DraftAccepting, JobInserting {
 
     /// Completed torrents that are seeding now.
     var seeds: [Job.ID: Seed] = [:]
+    var slowTorrents = SlowTorrents()
+    var slowTimer: (date: Date, task: Task<Void, Never>)?
     /// Seeding that ended by itself: not tried again until something changes.
     var seedHolds: Set<Job.ID> = []
+    /// Torrents whose files are being moved, renamed or deleted. They do not start meanwhile.
+    var fileWork: [Job.ID: FileWork] = [:]
     /// Magnet links that the Add sheet is asking about, by info-hash.
     var previews: [String: Preview] = [:]
+    var watchFolder: (choice: WatchFolderChoice, folder: WatchFolder)?
+    var watchFolderListeners: [UUID: AsyncStream<WatchFolderProblem>.Continuation] = [:]
     /// Metainfo of torrents taken off the list, for undo.
     var removedMetainfo: [(hash: String, data: Data)] = []
     /// The part of the global limit that torrents have.
@@ -86,10 +92,13 @@ public actor QueueController: DraftAccepting, JobInserting {
                 settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>,
                 now: @escaping @Sendable () -> Date = { Date.now },
                 calendar: @escaping @Sendable () -> Calendar = { Calendar.current },
-                torrents: (any TorrentDownloading)? = nil, torrentFiles: (any TorrentFileStoring)? = nil) {
+                torrents: (any TorrentDownloading)? = nil, torrentFiles: (any TorrentFileStoring)? = nil,
+                trash: (@Sendable (URL) async throws -> Void)? = nil) {
+        var environment = QueueEnvironment(now: now, calendar: calendar)
+        environment.trash = trash
         self.init(engine: engine, media: media, post: post, jobs: jobs, resume: resume, secrets: secrets,
                   settings: settings, system: system, clock: clock,
-                  environment: QueueEnvironment(now: now, calendar: calendar), torrents: torrents, torrentFiles: torrentFiles)
+                  environment: environment, torrents: torrents, torrentFiles: torrentFiles)
     }
 
     init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
@@ -167,6 +176,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         removeExpired()
         reschedule()
         summaryChanged()
+        updateWatchFolder()
         await settle()
     }
 
@@ -179,6 +189,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         summaryCooldown?.cancel()
         summaryCooldown = nil
         stopMonitoring()
+        updateWatchFolder()
 
         for (id, run) in runs {
             // A job in `processing` keeps that status: launch recovery queues it again, unless
@@ -187,6 +198,7 @@ public actor QueueController: DraftAccepting, JobInserting {
             stopRun(run, .quit)
         }
         for id in Array(seeds.keys) { stopSeed(id) }
+        await cancelFileWork(Array(fileWork.keys))
         for task in Array(teardowns.values) { await task.value }
         await torrentChain?.value
         await torrents?.shutDown()
@@ -195,6 +207,8 @@ public actor QueueController: DraftAccepting, JobInserting {
         updatePower()
         for continuation in subscribers.values { continuation.finish() }
         subscribers = [:]
+        for listener in watchFolderListeners.values { listener.finish() }
+        watchFolderListeners = [:]
     }
 
     /// Every job, in queue order.
@@ -265,6 +279,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         var stopping: [Task<Void, Never>] = []
         for id in ids {
             guard let job = jobs[id] else { continue }
+            if job.status != .completed, job.torrent?.options.isForced == true { change(id) { $0.torrent?.options.isForced = false } }
             switch job.status {
             case .queued, .waiting:
                 forget(id)
@@ -303,6 +318,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         guard !isShutDown else { return }
         var discarding: [Task<Void, Never>] = []
         var directories: Set<String> = []
+        await cancelFileWork(ids)
         for id in ids {
             guard let job = jobs[id] else { continue }
             directories.insert(job.destinationDirectory)
@@ -345,6 +361,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     public func restart(_ ids: [Job.ID]) async {
         guard !isShutDown else { return }
         var discarding: [Task<Void, Never>] = []
+        await cancelFileWork(ids)
         for id in ids {
             guard let job = jobs[id], job.status != .processing else { continue }
             forget(id)
@@ -406,6 +423,7 @@ public actor QueueController: DraftAccepting, JobInserting {
 
     public func update(_ id: Job.ID, _ edit: JobEdit) async {
         guard !isShutDown else { return }
+        if case .torrentFiles(let files) = edit, jobs[id]?.status == .completed { return await reselect(files, of: id) }
         apply(edit, to: id)
         reschedule()
         await settle()
@@ -453,6 +471,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         settings = loaded
         seedHolds = []
         tellTorrents { await $0.settingsDidChange() }
+        updateWatchFolder()
         refreshSchedule()
         await settle()
     }
@@ -460,7 +479,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     // MARK: - Shared helpers
 
     /// Makes a job eligible again at the owner's request.
-    private func requeue(_ id: Job.ID) {
+    func requeue(_ id: Job.ID) {
         guard let job = jobs[id] else { return }
         switch job.status {
         case .paused, .failed:

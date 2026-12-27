@@ -21,6 +21,7 @@ enum CLICommand {
     case resume(sidecar: String)
     case importPreview(stateFile: String)
     case metaDump(metaFile: String)
+    case createTorrent(CreateOptions)
     case help
 
     static let usage = """
@@ -29,6 +30,9 @@ enum CLICommand {
           macdm-cli resume <sidecar>
           macdm-cli import-preview <state.json>
           macdm-cli meta-dump <file.meta>
+          macdm-cli torrent create <file or folder> [--out file.torrent] [--version 1|2|hybrid] [--piece-length bytes]
+                    [--tracker url[,url]...]... [--web-seed url]... [--private] [--comment text] [--source tag]
+                    [--include-hidden] [--magnet]
         """
 
     var name: String {
@@ -37,6 +41,7 @@ enum CLICommand {
         case .resume: "resume"
         case .importPreview: "import-preview"
         case .metaDump: "meta-dump"
+        case .createTorrent: "torrent create"
         case .help: "help"
         }
     }
@@ -45,6 +50,7 @@ enum CLICommand {
         switch self {
         case .get, .resume, .help: "WP1"
         case .importPreview, .metaDump: "WP3"
+        case .createTorrent: "WP34"
         }
     }
 
@@ -56,6 +62,7 @@ enum CLICommand {
         case "resume": self = .resume(sidecar: try Self.onlyArgument(rest, "a sidecar path"))
         case "import-preview": self = .importPreview(stateFile: try Self.onlyArgument(rest, "a state.json path"))
         case "meta-dump": self = .metaDump(metaFile: try Self.onlyArgument(rest, "a .meta path"))
+        case "torrent": self = .createTorrent(try CreateOptions(rest))
         case "help", "-h", "--help": self = .help
         default: throw UsageError("unknown command \"\(name)\"")
         }

@@ -52,8 +52,9 @@ actor UDPPort: QueueActor {
     /// False when the address is not allowed or the packet could not be sent.
     @discardableResult
     func send(_ packet: Data, to address: PeerAddress) -> Bool {
-        guard policy.allowsPeer(address), let descriptor = sockets.first(where: { !policy.loopbackOnly || $0.isIPv6 == address.isIPv6 })?.descriptor
+        guard policy.allowsDatagrams(), policy.allowsPeer(address), let descriptor = sockets.first(where: { !policy.loopbackOnly || $0.isIPv6 == address.isIPv6 })?.descriptor
         else { return false }
+        policy.observe(.datagram)
         return Self.send(descriptor, packet, to: address, asIPv6: !policy.loopbackOnly || address.isIPv6)
     }
 
@@ -94,6 +95,8 @@ actor UDPPort: QueueActor {
     }
 
     private func openSocket(_ wanted: UInt16, isIPv6: Bool) throws -> UInt16 {
+        guard policy.allowsDatagrams() else { throw POSIXError(.EACCES) }
+        policy.observe(.datagramSocket)
         let family = isIPv6 ? AF_INET6 : AF_INET
         let socket = Darwin.socket(family, SOCK_DGRAM, 0)
         guard socket >= 0 else { throw Self.failure() }

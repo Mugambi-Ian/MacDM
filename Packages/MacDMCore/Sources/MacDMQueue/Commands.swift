@@ -125,8 +125,8 @@ extension QueueController {
             relaunchTorrent(id)
         case .destinationDirectory(let directory):
             // The engine already holds the old folder while the job runs.
-            guard !isSettled, job.status != .running, directory.hasPrefix("/") else { return }
-            // What a torrent has so far cannot follow it yet (spec/13 section 20.12).
+            guard !isSettled, job.status != .running, directory.hasPrefix("/"), fileWork[id] == nil else { return }
+            // What a torrent has so far goes along: `moveTorrent`.
             if job.torrent != nil, job.receivedBytes > 0 { return }
             guard directory != job.destinationDirectory else { return }
             change(id) { $0.destinationDirectory = directory }
@@ -176,6 +176,8 @@ extension QueueController {
             selectFiles(files, of: id)
         case .seedPolicy(let policy):
             setSeedPolicy(policy, of: id)
+        case .torrentOptions(let options):
+            setTorrentOptions(options, of: id)
         }
     }
 

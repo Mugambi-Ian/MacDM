@@ -107,7 +107,7 @@ enum ResultParser {
             // The list does not show where a file is, so a source may not point to the owner's own network.
             return (try? SourceAddress.checkDownload(enclosure.url)) != nil && !enclosure.url.isNearer(than: baseURL)
                 && (type.isEmpty || type.contains("bittorrent") || enclosure.url.path().lowercased().hasSuffix(".torrent"))
-        }.map { TorrentLink(url: $0.url, sourceID: source.id) }
+        }.map { SearchTorrentLink(url: $0.url, sourceID: source.id) }
 
         guard magnet != nil || torrent != nil else { return nil }
 

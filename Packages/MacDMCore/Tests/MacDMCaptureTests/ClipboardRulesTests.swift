@@ -74,6 +74,11 @@ private func found(_ text: String, _ value: MacDMModels.Settings = settings(), e
     #expect(found("here: \(magnet).", value) == [magnet])
     #expect(found("magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", value).count == 1)
     #expect(found("magnet:?xt=urn:btih:short", value).isEmpty)
+    // Version 2 alone, and both. A hybrid is the same link whichever comes first.
+    let long = String(repeating: "0f", count: 32)
+    #expect(found("magnet:?xt=urn:btmh:1220\(long)&dn=a", value).count == 1)
+    #expect(found("magnet:?xt=urn:btmh:1220\(long.dropLast())", value).isEmpty && found("magnet:?xt=urn:btmh:1114\(long)", value).isEmpty)
+    #expect(found("magnet:?xt=urn:btmh:1220\(long)&xt=urn:btih:\(hash) magnet:?xt=urn:btih:\(hash)&xt=urn:btmh:1220\(long)", value).count == 1)
     #expect(found("magnet:?dn=nothing", value).isEmpty)
 }
 

@@ -37,4 +37,6 @@ struct QueueEnvironment: Sendable {
     var calendar: @Sendable () -> Calendar = { Calendar.current }
     var sleep: any SleepPreventing = ProcessActivity()
     var streamingVideo = Features.streamingVideo
+    /// `SystemActions.moveToTrash`. nil: data cannot be deleted.
+    var trash: (@Sendable (URL) async throws -> Void)?
 }

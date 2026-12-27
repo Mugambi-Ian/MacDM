@@ -58,10 +58,13 @@ protocol TrackerAnnouncing: Sendable {
     func announce(_ request: AnnounceRequest, to address: String) async throws -> AnnounceResponse
     /// `address` is where it takes announces. Throws the same.
     func scrape(_ hashes: [Digest20], at address: String) async throws -> ScrapeResponse
+    /// Ends what is going on; the client is not used again.
+    func cancel()
 }
 
 extension TrackerAnnouncing {
     func scrape(_ hashes: [Digest20], at address: String) async throws -> ScrapeResponse { throw TrackerError("The tracker tells no numbers.") }
+    func cancel() {}
 }
 
 /// Picks HTTP or UDP by scheme, and asks the network policy first.
@@ -70,11 +73,14 @@ struct TrackerClient: TrackerAnnouncing {
     let udp: UDPTracker
     let policy: NetworkPolicy
 
-    init(session configuration: @Sendable (URLSessionConfiguration) -> Void, policy: NetworkPolicy, time: TimeSource, userAgent: String) {
-        http = HTTPTracker(configure: configuration, policy: policy, userAgent: userAgent)
-        udp = UDPTracker(time: time, loopbackOnly: policy.loopbackOnly)
+    init(session configuration: @Sendable (URLSessionConfiguration) -> Void, policy: NetworkPolicy, time: TimeSource, userAgent: String,
+         proxy: TorrentProxy = .none) {
+        http = HTTPTracker(configure: configuration, policy: policy, userAgent: userAgent, proxy: proxy)
+        udp = UDPTracker(time: time, policy: policy)
         self.policy = policy
     }
+
+    func cancel() { http.cancel() }
 
     private enum Target { case http, udp(host: String, port: UInt16) }
 
@@ -114,8 +120,9 @@ final class HTTPTracker: Sendable {
     static let responseLimit = 1024 * 1024
 
     private let session: URLSession
+    private let proxy: TorrentProxy
 
-    init(configure: @Sendable (URLSessionConfiguration) -> Void, policy: NetworkPolicy, userAgent: String) {
+    init(configure: @Sendable (URLSessionConfiguration) -> Void, policy: NetworkPolicy, userAgent: String, proxy: TorrentProxy = .none) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 30
@@ -124,23 +131,47 @@ final class HTTPTracker: Sendable {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpAdditionalHeaders = ["User-Agent": userAgent]
+        proxy.configure(configuration)
         configure(configuration)
-        session = URLSession(configuration: configuration, delegate: RedirectRules(policy: policy), delegateQueue: nil)
+        policy.observe(.trackerSession)
+        self.proxy = proxy
+        session = URLSession(configuration: configuration, delegate: Rules(policy: policy, proxy: proxy), delegateQueue: nil)
     }
 
-    deinit { session.invalidateAndCancel() }
+    deinit { cancel() }
+    func cancel() { session.invalidateAndCancel() }
 
-    /// Redirects stay within http and https.
-    private final class RedirectRules: NSObject, URLSessionTaskDelegate {
+    /// Redirects stay within http and https. Only a proxy is told a password.
+    private final class Rules: NSObject, URLSessionTaskDelegate {
         let policy: NetworkPolicy
-        init(policy: NetworkPolicy) { self.policy = policy }
+        let proxy: TorrentProxy
+        init(policy: NetworkPolicy, proxy: TorrentProxy) {
+            self.policy = policy
+            self.proxy = proxy
+        }
+
+        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            answer(challenge)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            answer(challenge)
+        }
+
+        private func answer(_ challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            guard challenge.protectionSpace.isProxy(), challenge.previousFailureCount == 0, case .http(let server) = proxy, let user = server.user else {
+                return (.performDefaultHandling, nil)
+            }
+            return (.useCredential, URLCredential(user: user, password: server.password ?? "", persistence: .none))
+        }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
             guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(),
                   policy.allowsHost(host)
             else { return nil }
-            return request
+            if case .socks = proxy, TorrentProxy.isThisMac(host) { return nil }
+            return proxy.signed(request)
         }
     }
 
@@ -189,7 +220,7 @@ final class HTTPTracker: Sendable {
         var body = Data()
         let status: Int
         do {
-            let (bytes, response) = try await session.bytes(from: url)
+            let (bytes, response) = try await session.bytes(for: proxy.signed(URLRequest(url: url)))
             guard let response = response as? HTTPURLResponse else { throw TrackerError("The tracker sent an invalid response.") }
             status = response.statusCode
             guard response.expectedContentLength <= Self.responseLimit else { throw TrackerError("The tracker's response is too large.") }
