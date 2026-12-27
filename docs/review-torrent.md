@@ -107,15 +107,12 @@ Add Peer and Ban Peer are new: `thePeersOfTheOwner`, `whomTheOwnerCannotAdd`.
 - Tracker texts: parts of the address shorter than four characters and words like `announce` stay readable. A text with a whole address in it is not shown at all, as before.
 - Super-seeding ends when peers of two networks claim everything.
 - When a file is missing and another is damaged, "missing" is said. The damage is found by the check after Locate.
-- Bans last until MacDM quits, those of the owner too, like the list they are in.
+- Automatic bans last until MacDM quits. Those of the owner are stored (36).
 
 ## Looked at and not changed
 
 - More than about 466,000 `have` at once end a connection. The peer is not blamed and gets a bit field when it comes back.
 - `HTTPReply.parse` is quadratic in at most 256 KiB, for one device in the own network, for 5 s.
-- A move to another volume deletes the old files after the copy was compared. A change somebody makes to them in between is lost.
-- A crash during a move to another volume can leave a second copy.
-- IPv4-mapped IPv6 ranges in a CIDR list are counted as lines that make no sense.
 
 ## Read and found sound
 
@@ -135,3 +132,26 @@ With the fix it passed 100 times in a row, against 2 failures in 12 runs before.
 ## Not examined
 
 Whether other clients refuse filled padding too (nothing was tried against one), real routers and proxies, and torrents of hundreds of thousands of pieces.
+
+# Last items
+
+Tests are in `ReviewLastTests.swift` unless another file is named. Each failed before its fix, except where it says so.
+
+| # | Severity | Where | How | Test |
+|---|---|---|---|---|
+| 36 | medium | `BanList` | MacDM is opened again: the bans of the owner were gone. Now in `torrent-bans.json`, read before the client listens; at most 2,000, the oldest goes first, with a line in the log | `bansOfTheOwnerSurviveARestart`; `onlyTheBansOfTheOwnerAreStored` (new interface, not shown failing) |
+| 37 | high | `TorrentMover` | A file changes during a move to another volume: the change was deleted with the old file. Now it is copied again, up to the moment before the deletion, and the torrent is checked. Changed at both places: both stay | `aChangeDuringAMoveIsNotLost`, `filesChangedAtBothPlacesStay` |
+| 38 | medium | `TorrentResume.settled`, `QueueController.start` | A crash after the copy got its name: two copies. Now the old one goes at the next launch, if it is as it was copied or has the same bytes, and the queue learns the place | `aCrashDuringAMoveLeavesOneCopy`; `whatACrashLeavesIsSettledAtLaunch`, `aMoveThatACrashInterruptedIsKnownAtLaunch` (`TorrentFileTests`) (new interface, not shown failing) |
+| 39 | medium | `TorrentFiles` | The files are asked for while a torrent at rest is moved: taken for a crash, and the copy was deleted under the move | `aMoveIsNotDisturbedByQuestions` |
+| 40 | medium | `ClientFiles.moveResting` | Unfinished files called `.part` stayed behind in a move to another volume | `filesWithTheSuffixMoveToo` |
+| 41 | low | `IPBlocklist` | `::ffff:1.2.3.0/120` was ignored | `mappedNetworksBlockTheirIPv4Addresses`, `aConnectionFromAMappedAddressIsBlocked` |
+
+A mapped address was judged as IPv4 before too, by blocklist, bans, nearer networks and the loopback policy:
+`aMappedAddressIsJudgedAsIPv4` passed at once.
+
+While 38 was written, a folder of somebody else that took the name during the copy could be taken for the copy
+after a crash: `aFolderOfSomebodyElseIsNotTakenForTheCopy`.
+
+Left: between the last look at a file and its deletion there is a moment that no check can close, and a program
+that keeps size and modification time while it writes is not noticed. If a disk is away at launch, the old
+copy goes at a later launch.
