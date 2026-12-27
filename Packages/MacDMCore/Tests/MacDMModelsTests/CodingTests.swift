@@ -40,7 +40,8 @@ private var fullJob: Job {
                               metadataComplete: false, pieceLength: 16384, pieceCount: 3, isPrivate: true,
                               files: [TorrentFile(path: ["a", "b"], length: 4, wanted: false, priority: 1)],
                               trackers: [["udp://t.example:1"]], webSeeds: ["https://w.example/"], uploadedBytes: 1,
-                              downloadedBytes: 2, seeding: .active(since: date), seedPolicy: .untilRatio(1.5)),
+                              downloadedBytes: 2, seeding: .active(since: date), seedPolicy: .untilRatio(1.5),
+                              hasEditedTrackers: true, comment: "c", creator: "p", creationDate: date),
         createdAt: date, startedAt: date, completedAt: date,
         lastError: JobError(code: "stalled", message: "m", detail: "d", date: date), warnings: ["w"])
 }
@@ -107,6 +108,7 @@ private var fullSettings: Settings {
     s.torrentMaxPeersTotal = 20
     s.torrentDHTEnabled.toggle()
     s.torrentPEXEnabled.toggle()
+    s.torrentLSDEnabled.toggle()
     s.torrentUploadLimit = 3
     s.torrentUploadSlots = 5
     s.torrentSeedPolicy = .untilMinutes(9)
@@ -245,7 +247,7 @@ private var fullSettings: Settings {
     #expect(!s.captureExtensions.contains("png") && !s.captureExtensions.contains("docx"))
     #expect(s.preventSleepWhileDownloading && !s.pauseOnConstrainedNetwork && !s.pauseOnExpensiveNetwork)
     #expect(s.torrentPort == 51413 && s.torrentListenEnabled && s.torrentMaxPeersPerTorrent == 50 && s.torrentMaxPeersTotal == 200)
-    #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
+    #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentLSDEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
     #expect(s.torrentSeedPolicy == .untilRatio(1.0))
     #expect(s.torrentEncryption == .prefer && s.torrentPortForwarding && s.torrentUTPEnabled)
     #expect(s.verifyChecksums && !s.autoExtract && !s.postCommand.enabled && !s.webhook.enabled)

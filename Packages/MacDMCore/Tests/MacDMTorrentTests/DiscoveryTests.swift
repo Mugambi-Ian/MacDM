@@ -39,6 +39,7 @@ private final class LoopbackNode: Sendable {
 }
 
 private extension DHTService {
+    var node: DHTNode? { nodes[.ipv4] }
     var goodNodes: Int { node?.table.goodCount(.zero) ?? 0 }
     var nodeID: NodeID? { node?.id }
     var isRunning: Bool { node != nil }

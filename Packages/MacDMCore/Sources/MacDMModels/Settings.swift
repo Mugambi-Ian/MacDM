@@ -114,6 +114,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var torrentMaxPeersTotal: Int = 200
     public var torrentDHTEnabled: Bool = true
     public var torrentPEXEnabled: Bool = true
+    /// Local peer discovery: finds peers on the same network by multicast (BEP 14).
+    public var torrentLSDEnabled: Bool = true
     /// Bytes per second, 0: none.
     public var torrentUploadLimit: Int64 = 0
     /// Unchoked peers per torrent.
@@ -153,8 +155,8 @@ public struct Settings: Codable, Sendable, Equatable {
             playSound, verifyChecksums, autoExtract, afterExtract, afterEachDownload, afterAllDownloads,
             postCommand, webhook, ffmpegPath, preferredVideoHeight, mediaContainer, feeds, torrentPort,
             torrentListenEnabled, torrentMaxPeersPerTorrent, torrentMaxPeersTotal, torrentDHTEnabled,
-            torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, torrentEncryption, torrentUTPEnabled,
-            torrentPortForwarding, schemaVersion
+            torrentPEXEnabled, torrentLSDEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy,
+            torrentEncryption, torrentUTPEnabled, torrentPortForwarding, schemaVersion
         case searchSources
     }
 
@@ -225,6 +227,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&torrentMaxPeersTotal, .torrentMaxPeersTotal)
         try c.read(&torrentDHTEnabled, .torrentDHTEnabled)
         try c.read(&torrentPEXEnabled, .torrentPEXEnabled)
+        try c.read(&torrentLSDEnabled, .torrentLSDEnabled)
         try c.read(&torrentUploadLimit, .torrentUploadLimit)
         try c.read(&torrentUploadSlots, .torrentUploadSlots)
         try c.read(&torrentSeedPolicy, .torrentSeedPolicy)
@@ -300,6 +303,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(torrentMaxPeersTotal, forKey: .torrentMaxPeersTotal)
         try c.encode(torrentDHTEnabled, forKey: .torrentDHTEnabled)
         try c.encode(torrentPEXEnabled, forKey: .torrentPEXEnabled)
+        try c.encode(torrentLSDEnabled, forKey: .torrentLSDEnabled)
         try c.encode(torrentUploadLimit, forKey: .torrentUploadLimit)
         try c.encode(torrentUploadSlots, forKey: .torrentUploadSlots)
         try c.encode(torrentSeedPolicy, forKey: .torrentSeedPolicy)

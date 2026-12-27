@@ -15,8 +15,8 @@ actor UDPPort: QueueActor {
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let policy: NetworkPolicy
-    private var descriptor: Int32 = -1
-    private var source: (any DispatchSourceRead)?
+    /// One socket for both families; where only this Mac may be reached, one for each loopback address.
+    private var sockets: [(descriptor: Int32, source: any DispatchSourceRead, isIPv6: Bool)] = []
     private var handlers: [any DatagramHandler] = []
     private(set) var port: UInt16? { didSet { current.withLock { $0 = port } } }
     private let current = Mutex<UInt16?>(nil)
@@ -52,10 +52,10 @@ actor UDPPort: QueueActor {
     /// False when the address is not allowed or the packet could not be sent.
     @discardableResult
     func send(_ packet: Data, to address: PeerAddress) -> Bool {
-        guard descriptor >= 0, policy.allowsPeer(address) else { return false }
+        guard policy.allowsPeer(address), let descriptor = sockets.first(where: { !policy.loopbackOnly || $0.isIPv6 == address.isIPv6 })?.descriptor
+        else { return false }
         return packet.withUnsafeBytes { bytes in
-            if policy.loopbackOnly {
-                guard !address.isIPv6 else { return false }
+            if policy.loopbackOnly, !address.isIPv6 {
                 var target = sockaddr_in()
                 target.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                 target.sin_family = sa_family_t(AF_INET)
@@ -80,9 +80,16 @@ actor UDPPort: QueueActor {
         }
     }
 
-    /// One socket for IPv4 and IPv6; on loopback only, IPv4 alone.
     private func open(_ wanted: UInt16) throws -> UInt16 {
-        let family = policy.loopbackOnly ? AF_INET : AF_INET6
+        guard policy.loopbackOnly else { return try openSocket(wanted, isIPv6: true) }
+        let opened = try openSocket(wanted, isIPv6: false)
+        // Without it, only IPv6 is missing. Another program may have the port there.
+        _ = try? openSocket(opened, isIPv6: true)
+        return opened
+    }
+
+    private func openSocket(_ wanted: UInt16, isIPv6: Bool) throws -> UInt16 {
+        let family = isIPv6 ? AF_INET6 : AF_INET
         let socket = Darwin.socket(family, SOCK_DGRAM, 0)
         guard socket >= 0 else { throw Self.failure() }
         var isOpen = false
@@ -90,7 +97,7 @@ actor UDPPort: QueueActor {
         guard fcntl(socket, F_SETFL, O_NONBLOCK) == 0, fcntl(socket, F_SETFD, FD_CLOEXEC) == 0 else { throw Self.failure() }
 
         let bound: Int32
-        if policy.loopbackOnly {
+        if !isIPv6 {
             var address = sockaddr_in()
             address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
             address.sin_family = sa_family_t(AF_INET)
@@ -100,12 +107,13 @@ actor UDPPort: QueueActor {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
             }
         } else {
-            var off: Int32 = 0
-            guard setsockopt(socket, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw Self.failure() }
+            var isAlone: Int32 = policy.loopbackOnly ? 1 : 0
+            guard setsockopt(socket, IPPROTO_IPV6, IPV6_V6ONLY, &isAlone, socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw Self.failure() }
             var address = sockaddr_in6()
             address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
             address.sin6_family = sa_family_t(AF_INET6)
             address.sin6_port = wanted.bigEndian
+            if policy.loopbackOnly { address.sin6_addr = in6addr_loopback }
             bound = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) }
             }
@@ -120,24 +128,22 @@ actor UDPPort: QueueActor {
         guard named == 0, let local = Self.address(storage) else { throw Self.failure() }
 
         let source = DispatchSource.makeReadSource(fileDescriptor: socket, queue: queue)
-        source.setEventHandler { [weak self] in self?.assumeIsolated { $0.drain() } }
+        source.setEventHandler { [weak self] in self?.assumeIsolated { $0.drain(socket) } }
         source.setCancelHandler { Darwin.close(socket) }
         source.activate()
         isOpen = true
-        descriptor = socket
-        self.source = source
+        sockets.append((socket, source, isIPv6))
         port = local.port
         return local.port
     }
 
     private func close() {
-        source?.cancel()
-        source = nil
-        descriptor = -1
+        for socket in sockets { socket.source.cancel() }
+        sockets = []
         port = nil
     }
 
-    private func drain() {
+    private func drain(_ descriptor: Int32) {
         // Bounded, so that a flood cannot keep this queue from anything else.
         for _ in 0..<256 {
             var storage = sockaddr_storage()
