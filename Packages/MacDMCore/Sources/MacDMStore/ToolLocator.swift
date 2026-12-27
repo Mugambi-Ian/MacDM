@@ -15,21 +15,35 @@ public actor ToolLocator: ToolLocating {
 
     private let run: Runner
     private let isExecutable: @Sendable (String) -> Bool
+    private let bundled: [ExternalTool: String]
     private var loginDirectories: [String]?
 
     public init() {
-        self.init(run: ToolLocator.runProcess) { FileManager.default.isExecutableFile(atPath: $0) }
+        self.init(run: ToolLocator.runProcess, bundled: ToolLocator.bundledTools()) {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
     }
 
-    init(run: @escaping Runner, isExecutable: @escaping @Sendable (String) -> Bool) {
+    init(run: @escaping Runner, bundled: [ExternalTool: String] = [:], isExecutable: @escaping @Sendable (String) -> Bool) {
         self.run = run
+        self.bundled = bundled
         self.isExecutable = isExecutable
+    }
+
+    /// The tools the app carries next to its own executable. The app's 7-Zip can unpack RAR;
+    /// Homebrew's is built without those decoders.
+    static func bundledTools(in bundle: Bundle = .main) -> [ExternalTool: String] {
+        guard let path = bundle.url(forAuxiliaryExecutable: ExternalTool.sevenZip.rawValue)?.path(percentEncoded: false)
+        else { return [:] }
+        return [.sevenZip: path]
     }
 
     public func locate(_ tool: ExternalTool, preferredPath: String?) async -> ToolLocation? {
         var tried = Set<String>()
         var fixed: [String] = []
         if let preferredPath, !preferredPath.isEmpty { fixed.append(preferredPath) }
+        // The owner's own choice first, then the one the app carries, then what is installed.
+        if let path = bundled[tool] { fixed.append(path) }
         fixed += Self.fixedDirectories(for: tool).map { $0 + "/" + tool.rawValue }
         for path in fixed where tried.insert(path).inserted {
             if let found = await validate(tool, at: path) { return found }
