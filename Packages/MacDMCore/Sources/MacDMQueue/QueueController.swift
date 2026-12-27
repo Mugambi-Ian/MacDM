@@ -3,49 +3,357 @@ import MacDMModels
 
 /// Decides which jobs run (spec/04). The only caller of `Downloading.start` and the only writer of
 /// `Job.status`.
+///
+/// Call `start()` before anything else. State changes are made synchronously on the actor, so no
+/// command ever sees a half-applied change; calls into the other modules are made from tasks that
+/// are ordered per job (see `Execution.swift`).
 public actor QueueController: DraftAccepting, JobInserting {
+    let engine: any Downloading
+    let media: any MediaDownloading
+    let post: any PostProcessing
+    let jobStore: any JobStoring
+    let resumeStore: any ResumeStoring
+    let secretStore: any SecretStoring
+    let settingsStore: any SettingsStoring
+    let system: any SystemConditions
+    let clock: any Clock<Duration>
+
+    var jobs: [Job.ID: Job] = [:]
+    var settings = Settings()
+    var isStarted = false
+    var isShutDown = false
+
+    /// Jobs with a download or post-processing task.
+    var runs: [Job.ID: Run] = [:]
+    /// The last thing still winding down for a job. A new run waits for it.
+    var teardowns: [Job.ID: Task<Void, Never>] = [:]
+    /// Started by the owner with `startNow`: ignores the slot limit and schedule.
+    var startedNow: Set<Job.ID> = []
+    /// Jobs the engine paused by itself. They stay `waiting` until the hold is cleared.
+    var engineHolds: [Job.ID: WaitReason] = [:]
+    var activities: [Job.ID: JobActivity] = [:]
+    var latestProgress: [Job.ID: JobProgress] = [:]
+    var retries: [Job.ID: Task<Void, Never>] = [:]
+    var automaticallyRetried: Set<Job.ID> = []
+
+    var subscribers: [UUID: AsyncStream<QueueEvent>.Continuation] = [:]
+    var summaryCooldown: Task<Void, Never>?
+    var summaryIsStale = false
+
+    var pushedLimits = Limits()
+    var pushedPolicies: [Job.ID: ConnectionPolicy] = [:]
+    var storeChain: Task<Void, Never>?
+    var engineChain: Task<Void, Never>?
+
     public init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
                 jobs: any JobStoring, resume: any ResumeStoring, secrets: any SecretStoring,
-                settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>) { fatalError("WP4") }
+                settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>) {
+        self.engine = engine
+        self.media = media
+        self.post = post
+        self.jobStore = jobs
+        self.resumeStore = resume
+        self.secretStore = secrets
+        self.settingsStore = settings
+        self.system = system
+        self.clock = clock
+    }
 
     /// Each call returns an independent stream. It begins with `.jobChanged` for every job already
     /// loaded, then a `.summary`.
-    public func events() -> AsyncStream<QueueEvent> { fatalError("WP4") }
+    public func events() -> AsyncStream<QueueEvent> {
+        let (stream, continuation) = AsyncStream<QueueEvent>.makeStream()
+        let key = UUID()
+        for job in orderedJobs() { continuation.yield(.jobChanged(job)) }
+        continuation.yield(.summary(makeSummary()))
+        for (id, activity) in activities { continuation.yield(.activity(id, activity)) }
+        subscribers[key] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.unsubscribe(key) }
+        }
+        return stream
+    }
 
     // MARK: Lifecycle
 
     /// Loads jobs and settings, recovers interrupted jobs, and runs the scheduler once.
-    public func start() async throws { fatalError("WP4") }
+    public func start() async throws {
+        guard !isStarted, !isShutDown else { return }
+        let loadedSettings = try await settingsStore.load()
+        let loadedJobs = try await jobStore.loadAll()
+        guard !isStarted, !isShutDown else { return }
+        settings = loadedSettings
+        for var job in loadedJobs where jobs[job.id] == nil {
+            let saved = job.status
+            job.recoverAfterLaunch()
+            jobs[job.id] = job
+            if job.status != saved { persist(job) }
+        }
+        isStarted = true
+        for job in orderedJobs() { emit(.jobChanged(job)) }
+        reschedule()
+        summaryChanged()
+        await settle()
+    }
+
     /// Quit: checkpoints and stops running jobs, saves them as `queued`, and flushes the store.
-    public func shutDown() async { fatalError("WP4") }
+    public func shutDown() async {
+        guard !isShutDown else { return }
+        isShutDown = true
+        for task in retries.values { task.cancel() }
+        retries = [:]
+        summaryCooldown?.cancel()
+        summaryCooldown = nil
+
+        for (id, run) in runs {
+            // A job in `processing` keeps that status: launch recovery queues it again, unless
+            // post-processing still reports success while it is being cancelled.
+            if jobs[id]?.status == .running { setStatus(id, .queued) }
+            stopRun(run, .quit)
+        }
+        for task in Array(teardowns.values) { await task.value }
+        await settle()
+        try? await jobStore.flush()
+        for continuation in subscribers.values { continuation.finish() }
+        subscribers = [:]
+    }
+
     /// Every job, in queue order.
-    public func allJobs() async -> [Job] { fatalError("WP4") }
+    public func allJobs() async -> [Job] { orderedJobs() }
 
     // MARK: Commands (all idempotent)
 
     /// Ids of the jobs that were added. Use `submit` to learn about duplicates.
     @discardableResult
-    public func add(_ drafts: [JobDraft]) async -> [Job.ID] { fatalError("WP4") }
-    public func submit(_ drafts: [JobDraft]) async -> [AddOutcome] { fatalError("WP4") }
-    public func insert(_ jobs: [Job]) async { fatalError("WP4") }
+    public func add(_ drafts: [JobDraft]) async -> [Job.ID] {
+        await submit(drafts).compactMap(\.addedID)
+    }
+
+    public func submit(_ drafts: [JobDraft]) async -> [AddOutcome] {
+        let outcomes = drafts.map { accept($0) }
+        reschedule()
+        await settle()
+        return outcomes
+    }
+
+    public func insert(_ newJobs: [Job]) async {
+        guard !isShutDown else { return }
+        var usedIndexes = Set(jobs.values.map(\.queueIndex))
+        var nextIndex = (usedIndexes.max() ?? 0) + 1
+        var added: [Job] = []
+        for var job in newJobs.sorted(by: { $0.queueIndex < $1.queueIndex }) where jobs[job.id] == nil {
+            job.recoverAfterLaunch()
+            if usedIndexes.contains(job.queueIndex) {
+                job.queueIndex = nextIndex
+            }
+            usedIndexes.insert(job.queueIndex)
+            nextIndex = max(nextIndex, job.queueIndex + 1)
+            jobs[job.id] = job
+            added.append(job)
+        }
+        for job in added {
+            persist(job)
+            emit(.jobChanged(job))
+        }
+        for directory in Set(added.map(\.destinationDirectory)) { assignArchiveSets(in: directory) }
+        summaryChanged()
+        reschedule()
+        await settle()
+    }
+
     /// Paused or failed to queued.
-    public func resume(_ ids: [Job.ID]) async { fatalError("WP4") }
-    public func pause(_ ids: [Job.ID]) async { fatalError("WP4") }
+    public func resume(_ ids: [Job.ID]) async {
+        guard !isShutDown else { return }
+        for id in ids { requeue(id) }
+        reschedule()
+        await settle()
+    }
+
+    public func pause(_ ids: [Job.ID]) async {
+        guard !isShutDown else { return }
+        var stopping: [Task<Void, Never>] = []
+        for id in ids {
+            guard let job = jobs[id] else { continue }
+            switch job.status {
+            case .queued, .waiting:
+                forget(id)
+                setStatus(id, .paused)
+            case .running:
+                forget(id)
+                let run = runs[id]
+                setStatus(id, .paused)
+                if let run { stopping.append(stopRun(run, .pause)) }
+            case .failed where retries[id] != nil:
+                forget(id)
+                setStatus(id, .paused)
+            case .paused, .processing, .completed, .failed:
+                break
+            }
+        }
+        reschedule()
+        for task in stopping { await task.value }
+        await settle()
+    }
+
     /// Runs immediately, ignoring the slot limit and the schedule.
-    public func startNow(_ ids: [Job.ID]) async { fatalError("WP4") }
-    public func remove(_ ids: [Job.ID], partFile: PartFileDisposition) async { fatalError("WP4") }
+    public func startNow(_ ids: [Job.ID]) async {
+        guard !isShutDown else { return }
+        for id in ids {
+            guard let job = jobs[id], job.status != .completed, job.status != .processing else { continue }
+            if job.status != .running && job.status != .queued { requeue(id) }
+            engineHolds[id] = nil
+            startedNow.insert(id)
+        }
+        reschedule()
+        await settle()
+    }
+
+    public func remove(_ ids: [Job.ID], partFile: PartFileDisposition) async {
+        guard !isShutDown else { return }
+        var discarding: [Task<Void, Never>] = []
+        var directories: Set<String> = []
+        for id in ids {
+            guard let job = jobs[id] else { continue }
+            forget(id)
+            automaticallyRetried.remove(id)
+            activities[id] = nil
+            latestProgress[id] = nil
+            jobs[id] = nil
+            directories.insert(job.destinationDirectory)
+            discarding.append(discard(job, deletePartFile: partFile == .delete))
+            unpersist(id)
+            emit(.jobRemoved(id))
+        }
+        for directory in directories { assignArchiveSets(in: directory) }
+        summaryChanged()
+        reschedule()
+        for task in discarding { await task.value }
+        await settle()
+    }
+
     /// Deletes the part file and sidecar and queues from zero.
-    public func restart(_ ids: [Job.ID]) async { fatalError("WP4") }
-    /// nil moves to the end.
-    public func move(_ ids: [Job.ID], before: Job.ID?) async { fatalError("WP4") }
-    public func setPriority(_ ids: [Job.ID], _ p: Int) async { fatalError("WP4") }
-    public func update(_ id: Job.ID, _ change: JobEdit) async { fatalError("WP4") }
-    public func updateLink(_ id: Job.ID, newURL: URL) async throws { fatalError("WP4") }
+    public func restart(_ ids: [Job.ID]) async {
+        guard !isShutDown else { return }
+        var discarding: [Task<Void, Never>] = []
+        for id in ids {
+            guard let job = jobs[id], job.status != .processing else { continue }
+            forget(id)
+            automaticallyRetried.remove(id)
+            latestProgress[id] = nil
+            // Before the status change, so that the new run waits for the old one.
+            discarding.append(discard(job, deletePartFile: true))
+            change(id) {
+                $0.receivedBytes = 0
+                $0.totalBytes = nil
+                $0.finalPath = nil
+                $0.startedAt = nil
+                $0.completedAt = nil
+                $0.lastError = nil
+                $0.warnings = []
+                $0.verification = .none
+            }
+            if job.status != .queued { setStatus(id, .queued) }
+        }
+        reschedule()
+        for task in discarding { await task.value }
+        await settle()
+    }
+
+    /// nil moves to the end. Priority still comes first in the start order.
+    public func move(_ ids: [Job.ID], before: Job.ID?) async {
+        guard !isShutDown else { return }
+        let moving = Set(ids)
+        let order = orderedJobs().map(\.id)
+        let moved = order.filter { moving.contains($0) }
+        var rest = order.filter { !moving.contains($0) }
+        var position = rest.endIndex
+        if let before {
+            // A target that is itself moving stands for the first job after it that stays.
+            guard let start = order.firstIndex(of: before) else { return }
+            if let anchor = order[start...].first(where: { !moving.contains($0) }) {
+                position = rest.firstIndex(of: anchor) ?? rest.endIndex
+            }
+        }
+        rest.insert(contentsOf: moved, at: position)
+        for (index, id) in rest.enumerated() { change(id) { $0.queueIndex = index + 1 } }
+        reschedule()
+        await settle()
+    }
+
+    public func setPriority(_ ids: [Job.ID], _ p: Int) async {
+        guard !isShutDown else { return }
+        for id in ids { change(id) { $0.priority = p } }
+        reschedule()
+        await settle()
+    }
+
+    public func update(_ id: Job.ID, _ edit: JobEdit) async {
+        guard !isShutDown else { return }
+        apply(edit, to: id)
+        reschedule()
+        await settle()
+    }
+
+    /// Replaces the primary link and keeps the progress.
+    ///
+    /// Throws `EngineError.invalidURL`, `.jobNotFound`, `.sourceMismatch`, or
+    /// `.jobAlreadyRunning` (the job is still starting up, or is a running media job).
+    public func updateLink(_ id: Job.ID, newURL: URL) async throws {
+        try await replaceLink(id, with: newURL)
+        await settle()
+    }
+
     /// "Keep Anyway" after `checksumMismatch`: finalises the kept part file without verifying it.
     public func keepAnyway(_ id: Job.ID) async { fatalError("WP21") }
-    public func pauseAll() async { fatalError("WP4") }
-    public func resumeAll() async { fatalError("WP4") }
-    public func settingsDidChange() async { fatalError("WP4") }
+
+    public func pauseAll() async {
+        await pause(orderedJobs().map(\.id))
+    }
+
+    /// Resumes paused jobs and those the engine paused by itself. Failed jobs stay failed.
+    public func resumeAll() async {
+        await resume(orderedJobs().filter { $0.status == .paused || engineHolds[$0.id] != nil }.map(\.id))
+    }
+
+    public func settingsDidChange() async {
+        guard let loaded = try? await settingsStore.load(), !isShutDown else { return }
+        settings = loaded
+        reschedule()
+        summaryChanged()
+        await settle()
+    }
+
+    // MARK: - Shared helpers
+
+    /// Makes a job eligible again at the owner's request.
+    private func requeue(_ id: Job.ID) {
+        guard let job = jobs[id] else { return }
+        switch job.status {
+        case .paused, .failed:
+            forget(id)
+            automaticallyRetried.remove(id)
+            change(id) { $0.lastError = nil }
+            setStatus(id, .queued)
+        case .waiting where engineHolds[id] != nil:
+            engineHolds[id] = nil
+            setStatus(id, .queued)
+        case .queued, .running, .waiting, .processing, .completed:
+            break
+        }
+    }
+
+    /// Drops the runtime decisions about a job that the owner is changing.
+    private func forget(_ id: Job.ID) {
+        startedNow.remove(id)
+        engineHolds[id] = nil
+        retries.removeValue(forKey: id)?.cancel()
+    }
+
+    /// Waits for writes and engine settings that are still on their way.
+    func settle() async {
+        await storeChain?.value
+        await engineChain?.value
+    }
 }
 
 /// Network path, volumes, and free space from the system. System notifications are passed in by the
