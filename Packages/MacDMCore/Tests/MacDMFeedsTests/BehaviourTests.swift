@@ -187,6 +187,7 @@ import Testing
     ])
     func checksWaitForAUsableNetwork(_ state: NetworkState) async throws {
         let h = try await Harness.start()
+        try await h.settings.update { $0.pauseOnConstrainedNetwork = true }
         let id = try await h.add(Fixtures.rss([])) { $0.intervalMinutes = 5 }
         await h.startScheduler()
         h.system.send(state)
@@ -200,6 +201,24 @@ import Testing
         h.system.send(NetworkState())
         for _ in 0..<200 { await Task.yield() }
         #expect(try h.requests().count == 1)
+        await h.clock.advance(by: .seconds(30))
+        await h.settle()
+        #expect(try h.requests().count == 2)
+        await h.controller.stop()
+    }
+
+    @Test func theNetworkSettingsCountAsSoonAsTheyChange() async throws {
+        let h = try await Harness.start()
+        try await h.settings.update { $0.pauseOnConstrainedNetwork = true }
+        try await h.add(Fixtures.rss([])) { $0.intervalMinutes = 5 }
+        await h.startScheduler()
+        h.system.send(NetworkState(constrained: true))
+        for _ in 0..<200 { await Task.yield() }
+        await h.advance(minutes: 60)
+        #expect(try h.requests().count == 1)
+
+        try await h.settings.update { $0.pauseOnConstrainedNetwork = false }
+        await h.controller.settingsDidChange()
         await h.clock.advance(by: .seconds(30))
         await h.settle()
         #expect(try h.requests().count == 2)

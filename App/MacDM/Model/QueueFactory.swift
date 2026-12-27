@@ -40,7 +40,8 @@ enum QueueFactory {
         let prompts = OwnerPrompts()
         let stack = CoreStack(paths: paths, secrets: secrets,
                               actions: LiveSystemActions(announcesDownloads: announcesDownloads), prompts: prompts,
-                              conditions: LiveSystemConditions.observingWorkspace())
+                              conditions: LiveSystemConditions.observingWorkspace(),
+                              feedConditions: LiveSystemConditions.observingWorkspace())
         return AppServices(queue: LiveQueue(stack: stack), settings: stack.settings, stack: stack, prompts: prompts,
                            initialSettings: Settings(paths: paths))
     }

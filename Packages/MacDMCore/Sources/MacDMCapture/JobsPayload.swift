@@ -15,6 +15,8 @@ struct JobsPayload: Sendable {
     var confirm: Bool
     /// nil when the request did not name one.
     var browser: String?
+    /// Lets the browser take the request back, or send it twice without adding twice.
+    var requestID: UUID?
 
     init(_ body: Data) throws(Failure) {
         // The decoder would also take UTF-16 and UTF-32, which always contain zero bytes here.
@@ -25,6 +27,10 @@ struct JobsPayload: Sendable {
 
         confirm = wire.confirm ?? false
         browser = wire.browser.flatMap(Self.browserName)
+        if let request = wire.request {
+            guard request.utf8.count == 36, let id = UUID(uuidString: request) else { throw .malformed }
+            requestID = id
+        }
         let origin = JobOrigin.browser(name: browser ?? "Browser")
         var drafts: [JobDraft] = []
         for job in wire.jobs { drafts.append(try Self.draft(job, origin: origin)) }
@@ -41,6 +47,7 @@ struct JobsPayload: Sendable {
         var jobs: [Job]
         var confirm: Bool?
         var browser: String?
+        var request: String?
     }
 
     private static func draft(_ job: Wire.Job, origin: JobOrigin) throws(Failure) -> JobDraft {
@@ -113,7 +120,8 @@ struct JobsPayload: Sendable {
         return text
     }
 
-    private static func browserName(_ text: String) -> String? {
+    /// What the browser calls itself, fit to show; nil when nothing is left.
+    static func browserName(_ text: String) -> String? {
         let clean = String(text.unicodeScalars.filter { $0.properties.generalCategory != .control })
             .trimmingCharacters(in: .whitespaces)
         return nonEmpty(String(clean.prefix(maximumBrowserName)))

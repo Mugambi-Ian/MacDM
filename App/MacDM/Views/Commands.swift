@@ -6,11 +6,20 @@ struct MacDMCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // The menus exist whatever is on screen, so the window can be opened again with the menu
+        // bar item hidden and the window closed.
+        let open = openWindow
+        model.desktop?.openWindow = { open(id: "main") }
+        return commands
+    }
+
+    @CommandsBuilder private var commands: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Download…") { inWindow { model.showAddSheet() } }
                 .keyboardShortcut("n")
             Button("Add from Clipboard") { inWindow { model.addFromClipboard() } }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
+            AddFeedButton(model: model.feeds) { openWindow(id: "main") }
             Button("Import from HyperDM…") { inWindow { model.showImportSheet() } }
         }
 

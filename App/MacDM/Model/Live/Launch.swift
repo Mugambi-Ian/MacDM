@@ -23,15 +23,11 @@ enum Launch {
     }
 
     /// Two copies of MacDM must not write the same files (spec/02 section 4.4). If another has this
-    /// data directory it comes to the front, and this one ends.
+    /// data directory it gets what this one was opened with and comes to the front, and this one ends.
     static func takeInstanceLock(paths: AppPaths) {
         do {
             guard let taken = try SingleInstanceLock(paths: paths) else {
-                let own = ProcessInfo.processInfo.processIdentifier
-                NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-                    .first { $0.processIdentifier != own }?
-                    .activate()
-                exit(0)
+                SecondInstance.run(paths: paths)
             }
             lock = taken
         } catch {

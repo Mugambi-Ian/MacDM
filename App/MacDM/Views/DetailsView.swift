@@ -41,7 +41,7 @@ struct DetailsView: View {
                 Divider()
                 options
                 Divider()
-                integrity
+                if Features.verifiesChecksums { integrity }
                 messages
                 advanced
             }
@@ -84,12 +84,17 @@ struct DetailsView: View {
                         }
                 }
                 Text(statusLine).font(.callout).foregroundStyle(.secondary)
+                if row.canStartAnyway {
+                    Button("Start Anyway") { model.perform(.startNow, on: [job.id]) }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("details.startAnyway")
+                }
             }
         }
     }
 
     private var statusLine: String {
-        if let note = row.statusNote, job.status != .failed { return note }
+        if let note = row.statusNote(resumesAt: model.downloadsResumeAt), job.status != .failed { return note }
         return switch job.status {
         case .queued: String(localized: "Queued")
         case .running: String(localized: "Downloading")

@@ -45,8 +45,10 @@ export function buildJob(input) {
 }
 
 // Takes as many jobs as one request may hold; `omitted` counts the others.
-export function buildRequest(jobs, { confirm = false, browser }) {
+// `request` is the id by which the app can be asked to drop these jobs again.
+export function buildRequest(jobs, { confirm = false, browser, request }) {
   const body = { jobs: [], confirm: confirm || jobs.length > CONFIRM_ABOVE, browser };
+  if (request) body.request = request;
   let bytes = byteLength(JSON.stringify(body));
   for (const job of jobs) {
     const added = byteLength(JSON.stringify(job)) + 1;

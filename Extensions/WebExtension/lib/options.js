@@ -1,4 +1,4 @@
-// The options of spec/07 section 4.2, plus `detectMedia`.
+// The options of spec/07 section 4.2, plus `detectMedia` and `detectForms`.
 import "./match.js";
 
 const M = globalThis.MacDMMatch;
@@ -6,7 +6,7 @@ export const DEFAULT_PORT = 47611;
 export const BYPASS_KEYS = ["alt", "shift", "meta"];
 export const OPTION_KEYS = [
   "token", "port", "enabled", "interceptDownloads", "interceptClicks", "sendCookies",
-  "detectMedia", "bypassKey", "disabledSites",
+  "detectMedia", "detectForms", "bypassKey", "disabledSites",
 ];
 
 export const isToken = (text) => /^[A-Za-z0-9_-]{16,256}$/.test(text);
@@ -28,6 +28,7 @@ export function readOptions(stored, platform) {
     interceptClicks: flag("interceptClicks", platform.interceptClicksByDefault),
     sendCookies: flag("sendCookies", false),
     detectMedia: flag("detectMedia", false),
+    detectForms: flag("detectForms", false),
     bypassKey: BYPASS_KEYS.includes(stored?.bypassKey) ? stored.bypassKey : "alt",
     disabledSites: sites.map((s) => M.normalizeHost(s)).filter(Boolean).slice(0, 500),
   };

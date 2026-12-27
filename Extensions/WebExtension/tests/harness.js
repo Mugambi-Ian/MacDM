@@ -69,18 +69,17 @@ export const SETTINGS = {
   captureBlockedSites: [],
 };
 
-// `server` values: a status number, "down", or "hang".
-export function makeWorld({ stored = {}, downloads = true, server = {}, settings = SETTINGS, links = [] } = {}) {
+// `server` values: a status number, "down", or "hang". The bodies are those of the app's server.
+export function makeWorld({ stored = {}, downloads = true, server = {}, settings = SETTINGS, links = [], session = {} } = {}) {
   const log = [];
   const requests = [];
   const badges = [];
   const cookieReads = [];
   const data = { token: TOKEN, ...stored };
-  const session = {};
   const menus = [];
   const scripts = [];
   const changed = event();
-  const replies = { ping: 200, post: 201, settings: 200, jobs: 200, ids: ["1"], ...server };
+  const replies = { ping: 200, post: 201, settings: 200, jobs: 200, withdraw: 200, kept: false, ids: ["1"], duplicates: [], ...server };
   const api = {
     runtime: {
       id: "me",
@@ -121,7 +120,7 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
       registerContentScripts: async (list) => scripts.push(...list),
       unregisterContentScripts: async () => scripts.splice(0),
     },
-    webRequest: { onHeadersReceived: event() },
+    webRequest: { onHeadersReceived: event(), onBeforeRequest: event() },
   };
   if (downloads) {
     api.downloads = {
@@ -135,7 +134,7 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
     const path = url.replace(/^http:\/\/127\.0\.0\.1:\d+\/v1/, "");
     requests.push({ url, path, ...init, body: init.body && JSON.parse(init.body) });
     const kind = path === "/ping" ? "ping" : path === "/settings/capture" ? "settings"
-      : init.method === "POST" ? "post" : "jobs";
+      : path.endsWith("/withdraw") ? "withdraw" : init.method === "POST" ? "post" : "jobs";
     log.push(kind);
     const status = replies[kind];
     if (status === "down") return Promise.reject(new TypeError("refused"));
@@ -143,21 +142,24 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
     const bodies = {
       ping: { app: "MacDM", api: 1 },
       settings,
-      post: { ids: replies.ids, duplicates: [] },
-      jobs: [{ id: "1", name: "file.zip", fraction: 0.5, speed: 10, status: "running" }],
+      post: { ids: replies.ids, duplicates: replies.duplicates, completed: replies.completed, rejected: replies.rejected },
+      withdraw: { kept: replies.kept },
+      jobs: { jobs: [{ id: "1", name: "file.zip", fraction: 0.5, bytesPerSecond: 10, status: "running" }] },
     };
     return Promise.resolve(answer(status, status < 300 ? bodies[kind] : {}));
   };
   const clock = fakeClock();
+  let ids = 0;
+  const randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
   const platform = createPlatform(api, { userAgent: "TestAgent/1.0" });
-  const background = createBackground({ platform, fetch, ...clock });
+  const background = createBackground({ platform, fetch, ...clock, randomUUID });
   background.start();
   const message = (body, sender = {}) =>
     new Promise((resolve) => {
       const full = { id: "me", url: "chrome-extension://me/popup.html", ...sender };
       if (!api.runtime.onMessage.listeners[0](body, full, resolve)) resolve("ignored");
     });
-  const posts = () => requests.filter((r) => r.method === "POST");
+  const posts = () => requests.filter((r) => r.method === "POST" && r.path === "/jobs");
   return { api, background, clock, log, requests, posts, badges, cookieReads, data, menus, scripts, message };
 }
 

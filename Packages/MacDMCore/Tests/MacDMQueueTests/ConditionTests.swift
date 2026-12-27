@@ -261,6 +261,9 @@ private let offline = NetworkState(satisfied: false)
 
 @Test func constrainedAndExpensivePathsFollowTheirSettings() async throws {
     let h = try await Rig()
+    // Off unless the owner turns it on: a download is something the owner asked for.
+    #expect(!Settings().pauseOnConstrainedNetwork)
+    await h.edit { $0.pauseOnConstrainedNetwork = true }
     let ids = await h.add(2)
     await h.expectActive(ids)
     await h.queue.startNow([ids[0]])
@@ -278,7 +281,7 @@ private let offline = NetworkState(satisfied: false)
     await h.advance(2)
     #expect(await h.status(ids[1]) == .running)
     await h.edit { $0.pauseOnExpensiveNetwork = true }
-    await h.expectWaiting(ids[1], .constrainedNetwork)
+    await h.expectWaiting(ids[1], .expensiveNetwork)
     await h.queue.startNow([ids[1]])
     await h.expectActive(ids)
 }
@@ -346,7 +349,7 @@ private let offline = NetworkState(satisfied: false)
     let h = try await Rig()
     h.conditions.setUnmounted([Rig.folder])
     let id = await h.add()[0]
-    await h.expectWaiting(id, .disk)
+    await h.expectWaiting(id, .volumeUnavailable)
     await h.queue.startNow([id])
     #expect(await h.status(id) == .waiting)
 
@@ -356,7 +359,7 @@ private let offline = NetworkState(satisfied: false)
 
     h.conditions.setUnmounted([Rig.folder])
     h.conditions.send(.volumesChanged)
-    await h.expectWaiting(id, .disk)
+    await h.expectWaiting(id, .volumeUnavailable)
     await eventually { await h.engine.paused == [id] }
     h.conditions.setUnmounted([])
     h.conditions.send(.volumesChanged)
@@ -365,7 +368,7 @@ private let offline = NetworkState(satisfied: false)
     // Paused by the engine itself for the same reason.
     h.conditions.setUnmounted([Rig.folder])
     await h.enginePause(id, .volumeUnavailable)
-    await h.expectWaiting(id, .disk)
+    await h.expectWaiting(id, .volumeUnavailable)
     h.conditions.setUnmounted([])
     h.conditions.send(.volumesChanged)
     await h.expectActive([id])

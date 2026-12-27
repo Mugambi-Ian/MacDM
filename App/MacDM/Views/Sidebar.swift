@@ -20,8 +20,9 @@ struct Sidebar: View {
                         }
                 }
             }
-            // Feeds (spec/10): a `Section("Feeds")` with one row per feed goes here.
+            if let feeds = model.feeds { FeedsSidebarSection(model: feeds, tag: SidebarItem.feed) }
         }
+        .onPasteCommand(of: [.url, .plainText], perform: paste)
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
     }
@@ -31,6 +32,19 @@ struct Sidebar: View {
             .badge(model.badges[item] ?? 0)
             .tag(item)
             .accessibilityIdentifier("sidebar.\(item.rawValue)")
+    }
+
+    /// A link pasted while a feed is selected is a new feed; anywhere else it is a download.
+    private func paste(_ providers: [NSItemProvider]) {
+        let feeds = model.sidebar.feedID == nil ? nil : model.feeds
+        Task {
+            let urls = await LinkInput.urls(from: providers)
+            if let feeds {
+                if let url = urls.first { feeds.presentAdd(url) }
+            } else {
+                model.receive(urls, origin: .manual)
+            }
+        }
     }
 
     private func drop(_ providers: [NSItemProvider], into category: Category) -> Bool {

@@ -603,3 +603,39 @@ func removeCancelsAndDeletesOnlyWhatWasAsked(_ disposition: PartFileDisposition)
     #expect(FileManager.default.fileExists(atPath: folder("imported")))
     #expect(!FileManager.default.fileExists(atPath: folder("chosen")))
 }
+
+// MARK: Handed over by a browser and taken back
+
+@Test func aJobWithNothingReceivedCanBeWithdrawn() async throws {
+    let h = try await Harness.started()
+    let ids = await h.add(3)
+    await h.expectActive(ids)
+    #expect(await h.queue.withdraw(ids[0]))
+    #expect(await h.job(ids[0]) == nil)
+    #expect(await h.engine.cancelled.map(\.id) == [ids[0]])
+    #expect(await h.queue.withdraw(ids[0]), "already gone")
+
+    await h.engine.send(.progress(progress(ids[1], received: 1)), to: ids[1])
+    await eventually { await h.job(ids[1])?.receivedBytes == 1 }
+    #expect(await !h.queue.withdraw(ids[1]))
+    await h.engine.finish(ids[2])
+    await eventually { await h.status(ids[2]) == .completed }
+    #expect(await !h.queue.withdraw(ids[2]))
+    #expect(await h.queue.allJobs().count == 2)
+}
+
+private func progress(_ id: Job.ID, received: Int64) -> JobProgress {
+    JobProgress(jobID: id, received: received, total: 100, bytesPerSecond: 1, eta: nil, connectionsActive: 1,
+                connectionsTarget: 1, resumable: true, segments: [], sources: [])
+}
+
+@Test func theNameFollowsTheContainerThatWasWritten() async throws {
+    let h = try await Harness.started()
+    let id = await h.queue.add([draft("show.m3u8")])[0]
+    await eventually { h.media.state.withLock { !$0.started.isEmpty } }
+    #expect(await h.job(id)?.name == "show.mp4")
+    h.media.send(.finished(FinishedDownload(jobID: id, partPath: "/nowhere/show.mp4.macdmpart.mkv", bytes: 9)), to: id)
+    h.media.end(id)
+    await eventually { await h.status(id) == .completed }
+    #expect(await h.job(id)?.name == "show.mkv")
+}

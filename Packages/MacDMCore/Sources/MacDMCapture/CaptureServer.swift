@@ -12,6 +12,10 @@ public actor CaptureServer {
     static let readTimeout = Duration.seconds(5)
     static let maximumConnections = 64
     static let maximumBrowsers = 32
+    /// Requests remembered so that they can be repeated or taken back.
+    static let maximumRequests = 256
+    /// Names the browser on every authenticated request; used for `lastSeen()` and nothing else.
+    static let browserHeader = "X-MacDM-Browser"
 
     private let paths: AppPaths
     private let handler: any CaptureHandling
@@ -27,6 +31,10 @@ public actor CaptureServer {
     /// Changes with every new token.
     private var tokenGeneration = 0
     private var seen: [String: Date] = [:]
+    private var requests: [UUID: RequestState] = [:]
+    /// Oldest first.
+    private var requestOrder: [UUID] = []
+    private var failureStreams: [UUID: AsyncStream<Int>.Continuation] = [:]
 
     /// Never give it a request target, header, body, or URL: any of them may hold a secret.
     private static let log = Logger(subsystem: "local.macdm.app", category: "capture")
@@ -88,11 +96,29 @@ public actor CaptureServer {
     }
 
     /// Lets the next `start` open the same port again.
-    private func listenerFailed(port: Int) {
+    func listenerFailed(port: Int) {
         guard listener?.port == port else { return }
         Self.log.error("The capture listener stopped working")
+        // Its other socket may still be open and would hold the port.
+        let old = listener
         listener = nil
+        Task { await old?.close() }
+        for stream in failureStreams.values { stream.yield(port) }
     }
+
+    /// nil when not listening, also after a listener that had started stopped working.
+    public func listeningPort() -> Int? { listener?.port }
+
+    /// The port of each listener that stops working without having been asked to.
+    public func listenerFailures() -> AsyncStream<Int> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: Int.self, bufferingPolicy: .bufferingNewest(1))
+        failureStreams[id] = continuation
+        continuation.onTermination = { [weak self] _ in Task { await self?.forgetFailureStream(id) } }
+        return stream
+    }
+
+    private func forgetFailureStream(_ id: UUID) { failureStreams[id] = nil }
 
     // MARK: Token
 
@@ -207,7 +233,7 @@ public actor CaptureServer {
             guard !allowed.isEmpty else { return .answer(.error(404, "notFound")) }
             return .answer(HTTPResponse(status: 204, extraHeaders: [
                 "Access-Control-Allow-Methods: \(allowed.joined(separator: ", "))",
-                "Access-Control-Allow-Headers: Authorization, Content-Type",
+                "Access-Control-Allow-Headers: Authorization, Content-Type, \(Self.browserHeader)",
                 "Access-Control-Max-Age: 600",
             ]))
         }
@@ -218,6 +244,7 @@ public actor CaptureServer {
                 }
                 return .answer(.error(401, "unauthorized"))
             }
+            if let browser = head[Self.browserHeader.lowercased()].flatMap(JobsPayload.browserName) { recordSeen(browser) }
         }
         guard !allowed.isEmpty else { return .answer(.error(404, "notFound")) }
         guard let route = Route(method: head.method, target: head.target) else {
@@ -271,6 +298,8 @@ public actor CaptureServer {
             return await handler.resumeJob(id) ? .json(200, [String: String]()) : .error(404, "notFound")
         case .addJobs:
             return await addJobs(body)
+        case .withdraw(let id):
+            return .json(200, WithdrawReply(kept: await withdraw(id)))
         }
     }
 
@@ -289,17 +318,72 @@ public actor CaptureServer {
             return .json(201, AddReply())
         }
 
+        let reply: AddReply
+        if let id = payload.requestID {
+            switch requests[id] {
+            // The browser took it back before it got here, and is downloading the file itself.
+            case .withdrawn: return .error(409, "withdrawn")
+            // The same request again: the same answer, and nothing added twice.
+            case .submitted(let earlier): reply = await earlier.value
+            case nil:
+                let task = Task { [handler] in await Self.submit(payload.drafts, to: handler) }
+                remember(.submitted(task), for: id)
+                reply = await task.value
+            }
+        } else {
+            reply = await Self.submit(payload.drafts, to: handler)
+        }
+        // The extension cancels the browser's own download on 201, so never say it for nothing.
+        guard !reply.ids.isEmpty || !reply.duplicates.isEmpty || reply.completed != nil
+        else { return .error(503, "notAccepted") }
+        return .json(201, reply)
+    }
+
+    private static func submit(_ drafts: [JobDraft], to handler: any CaptureHandling) async -> AddReply {
         var reply = AddReply()
-        for (index, outcome) in await handler.submit(payload.drafts).enumerated() {
+        for (index, outcome) in await handler.submit(drafts).enumerated() {
             switch outcome {
             case .added(let id): reply.ids.append(id)
-            case .duplicate(let id), .duplicateCompleted(let id): reply.duplicates.append(id)
+            case .duplicate(let id): reply.duplicates.append(id)
+            case .duplicateCompleted(let id): reply.completed = (reply.completed ?? []) + [id]
             case .rejected: reply.rejected = (reply.rejected ?? []) + [index]
             }
         }
-        // The extension cancels the browser's own download on 201, so never say it for nothing.
-        guard !reply.ids.isEmpty || !reply.duplicates.isEmpty else { return .error(503, "notAccepted") }
-        return .json(201, reply)
+        return reply
+    }
+
+    // MARK: Taking a request back
+
+    private enum RequestState {
+        case submitted(Task<AddReply, Never>)
+        /// The value says whether MacDM kept the download.
+        case withdrawn(Task<Bool, Never>)
+    }
+
+    /// The browser stopped waiting for the answer to this request. Returns whether MacDM keeps the
+    /// download: exactly one of the two should have it. The request may still be on its way, being
+    /// worked on, or long done.
+    private func withdraw(_ id: UUID) async -> Bool {
+        let submitted: Task<AddReply, Never>?
+        switch requests[id] {
+        case .withdrawn(let earlier): return await earlier.value
+        case .submitted(let task): submitted = task
+        case nil: submitted = nil
+        }
+        let task = Task { [handler] in
+            guard let reply = await submitted?.value else { return false }
+            // The file was already on its way here before this request.
+            var kept = !reply.duplicates.isEmpty
+            for job in reply.ids where await !handler.withdraw(job) { kept = true }
+            return kept
+        }
+        remember(.withdrawn(task), for: id)
+        return await task.value
+    }
+
+    private func remember(_ state: RequestState, for id: UUID) {
+        if requests.updateValue(state, forKey: id) == nil { requestOrder.append(id) }
+        if requestOrder.count > Self.maximumRequests { requests[requestOrder.removeFirst()] = nil }
     }
 
     private struct Ping: Encodable {
@@ -321,9 +405,17 @@ public actor CaptureServer {
 
     private struct AddReply: Encodable {
         var ids: [Job.ID] = []
+        /// Jobs that were already downloading the same link.
         var duplicates: [Job.ID] = []
+        /// Jobs that finished downloading the same link earlier. Nothing was added for them: the app
+        /// asks the owner. Absent when there are none.
+        var completed: [Job.ID]?
         /// Positions in the request of jobs the queue would not take. Absent when it took them all.
         var rejected: [Int]?
+    }
+
+    private struct WithdrawReply: Encodable {
+        var kept: Bool
     }
 
     private static let version =
@@ -347,6 +439,8 @@ public enum CaptureServerError: Error, Sendable, Equatable {
 enum Route: Equatable {
     case ping, status, addJobs, activeJobs, captureSettings
     case pause(Job.ID), resume(Job.ID)
+    /// The id the browser gave its `POST /v1/jobs`.
+    case withdraw(UUID)
 
     static let pingTarget = "/v1/ping"
     static let maximumRows = 20
@@ -359,8 +453,8 @@ enum Route: Equatable {
         case ("GET", "/v1/jobs?state=active"): self = .activeJobs
         case ("GET", "/v1/settings/capture"): self = .captureSettings
         case ("POST", _):
-            guard let (id, isPause) = Self.jobAction(target) else { return nil }
-            self = isPause ? .pause(id) : .resume(id)
+            guard let action = Self.action(target) else { return nil }
+            self = action
         default: return nil
         }
     }
@@ -370,14 +464,19 @@ enum Route: Equatable {
         switch target {
         case pingTarget, "/v1/status", "/v1/settings/capture", "/v1/jobs?state=active": ["GET"]
         case "/v1/jobs": ["GET", "POST"]
-        default: jobAction(target) == nil ? [] : ["POST"]
+        default: action(target) == nil ? [] : ["POST"]
         }
     }
 
-    private static func jobAction(_ target: String) -> (Job.ID, isPause: Bool)? {
+    private static func action(_ target: String) -> Route? {
         let parts = target.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 5, parts[0].isEmpty, parts[1] == "v1", parts[2] == "jobs", parts[3].utf8.count == 36,
-              let id = UUID(uuidString: String(parts[3])), parts[4] == "pause" || parts[4] == "resume" else { return nil }
-        return (id, parts[4] == "pause")
+        guard parts.count == 5, parts[0].isEmpty, parts[1] == "v1", parts[3].utf8.count == 36,
+              let id = UUID(uuidString: String(parts[3])) else { return nil }
+        switch (parts[2], parts[4]) {
+        case ("jobs", "pause"): return .pause(id)
+        case ("jobs", "resume"): return .resume(id)
+        case ("requests", "withdraw"): return .withdraw(id)
+        default: return nil
+        }
     }
 }

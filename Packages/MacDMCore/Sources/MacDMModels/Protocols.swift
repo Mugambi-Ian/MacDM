@@ -132,4 +132,12 @@ public protocol CaptureHandling: DraftAccepting {
     func pauseJob(_ id: Job.ID) async -> Bool
     func resumeJob(_ id: Job.ID) async -> Bool
     func captureSettings() async -> Settings
+    /// The browser gave up waiting for the answer to the request that made this job, and still has
+    /// the download. Removes the job and returns true if it has received nothing yet; false if it
+    /// stays. True also when the job is already gone.
+    func withdraw(_ id: Job.ID) async -> Bool
+}
+
+extension CaptureHandling {
+    public func withdraw(_ id: Job.ID) async -> Bool { false }
 }

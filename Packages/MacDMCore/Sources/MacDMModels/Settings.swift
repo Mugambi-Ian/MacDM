@@ -59,8 +59,9 @@ public struct Settings: Codable, Sendable, Equatable {
     public var scheduleWindows: [ScheduleWindow] = []
     public var bandwidthWindows: [BandwidthWindow] = []
     public var preventSleepWhileDownloading: Bool = true
-    /// Low Data Mode.
-    public var pauseOnConstrainedNetwork: Bool = true
+    /// Low Data Mode. Off: it asks apps to do less on their own, and a download is something the
+    /// owner asked for.
+    public var pauseOnConstrainedNetwork: Bool = false
     /// Personal hotspot, cellular.
     public var pauseOnExpensiveNetwork: Bool = false
 

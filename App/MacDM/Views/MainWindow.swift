@@ -11,7 +11,7 @@ struct MainWindow: View {
             Sidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
         } detail: {
-            JobTable(model: model)
+            content
                 .modifier(ClipboardOfferBanner(model: model))
                 .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar(model: model) }
         }
@@ -25,12 +25,30 @@ struct MainWindow: View {
         .sheet(item: $model.addRequest) { request in AddSheet(model: model, request: request) }
         .sheet(item: $model.prompt) { prompt in PromptSheet(model: model, prompt: prompt) }
         .modifier(RemovalAlerts(model: model))
+        .modifier(OptionalFeedPresentations(model: model.feeds))
         .alert("MacDM", isPresented: Binding(get: { model.alertMessage != nil },
                                              set: { if !$0 { model.alertMessage = nil } })) {
             Button("OK") {}
         } message: {
             Text(model.alertMessage ?? "")
         }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let feeds = model.feeds, let id = model.sidebar.feedID {
+            FeedDetailView(model: feeds, feedID: id)
+        } else {
+            JobTable(model: model)
+        }
+    }
+}
+
+private struct OptionalFeedPresentations: ViewModifier {
+    let model: FeedsModel?
+
+    func body(content: Content) -> some View {
+        // In the background, so that the window keeps its state when the feeds arrive.
+        content.background { if let model { Color.clear.feedPresentations(model) } }
     }
 }
 

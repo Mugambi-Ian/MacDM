@@ -4,6 +4,7 @@ import MacDMModels
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var model: AppModel?
+    private var handoff: HandoffReceiver?
     static let quitPatience = Duration.seconds(20)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -12,6 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LoginLaunch.isLoginItem(NSAppleEventManager.shared().currentAppleEvent) {
             model.desktop?.suppressMainWindow()
         }
+        if let stack = model.services.stack {
+            handoff = HandoffReceiver(paths: stack.paths) { [weak self] in self?.receive($0) }
+            handoff?.start()
+        }
         // Refreshes the unpacked extension folder; a failure is retried from Settings.
         let extensionInstaller = ExtensionInstaller.bundled(into: model.support.paths)
         Task.detached { _ = try? extensionInstaller?.installIfNewer() }
@@ -19,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await model.start()
             model.desktop?.start()
             CaptureHub.shared.modelDidStart(model)
+            await model.startServices(hub: .shared)
             #if DEBUG
             await Self.loadLaunchSample(model)
             #endif
@@ -40,7 +46,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     /// Dock drops and "Open With": links and link files. `macdm:` links go to the capture hub.
-    func application(_ application: NSApplication, open urls: [URL]) {
+    func application(_ application: NSApplication, open urls: [URL]) { open(urls) }
+
+    func applicationDidBecomeActive(_ notification: Notification) { handoff?.look() }
+
+    /// From a second copy, which has ended. Opened with nothing, it wanted the window.
+    private func receive(_ urls: [URL]) {
+        if urls.isEmpty {
+            Self.model?.desktop?.showMainWindow()
+        } else {
+            open(urls)
+            // A file brings no window with it.
+            if urls.contains(where: { $0.scheme?.lowercased() != MacDMLink.scheme }) { Self.model?.desktop?.showMainWindow() }
+        }
+    }
+
+    private func open(_ urls: [URL]) {
         CaptureHub.shared.open(urls)
         Self.model?.receive(LinkInput.urls(opened: urls), origin: .dragDrop)
     }

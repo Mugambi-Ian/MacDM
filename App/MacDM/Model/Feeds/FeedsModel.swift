@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import MacDMFeeds
 import MacDMModels
@@ -27,6 +26,10 @@ final class FeedsModel {
     /// The integrator copies the list into the app's own settings here, so that saving another
     /// setting does not write back an old list of feeds.
     @ObservationIgnored var feedsDidChange: (@MainActor ([Feed]) -> Void)?
+
+    /// Set by the app, whose clipboard watcher has to know what MacDM itself copied.
+    @ObservationIgnored var copyText: @MainActor (String) -> Void = { _ in }
+    @ObservationIgnored var openFile: @MainActor (URL) -> Void = { _ in }
 
     let controller: FeedController
     let settings: any SettingsStoring
@@ -136,7 +139,7 @@ final class FeedsModel {
     /// Double-click: opens a downloaded file, otherwise queues the item.
     func activate(_ item: FeedItem) {
         if let file = downloadedFile(item) {
-            NSWorkspace.shared.open(file)
+            openFile(file)
         } else if canDownload(item) {
             download([item])
         }
@@ -161,8 +164,7 @@ final class FeedsModel {
     }
 
     func copyLink(_ feed: Feed) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(feed.url.absoluteString, forType: .string)
+        copyText(feed.url.absoluteString)
     }
 
     func remove(_ feed: Feed) {

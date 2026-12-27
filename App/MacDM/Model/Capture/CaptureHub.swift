@@ -77,6 +77,12 @@ final class CaptureHub {
         }
     }
 
+    /// Opens the sheet for links a browser handed over. `finished` are those downloaded before.
+    func confirm(_ drafts: [JobDraft], finished: [AddRequest.Finished] = [], in model: AppModel) {
+        guard let origin = drafts.first?.origin else { return }
+        present(AddRequest(urls: LinkInput.unique(drafts.map(\.url)), origin: origin, captured: drafts, finished: finished), in: model)
+    }
+
     private func present(_ request: AddRequest, in model: AppModel) {
         showMainWindow(of: model)
         guard waiting.count < Self.maximumWaiting,
@@ -89,7 +95,7 @@ final class CaptureHub {
     private func presentNext(in model: AppModel) {
         guard !waiting.isEmpty, !observing else { return }
         let busy = withObservationTracking {
-            model.addRequest != nil || model.prompt != nil || model.importSession != nil
+            model.addRequest != nil || model.prompt != nil || model.importSession != nil || model.feeds?.editor != nil
         } onChange: { [weak self, weak model] in
             // Runs before the change lands; look again afterwards.
             Task { @MainActor in

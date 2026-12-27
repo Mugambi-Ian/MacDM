@@ -12,6 +12,9 @@ export const SETTINGS_FRESH = 60000;
 export const BADGE_TIME = 2000;
 const BYPASS_FRESH = 5000;
 const BYPASS_SAME_URL = 30000;
+// How long after a form was sent its download may begin.
+const FORM_FRESH = 600000;
+const FORMS_KEPT = 50;
 const SCRIPT_ID = "macdm-content";
 
 export const MENUS = [
@@ -34,14 +37,15 @@ function selectedLinks() {
     .map((a) => String(a.href));
 }
 
-export function createBackground({ platform, fetch, now, setTimeout, clearTimeout }) {
+export function createBackground({ platform, fetch, now, setTimeout, clearTimeout, randomUUID }) {
   const api = platform.api;
-  const client = createClient({ fetch, setTimeout, clearTimeout });
+  const client = createClient({ fetch, setTimeout, clearTimeout, browserName: () => platform.browserName() });
   let pingAt = null;
   let settingsCache = null;
   let bypasses = [];
   let optionHeldAt = null;
   let media = null;
+  let forms = null;
   let badgeRun = 0;
 
   const loadOptions = async () => readOptions(await api.storage.local.get(OPTION_KEYS), platform);
@@ -121,25 +125,45 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
 
   // Sending.
 
-  // True only when MacDM answered 201 and took at least one job.
-  async function post(options, jobs, confirm) {
-    if (!jobs.length) return { ok: false, omitted: 0 };
-    const { body, omitted } = buildRequest(jobs, { confirm, browser: platform.browserName() });
+  // `taken`: MacDM is downloading the file, so nobody else has to. `ok`: it has at least been dealt
+  // with, which includes MacDM asking the owner. With `recall` the browser still has a copy of its
+  // own: when no answer comes in time the request is taken back, so that only one of the two goes on.
+  async function post(options, jobs, { confirm = false, recall = false } = {}) {
+    const failed = { ok: false, taken: false, omitted: 0 };
+    if (!jobs.length) return failed;
+    const request = recall ? randomUUID() : undefined;
+    const { body, omitted } = buildRequest(jobs, { confirm, browser: platform.browserName(), request });
     try {
       const { status, json } = await client.addJobs(options, body);
-      // Only duplicates means nothing new was queued, unless the app is asking the owner.
-      const ok = status === 201 && (body.confirm || json?.ids?.length !== 0);
-      return { ok, omitted };
+      if (status !== 201) return { ...failed, omitted };
+      const count = (list) => (Array.isArray(list) ? list.length : 0);
+      // A duplicate is already on its way here. A file finished earlier is not: the app asks, and
+      // until the owner answers the browser's copy is the only one.
+      const taken = count(json?.ids) + count(json?.duplicates) > 0;
+      const ok = taken || body.confirm || count(json?.completed) > 0;
+      return { ok, taken, omitted: omitted + count(json?.rejected) };
     } catch {
       pingAt = null;
-      return { ok: false, omitted };
+      const kept = recall && (await keptAfterAll(options, request));
+      return { ok: kept, taken: kept, omitted };
+    }
+  }
+
+  // True when MacDM had begun after all and keeps the download.
+  async function keptAfterAll(options, request) {
+    try {
+      const { status, json } = await client.withdraw(options, request);
+      return status === 200 && json?.kept === true;
+    } catch {
+      return false;
     }
   }
 
   // Context menu, popup and click hand-offs: explicit requests for particular URLs.
-  async function send(inputs, { confirm = false, tabId } = {}) {
+  async function send(inputs, { confirm = false, recall = false, tabId } = {}) {
     const options = await loadOptions();
     let ok = false;
+    let taken = false;
     let omitted = 0;
     if (options.token && inputs.length) {
       const jobs = [];
@@ -148,11 +172,11 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
         const job = buildJob({ ...input, cookies, userAgent: platform.userAgent });
         if (job) jobs.push(job);
       }
-      ({ ok, omitted } = await post(options, jobs, confirm));
+      ({ ok, taken, omitted } = await post(options, jobs, { confirm, recall }));
       omitted += Math.max(0, inputs.length - 200);
     }
     await flash(ok && !omitted ? "✓" : "!", tabId);
-    return { ok, omitted };
+    return { ok, taken, omitted };
   }
 
   // Chromium download take-over.
@@ -168,11 +192,38 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
     return true;
   }
 
+  // Requests with a body, by address. Kept for the session: the browser may stop this worker while
+  // the server is still preparing the file.
+  function loadForms() {
+    forms ??= (async () => (await api.storage.session?.get("forms"))?.forms ?? [])().catch(() => []);
+    return forms;
+  }
+
+  // The browser reports requests only for sites the extension has access to.
+  async function onRequest(details) {
+    if (details.method === "GET" || details.method === "HEAD" || !M.isWebURL(details.url)) return;
+    const time = now();
+    const list = await loadForms();
+    list.push({ url: details.url, at: time });
+    const kept = list.filter((form) => time - form.at < FORM_FRESH).slice(-FORMS_KEPT);
+    list.splice(0, list.length, ...kept);
+    await api.storage.session?.set({ forms: list });
+  }
+
+  async function cameFromForm(item) {
+    const time = now();
+    return (await loadForms()).some(
+      (form) => time - form.at < FORM_FRESH && (form.url === item.url || form.url === item.finalUrl),
+    );
+  }
+
   // Resolves true once MacDM has the download. Any "no" or failure leaves it to the browser.
   async function takeOver(item) {
     const bypassed = takeBypass(item);
     const options = await loadOptions();
     if (!decideLocal(item, options, bypassed).take) return false;
+    // MacDM could only ask for the address again, without what the form sent.
+    if (await cameFromForm(item)) return false;
     const settings = await captureSettings(options);
     if (!settings || !decideWithSettings(item, options, settings).take) return false;
     if (!(await isRunning(options))) return false;
@@ -190,7 +241,7 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
     });
     // Without its cookies the download could fail in MacDM, so the browser keeps it.
     if (!job || (cookies && !job.cookies)) return false;
-    return (await post(options, [job], false)).ok;
+    return (await post(options, [job], { recall: true })).taken;
   }
 
   async function onDeterminingFilename(item, suggest) {
@@ -381,7 +432,7 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
     try {
       const { status, json } = await client.activeJobs(options);
       if (status === 401) return state;
-      const jobs = Array.isArray(json) ? json : json?.jobs;
+      const jobs = json?.jobs;
       state.connection = "connected";
       state.jobs = Array.isArray(jobs) ? jobs.slice(0, 5) : [];
     } catch {
@@ -425,7 +476,9 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
         && M.matchesCapture(M.fileNameFromURL(url), settings.captureExtensions)
         && M.siteAllowed(referrer, url, rules);
       if (!wanted) return { ok: false };
-      return send([{ url, referrer }], { tabId: sender.tab?.id });
+      // The page follows the link itself unless MacDM has it.
+      const { taken } = await send([{ url, referrer }], { recall: true, tabId: sender.tab?.id });
+      return { ok: taken };
     },
     async media(message, sender) {
       if (sender.tab?.id === undefined || !(await loadOptions()).detectMedia) return;
@@ -500,6 +553,12 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
         onDeterminingFilename(item, suggest);
         return true; // suggest() is called later.
       });
+    }
+    if (platform.hasDownloads) {
+      api.webRequest?.onBeforeRequest.addListener(
+        (details) => { onRequest(details).catch(() => {}); },
+        { urls: ["<all_urls>"], types: ["main_frame", "sub_frame", "other"] },
+      );
     }
     api.webRequest?.onHeadersReceived.addListener(
       (details) => { onHeaders(details).catch(() => {}); },

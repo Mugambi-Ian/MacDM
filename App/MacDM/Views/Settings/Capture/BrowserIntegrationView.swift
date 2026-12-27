@@ -84,7 +84,8 @@ struct BrowserIntegrationView: View {
         guard let tokens else { return }
         Task {
             do {
-                model.system.copy(try await tokens.token())
+                CaptureSettingsModel.copyConcealed(try await tokens.token())
+                model.desktop?.didWritePasteboard()
                 notice = String(localized: "The pairing token was copied.")
             } catch {
                 notice = String(localized: "The pairing token is not available.")

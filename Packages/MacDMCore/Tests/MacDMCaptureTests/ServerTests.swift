@@ -174,7 +174,7 @@ private let simpleJob = #"{"url":"https://example.com/file.zip"}"#
                 h.request("OPTIONS", "/v1/jobs", token: .some(nil), origin: origin, headers: ask)))
             #expect(reply.status == 204)
             #expect(reply.headers["access-control-allow-origin"] == origin)
-            #expect(reply.headers["access-control-allow-headers"] == "Authorization, Content-Type")
+            #expect(reply.headers["access-control-allow-headers"] == "Authorization, Content-Type, X-MacDM-Browser")
             #expect(reply.headers["access-control-allow-credentials"] == nil)
             #expect(reply.headers["vary"] == "Origin")
         }
@@ -340,14 +340,123 @@ private let simpleJob = #"{"url":"https://example.com/file.zip"}"#
         let reply = try #require(try await h.post(simpleJob))
         #expect(reply.status == 201)
         #expect(reply.json?["ids"] == .array([.string(added.uuidString)]))
-        #expect(reply.json?["duplicates"] == .array([.string(twin.uuidString), .string(done.uuidString)]))
+        #expect(reply.json?["duplicates"] == .array([.string(twin.uuidString)]))
+        #expect(reply.json?["completed"] == .array([.string(done.uuidString)]))
         #expect(reply.json?["rejected"] == .array([.int(2)]))
         // A 201 makes the extension cancel the browser's download, so taking nothing must not say it.
         await h.handler.set(outcomes: [refusal])
         #expect(try await h.post(simpleJob)?.status == 503)
     }
 
+    // MARK: Taking a request back
+
+    private func withdraw(_ h: Harness, _ id: UUID) async throws -> Bool? {
+        let reply = try await h.send(h.request("POST", "/v1/requests/\(id.uuidString)/withdraw", body: "{}"))
+        #expect(reply?.status == 200)
+        return reply?.json?["kept"]?.boolValue
+    }
+
+    @Test(arguments: [true, false]) func aWithdrawnRequestEndsWithOneOwner(kept: Bool) async throws {
+        let h = try await Harness(), id = UUID(), job = UUID()
+        await h.handler.set(outcomes: [.added(job)])
+        await h.handler.set(keeps: kept)
+        #expect(try await h.post(simpleJob, extra: #","request":"\#(id.uuidString)""#)?.status == 201)
+        #expect(try await withdraw(h, id) == kept)
+        // Asking again changes nothing.
+        #expect(try await withdraw(h, id) == kept)
+        #expect(await h.handler.withdrawn == [job])
+    }
+
+    @Test func aRequestTakenBackBeforeItArrivesIsRefused() async throws {
+        let h = try await Harness(), id = UUID()
+        #expect(try await withdraw(h, id) == false)
+        #expect(try await h.post(simpleJob, extra: #","request":"\#(id.uuidString)""#)?.status == 409)
+        #expect(await h.handler.submitted.isEmpty)
+    }
+
+    @Test func aRequestTakenBackWhileItIsWorkedOnWaitsForTheOutcome() async throws {
+        let h = try await Harness(), id = UUID(), job = UUID()
+        await h.handler.set(outcomes: [.added(job)])
+        await h.handler.holdSubmission()
+        async let answer = h.post(simpleJob, extra: #","request":"\#(id.uuidString)""#)
+        #expect(await eventually { await h.handler.isHolding })
+        async let kept = withdraw(h, id)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await h.handler.withdrawn.isEmpty)
+        await h.handler.release()
+        #expect(try await kept == false)
+        _ = try await answer
+        #expect(await h.handler.withdrawn == [job])
+    }
+
+    @Test func theSameRequestTwiceAddsOnce() async throws {
+        let h = try await Harness(), extra = #","request":"\#(UUID().uuidString)""#
+        let first = try #require(try await h.post(simpleJob, extra: extra))
+        let second = try #require(try await h.post(simpleJob, extra: extra))
+        #expect(first.json == second.json)
+        #expect(await h.handler.submitted.count == 1)
+    }
+
+    @Test func whatWasAlreadyComingStaysAndWhatWasFinishedDoesNot() async throws {
+        let h = try await Harness(), twin = UUID(), done = UUID()
+        await h.handler.set(outcomes: [.duplicate(existing: UUID())])
+        _ = try await h.post(simpleJob, extra: #","request":"\#(twin.uuidString)""#)
+        #expect(try await withdraw(h, twin) == true)
+        await h.handler.set(outcomes: [.duplicateCompleted(existing: UUID())])
+        _ = try await h.post(simpleJob, extra: #","request":"\#(done.uuidString)""#)
+        #expect(try await withdraw(h, done) == false)
+        #expect(await h.handler.withdrawn.isEmpty)
+    }
+
+    @Test func requestIdsAreCheckedAndForgottenInOrder() async throws {
+        let h = try await Harness()
+        #expect(try await h.post(simpleJob, extra: #","request":"1""#)?.status == 400)
+        #expect(try await h.send(h.request("POST", "/v1/requests/1/withdraw", body: "{}"))?.status == 404)
+        #expect(try await h.send(h.request("GET", "/v1/requests/\(UUID().uuidString)/withdraw"))?.status == 405)
+        #expect(try await h.send(h.request("POST", "/v1/requests/\(UUID().uuidString)/withdraw", token: .some(nil),
+                                           body: "{}"))?.status == 401)
+    }
+
+    // MARK: The browser's name
+
+    @Test func theBrowserHeaderCountsOnlyWithTheToken() async throws {
+        let h = try await Harness()
+        let header = ["X-MacDM-Browser: Brave"]
+        #expect(try await h.send(h.request("GET", "/v1/ping", token: .some(nil), headers: header))?.status == 200)
+        #expect(try await h.send(h.request("GET", "/v1/status", token: .some(nil), headers: header))?.status == 401)
+        #expect(await h.server.lastSeen().isEmpty)
+        #expect(try await h.send(h.request("GET", "/v1/status", headers: header))?.status == 200)
+        #expect(Array(await h.server.lastSeen().keys) == ["Brave"])
+        // Only shown, so it is cut to size; sent twice it is refused like every header that counts.
+        let long = ["X-MacDM-Browser: " + String(repeating: "x", count: 500)]
+        #expect(try await h.send(h.request("GET", "/v1/status", headers: long))?.status == 200)
+        #expect(await h.server.lastSeen().keys.map(\.count).max() == JobsPayload.maximumBrowserName)
+        #expect(try await h.send(h.request("GET", "/v1/status", headers: header + header)) == nil)
+    }
+
+    @Test func aPreflightAllowsTheBrowserHeader() async throws {
+        let h = try await Harness()
+        let origin = "chrome-extension://" + String(repeating: "a", count: 32)
+        let reply = try #require(try await h.send(h.request(
+            "OPTIONS", "/v1/status", token: .some(nil), origin: origin,
+            headers: ["Access-Control-Request-Method: GET", "Access-Control-Request-Headers: x-macdm-browser"])))
+        #expect(reply.status == 204)
+        #expect(reply.headers["access-control-allow-headers"]?.contains("X-MacDM-Browser") == true)
+    }
+
     // MARK: Listener
+
+    @Test func saysWhetherItIsListening() async throws {
+        let h = try await Harness()
+        #expect(await h.server.listeningPort() == h.port)
+        var failures = await h.server.listenerFailures().makeAsyncIterator()
+        await h.server.listenerFailed(port: h.port)
+        #expect(await h.server.listeningPort() == nil)
+        #expect(await failures.next() == h.port)
+        #expect(try await h.server.start(port: 0) > 0)
+        await h.server.stop()
+        #expect(await h.server.listeningPort() == nil)
+    }
 
     @Test func listensOnBothLoopbackAddresses() async throws {
         let h = try await Harness()

@@ -249,6 +249,7 @@ extension QueueController {
             engineDidPause(run, state)
         case .finished(let finished):
             run.finished = finished
+            if run.isMedia { takeContainer(of: finished, for: id) }
             change(id) {
                 $0.receivedBytes = finished.bytes
                 $0.totalBytes = finished.bytes
@@ -323,6 +324,17 @@ extension QueueController {
             if let total = probe.total, total >= 0 { $0.totalBytes = total }
         }
         if name != job.name { assignArchiveSets(in: job.destinationDirectory) }
+    }
+
+    /// A stream that does not fit into an MP4 is written as MKV. The name must say what the file is.
+    private func takeContainer(of finished: FinishedDownload, for id: Job.ID) {
+        guard let job = jobs[id] else { return }
+        let actual = (finished.partPath as NSString).pathExtension.lowercased()
+        let named = job.name as NSString
+        guard let container = MediaContainer(rawValue: actual), named.pathExtension.lowercased() != actual else { return }
+        let base = MediaContainer(rawValue: named.pathExtension.lowercased()) == nil
+            ? job.name : named.deletingPathExtension
+        change(id) { $0.name = FileName.sanitise(base + "." + container.rawValue) }
     }
 
     private func addWarning(_ text: String, to id: Job.ID) {

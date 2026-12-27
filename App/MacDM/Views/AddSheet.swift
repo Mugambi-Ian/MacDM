@@ -40,7 +40,7 @@ struct AddSheet: View {
             underlineInvalidLines()
         }
         .onAppear(perform: underlineInvalidLines)
-        .task(id: form.probeTarget) { await form.runProbe(model.queue) }
+        .task(id: form.probeTarget) { await form.runProbe(model.queue, settings: model.settings) }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { choose(url.path(percentEncoded: false)) }
         }
@@ -61,7 +61,17 @@ struct AddSheet: View {
                     .foregroundStyle(.red)
                     .lineLimit(2)
             }
+            if form.wasDownloadedBefore, !form.duplicates.isEmpty {
+                Text("You downloaded this before, so MacDM left it to your browser. “Download Again” gets another copy with MacDM; cancel it in the browser if you don’t need both.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             probeStatus
+            if form.sendsBrowserSecrets {
+                Text("The cookies your browser handed over are sent with this download.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if form.urls.count > 1 {
                 Picker("Treat extra lines as", selection: $form.asMirrors) {
                     Text("Separate downloads").tag(false)
@@ -110,12 +120,25 @@ struct AddSheet: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .accessibilityIdentifier("add.probe")
-            case .failed(let message):
+            case .stream(let stream):
+                Text(verbatim: Self.describe(stream))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("add.probe")
+            case .failed(let message), .refused(let message):
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.red)
             }
         }
+    }
+
+    private static func describe(_ stream: AddForm.Stream) -> String {
+        [stream.title ?? String(localized: "Video stream"),
+         stream.height.map { String(localized: "\($0)p") },
+         stream.duration.map { $0.formatted(.time(pattern: .hourMinuteSecond)) }]
+            .compactMap(\.self).joined(separator: " — ")
     }
 
     private var destinationSection: some View {
@@ -179,7 +202,7 @@ struct AddSheet: View {
                 TextField("User name", text: $form.user)
                 SecureField("Password", text: $form.password)
                 SecureField("Authorization header", text: $form.authorizationHeader, prompt: Text("Raw header instead"))
-                if form.isSingle {
+                if form.isSingle, Features.verifiesChecksums {
                     TextField("SHA-256", text: $form.sha256)
                     if !form.isHashValid {
                         Text("A SHA-256 has 64 hexadecimal characters.").font(.caption).foregroundStyle(.red)

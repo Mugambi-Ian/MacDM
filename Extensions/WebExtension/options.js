@@ -8,6 +8,7 @@ const client = createClient({
   fetch: (...args) => globalThis.fetch(...args),
   setTimeout: (run, ms) => globalThis.setTimeout(run, ms),
   clearTimeout: (timer) => globalThis.clearTimeout(timer),
+  browserName: () => platform.browserName(),
 });
 const byId = (id) => document.getElementById(id);
 const say = (text) => { byId("result").textContent = text; };
@@ -17,6 +18,7 @@ const load = async () => readOptions(await api.storage.local.get(OPTION_KEYS), p
 const NEEDS = {
   interceptClicks: { origins: ["<all_urls>"] },
   detectMedia: { origins: ["<all_urls>"] },
+  detectForms: { origins: ["<all_urls>"] },
   sendCookies: { permissions: ["cookies"], origins: ["<all_urls>"] },
 };
 
@@ -28,10 +30,12 @@ async function show() {
   byId("port").value = options.port;
   byId("bypassKey").value = options.bypassKey;
   byId("disabledSites").value = options.disabledSites.join("\n");
-  for (const key of ["enabled", "interceptDownloads", "interceptClicks", "detectMedia", "sendCookies"]) {
+  for (const key of ["enabled", "interceptDownloads", "interceptClicks", "detectMedia", "detectForms", "sendCookies"]) {
     byId(key).checked = options[key];
   }
-  byId("interceptDownloads-row").hidden = !platform.hasDownloads;
+  for (const id of ["interceptDownloads-row", "detectForms-row", "detectForms-note"]) {
+    byId(id).hidden = !platform.hasDownloads;
+  }
 }
 
 // False when the field holds something that is not a token.
@@ -79,7 +83,7 @@ async function release() {
   const options = await load();
   const gone = { permissions: [], origins: [] };
   if (!options.sendCookies) gone.permissions.push("cookies");
-  if (!options.sendCookies && !options.interceptClicks && !options.detectMedia) gone.origins.push("<all_urls>");
+  if (![options.sendCookies, options.interceptClicks, options.detectMedia, options.detectForms].includes(true)) gone.origins.push("<all_urls>");
   try {
     await api.permissions.remove(gone);
   } catch {
@@ -90,7 +94,8 @@ async function release() {
 byId("paste").addEventListener("click", async () => {
   try {
     byId("token").value = (await navigator.clipboard.readText()).trim();
-    if (await saveToken()) say("Token saved.");
+    // The app then lists this browser as connected.
+    await test();
   } catch {
     byId("token").focus();
     say("Press Command-V to paste into the field.");
@@ -98,7 +103,7 @@ byId("paste").addEventListener("click", async () => {
 });
 byId("test").addEventListener("click", test);
 byId("token").addEventListener("change", async () => {
-  if (byId("token").value.trim() && (await saveToken())) say("Token saved.");
+  if (byId("token").value.trim()) await test();
 });
 byId("port").addEventListener("change", async (event) => {
   await api.storage.local.set({ port: validPort(event.target.value) });
@@ -111,7 +116,7 @@ byId("disabledSites").addEventListener("change", async (event) => {
   await api.storage.local.set({ disabledSites });
   await show();
 });
-for (const key of ["enabled", "interceptDownloads", "interceptClicks", "detectMedia", "sendCookies"]) {
+for (const key of ["enabled", "interceptDownloads", "interceptClicks", "detectMedia", "detectForms", "sendCookies"]) {
   byId(key).addEventListener("change", (event) => toggle(key, event.target.checked));
 }
 

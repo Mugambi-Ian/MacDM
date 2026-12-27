@@ -239,7 +239,7 @@ private var fullSettings: Settings {
     #expect(Set(s.captureExtensions).isSuperset(of: ["mp4", "mp3", "zip", "dmg", "pdf", "iso"]))
     #expect(Set(s.captureExtensions).count == s.captureExtensions.count)
     #expect(!s.captureExtensions.contains("png") && !s.captureExtensions.contains("docx"))
-    #expect(s.preventSleepWhileDownloading && s.pauseOnConstrainedNetwork && !s.pauseOnExpensiveNetwork)
+    #expect(s.preventSleepWhileDownloading && !s.pauseOnConstrainedNetwork && !s.pauseOnExpensiveNetwork)
     #expect(s.torrentPort == 51413 && s.torrentListenEnabled && s.torrentMaxPeersPerTorrent == 50 && s.torrentMaxPeersTotal == 200)
     #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
     #expect(s.torrentSeedPolicy == .untilRatio(1.0))

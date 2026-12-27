@@ -119,7 +119,7 @@ struct CaptureSettingsView: View {
         } header: {
             Text("Browsers")
         } footer: {
-            Text("A browser appears after it hands a download to MacDM. Cookies are sent only if you turn on “Send cookies with captured downloads” in the extension’s options. MacDM keeps them with its passwords, not in the download list.")
+            Text("A browser appears once its extension has the pairing token. Cookies are sent only if you turn on “Send cookies with captured downloads” in the extension’s options. MacDM keeps them with its passwords, not in the download list.")
         }
     }
 
@@ -131,7 +131,7 @@ struct CaptureSettingsView: View {
         } header: {
             Text("Clipboard")
         } footer: {
-            Text("A link is offered when its file type is listed below or its site is allowed. Nothing is requested from the site until you accept. macOS may ask you to allow pasting.")
+            Text("A link is offered when its file type is listed below or its site is allowed. Nothing is requested from the site until you accept. macOS may ask you to allow pasting. A magnet link without trackers looks like any other text to macOS, and MacDM doesn’t read text it can’t tell is a link. Those are offered only if you allow MacDM to read the pasteboard in System Settings.")
         }
     }
 

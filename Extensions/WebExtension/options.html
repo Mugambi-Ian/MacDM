@@ -27,7 +27,10 @@
   <label><input type="checkbox" id="interceptClicks"> Intercept link clicks</label>
   <label><input type="checkbox" id="detectMedia"> Detect video on pages</label>
   <label><input type="checkbox" id="sendCookies"> Send cookies with captured downloads</label>
-  <p class="muted">The last three ask for access to all websites.</p>
+  <label id="detectForms-row"><input type="checkbox" id="detectForms"> Leave downloads started by a form to the browser</label>
+  <p class="muted" id="detectForms-note">MacDM cannot repeat a form you sent, so such a download would fail
+    there. The browser tells the extension about forms only with access to all websites.</p>
+  <p class="muted">Every choice from “Intercept link clicks” down asks for access to all websites.</p>
   <label>Hold to let the browser download
     <select id="bypassKey">
       <option value="alt">Option</option>
