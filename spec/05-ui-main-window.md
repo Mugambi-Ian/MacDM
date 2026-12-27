@@ -137,7 +137,7 @@ The table shows the downloads one after the other (List, the default), or under 
 - Folders are rows that open and close (`DisclosureTableRow`); all are open at first, and what the owner closed stays closed. View > Expand All Folders and Collapse All Folders.
 - The tree begins where the downloads are: what all folders have in common is not a row, and a folder that holds no download itself and leads to one folder only is joined with it ("a/b/c"). A row at the top says its path from the home folder ("~/Downloads").
 - Folders are in the order of the Finder and come before the downloads of their folder, which are in the table's sort order.
-- A folder's row says its name, the size and the number of the downloads under it, and their speed together while any runs. The whole path is its help tag.
+- A folder's row says its name, the size and the number of the downloads under it, and while any runs their speed together and the time left for all of them (section 11). The whole path is its help tag.
 - A selected folder stands for the downloads under it: the toolbar, the Download menu and the context menu act on them. Double-click and Return open or close it.
 - The filters of the sidebar and the search work as in the list; folders without a match are not shown.
 - Rows are not reordered by dragging in the tree.
@@ -281,7 +281,8 @@ Shown per spec/03 section 3. Width 560.
 
 A bottom bar inside the detail column (safe-area inset, bar material):
 
-- Left: "3 active — 7.9 MB/s"; when idle, "No active downloads"; when limited, a tortoise glyph and "limited to 1 MB/s".
+- Left: "3 active — 7.9 MB/s — 2 hr, 10 min left"; when idle, "No active downloads"; when limited, a tortoise glyph and "limited to 1 MB/s".
+- Time left for several downloads (owner, 2026-12-28): wherever a speed of several downloads together is shown (here, a folder's row, the menu bar panel), the time until all of them are done is beside it. It is what is left of those that run or are queued, over the speed of those that run. Paused, waiting and failed downloads do not count; a queued one whose size is not known yet is left out. It is not shown while nothing arrives or the size of one that runs is not known. The status item in the menu bar keeps to the speed: it has no room.
 - Right: free space on the default download volume ("412 GB free"); next schedule change when schedules are in use.
 
 ---

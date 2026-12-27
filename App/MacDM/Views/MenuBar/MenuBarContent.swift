@@ -99,7 +99,7 @@ struct MenuBarContent: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(StatusBar.activity(model.summary))
+            Text(StatusBar.activity(model.summary, timeLeft: model.timeLeft))
                 .font(.headline)
                 .monospacedDigit()
             if let upload = StatusBar.upload(model.summary) {
@@ -132,7 +132,7 @@ struct MenuBarContent: View {
                     HStack {
                         Text(row.fraction.map(Format.percent) ?? Format.none)
                         Spacer()
-                        Text(Format.speed(row.speed))
+                        Text(verbatim: row.timeLeft.map { "\(Format.speed(row.speed)) · \(Format.timeLeft($0))" } ?? Format.speed(row.speed))
                     }
                     .font(.caption)
                     .monospacedDigit()

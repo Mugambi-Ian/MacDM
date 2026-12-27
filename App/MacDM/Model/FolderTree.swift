@@ -140,6 +140,8 @@ final class FolderBox: Identifiable {
     /// What is known of the sizes together.
     var totalBytes: Int64 { all.reduce(0) { $0 + ($1.row.total ?? 0) } }
     var bytesPerSecond: Double { all.reduce(0) { $0 + ($1.row.speed ?? 0) } }
+    /// Until all that is in the folder is done.
+    var timeLeft: Duration? { all.lazy.map(\.row).timeLeftTogether }
 
     var countText: String {
         all.count == 1 ? String(localized: "1 download") : String(localized: "\(all.count.formatted()) downloads")

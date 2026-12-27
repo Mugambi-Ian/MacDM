@@ -12,6 +12,9 @@ final class AppModel {
     /// Every job in queue order.
     private(set) var order: [Job.ID] = []
     private(set) var summary = QueueSummary()
+    /// Until all that runs or is queued is done. Read from the rows, which change together with
+    /// the summary, so that it is never behind them.
+    var timeLeft: Duration? { order.lazy.compactMap { self.boxes[$0]?.row }.timeLeftTogether }
     /// When the schedule next lets downloads run; nil while it does. Apart from `summary`, so that a
     /// waiting row is not redrawn with every speed.
     private(set) var downloadsResumeAt: Date?

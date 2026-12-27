@@ -167,3 +167,32 @@ final class RowBox: Identifiable {
         self.row = row
     }
 }
+
+extension Sequence where Element == JobRow {
+    /// How long until all of them are done at the speed they have together: what is left of those
+    /// that run or are queued, over the speed of those that run. Paused, waiting and failed ones do
+    /// not count: they do not go on by themselves. A queued one whose size is not known yet is left
+    /// out. nil while nothing runs, nothing arrives, or the size of one that runs is not known.
+    var timeLeftTogether: Duration? {
+        var left: Int64 = 0
+        var speed = 0.0
+        var runs = false
+        for row in self {
+            switch row.job.status {
+            case .running:
+                guard let total = row.total else { return nil }
+                runs = true
+                speed += row.speed ?? 0
+                left += Swift.max(0, total - row.received)
+            case .queued:
+                if let total = row.total { left += Swift.max(0, total - row.received) }
+            case .paused, .waiting, .processing, .completed, .failed:
+                continue
+            }
+        }
+        guard runs, left > 0, speed >= 1 else { return nil }
+        let seconds = (Double(left) / speed).rounded(.up)
+        // More than a year says nothing.
+        return seconds < 365 * 86_400 ? .seconds(Int64(seconds)) : nil
+    }
+}

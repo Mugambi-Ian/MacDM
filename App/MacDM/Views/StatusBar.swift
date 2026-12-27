@@ -9,7 +9,7 @@ struct StatusBar: View {
     var body: some View {
         let summary = model.summary
         HStack(spacing: 8) {
-            Text(Self.activity(summary))
+            Text(Self.activity(summary, timeLeft: model.timeLeft))
                 .monospacedDigit()
                 .accessibilityIdentifier("status.activity")
             if let upload = Self.upload(summary) {
@@ -47,9 +47,12 @@ struct StatusBar: View {
         .onChange(of: summary.running) { announce(Self.activity(summary)) }
     }
 
-    static func activity(_ summary: QueueSummary) -> String {
+    /// `timeLeft`: until all of them are done, where it is known.
+    static func activity(_ summary: QueueSummary, timeLeft: Duration? = nil) -> String {
         guard summary.running > 0 else { return String(localized: "No active downloads") }
-        return String(localized: "\(summary.running) active — \(Format.speed(summary.totalBytesPerSecond))")
+        let speed = Format.speed(summary.totalBytesPerSecond)
+        guard let timeLeft else { return String(localized: "\(summary.running) active — \(speed)") }
+        return String(localized: "\(summary.running) active — \(speed) — \(Format.timeLeft(timeLeft)) left")
     }
 
     /// nil when no torrent uploads.
