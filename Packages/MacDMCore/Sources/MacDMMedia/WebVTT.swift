@@ -18,12 +18,12 @@ struct WebVTTJoiner {
     private var origin: (local: Int, ticks: Int64)?
     private var isFirst = true
 
-    /// False when `data` is not WebVTT.
-    mutating func add(_ data: Data) -> Bool {
+    /// False when `data` is not WebVTT. `offset`, in milliseconds, is where its part of the stream begins.
+    mutating func add(_ data: Data, offset: Int = 0) -> Bool {
         let text = String(decoding: data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data, as: UTF8.self)
             .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         guard text.hasPrefix("WEBVTT") else { return false }
-        var shift = 0
+        var shift = offset
         for (index, block) in Self.blocks(text).enumerated() {
             if index == 0 {
                 if let map = block.lazy.compactMap(Self.map).first {
@@ -33,7 +33,7 @@ struct WebVTTJoiner {
                     var ticks = (map.ticks - first.ticks) % (1 << 33)
                     if ticks > 1 << 32 { ticks -= 1 << 33 }
                     if ticks < -(1 << 32) { ticks += 1 << 33 }
-                    shift = Int(ticks / 90) - map.local + first.local
+                    shift = offset + Int(ticks / 90) - map.local + first.local
                 }
                 continue
             }

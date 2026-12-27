@@ -15,13 +15,53 @@ struct Merger: Sendable {
         var detail: String
     }
 
-    /// `progress` gets the time written so far, in seconds.
-    func merge(_ recipe: MergeRecipe, container: MediaContainer, to output: String, progress: @escaping @Sendable (Double) -> Void) async throws {
+    /// `progress` gets the time written so far, in seconds. Returns the length of the
+    /// result; nil when that is not known.
+    @discardableResult
+    func merge(_ recipe: MergeRecipe, container: MediaContainer, to output: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Double? {
         for track in recipe.tracks where track.isPlaylist {
             if let problem = LocalPlaylist.problem(track.input, in: directory) { throw Failure(isIncompatible: false, detail: problem) }
         }
-        let result = try await ToolProcess.run(ffmpeg, Self.arguments(recipe, container: container, output: output), in: directory) { line in
-            if line.hasPrefix("out_time_us="), let time = Double(line.dropFirst(12)) { progress(max(0, time / 1_000_000)) }
+        guard recipe.partCount > 1 else {
+            let seconds = try await run(Self.arguments(recipe, container: container, output: output), progress)
+            // ffmpeg reports the track that is furthest behind, and the last subtitle may be long past.
+            return recipe.tracks.contains { $0.kind == .subtitle } ? nil : seconds
+        }
+        do {
+            return try await join(recipe, through: .mp4, container: container, to: output, progress: progress)
+        } catch let failure as Failure where failure.isIncompatible && container == .mkv {
+            return try await join(recipe, through: .mkv, container: container, to: output, progress: progress)
+        }
+    }
+
+    /// The clocks of two parts have nothing to do with each other, and picture and sound rarely end
+    /// together. So each part is put together first, and the parts are joined as wholes. `format` is
+    /// theirs: MP4 keeps the order in which frames are decoded, which Matroska does not store.
+    private func join(_ recipe: MergeRecipe, through format: MediaContainer, container: MediaContainer, to output: String,
+                      progress: @escaping @Sendable (Double) -> Void) async throws -> Double {
+        let parts = (0..<recipe.partCount).map { "part-\($0).\(format.rawValue)" }
+        defer { for part in parts { try? FileManager.default.removeItem(at: directory.appending(path: part)) } }
+        var done = 0.0
+        for (index, part) in parts.enumerated() {
+            let before = done
+            done += try await run(Self.arguments(recipe.part(index), container: format, output: part)) { progress((before + $0) / 2) }
+        }
+        let list = "ffconcat version 1.0\n" + parts.map { "file \($0)\n" }.joined()
+        try Data(list.utf8).write(to: directory.appending(path: Self.partList), options: .atomic)
+        let half = done
+        let joined = try await run(Self.arguments(recipe, container: container, output: output, isJoining: true)) { progress((half + $0) / 2) }
+        return recipe.tracks.contains { $0.kind == .subtitle } ? done : min(done, joined)
+    }
+
+    /// Names the files made from the parts, and nothing else.
+    static let partList = "parts.txt"
+
+    private func run(_ arguments: [String], _ progress: @escaping @Sendable (Double) -> Void) async throws -> Double {
+        let written = OSAllocatedUnfairLock(initialState: 0.0)
+        let result = try await ToolProcess.run(ffmpeg, arguments, in: directory) { line in
+            guard line.hasPrefix("out_time_us="), let time = Double(line.dropFirst(12)) else { return }
+            written.withLock { $0 = max($0, time / 1_000_000) }
+            progress(max(0, time / 1_000_000))
         }
         try Task.checkCancellation()
         // ffmpeg leaves out pieces it may not open and still reports success.
@@ -31,6 +71,7 @@ struct Merger: Sendable {
             let isIncompatible = result.errors.contains { $0.contains("Could not write header") || $0.contains("not currently supported in container") }
             throw Failure(isIncompatible: isIncompatible && !isBlocked, detail: result.errors.joined(separator: "\n"))
         }
+        return written.withLock { $0 }
     }
 
     /// `hls` is for the playlist written here. ffmpeg does not take a piece for one, because no piece
@@ -38,9 +79,15 @@ struct Merger: Sendable {
     static let formats = "hls,mpegts,mov,matroska,aac,loas,mp3,ac3,eac3,flac,truehd,dts,webvtt"
 
     /// An array, never a command line: names cannot become options or commands.
-    static func arguments(_ recipe: MergeRecipe, container: MediaContainer, output: String) -> [String] {
+    /// `isJoining`: picture and sound come from the finished parts.
+    static func arguments(_ recipe: MergeRecipe, container: MediaContainer, output: String, isJoining: Bool = false) -> [String] {
         var arguments = ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "warning", "-y"]
-        for track in recipe.tracks {
+        if isJoining {
+            // The list may be a list only here, where no downloaded file is read.
+            arguments += ["-protocol_whitelist", "file", "-format_whitelist", "concat,mov,matroska", "-f", "concat", "-i", partList]
+        }
+        let inputs = recipe.tracks.filter { !isJoining || $0.kind == .subtitle }
+        for track in inputs {
             // No network, whatever a playlist or a piece says.
             // And no format that names other files: a "piece" may be a list in disguise.
             arguments += ["-protocol_whitelist", "file,crypto", "-format_whitelist", formats]
@@ -49,13 +96,18 @@ struct Merger: Sendable {
         }
         var audio = 0
         var subtitles = 0
-        for (index, track) in recipe.tracks.enumerated() {
+        if isJoining { arguments += ["-map", "0:v?", "-map", "0:a?"] }
+        var index = isJoining ? 0 : -1
+        for track in recipe.tracks {
+            let isInput = !isJoining || track.kind == .subtitle
+            if isInput { index += 1 }
             switch track.kind {
             case .video:
                 // A stream given without a list of variants may turn out to have sound only.
+                if !isInput { break }
                 arguments += track.carriesAudio ? ["-map", "\(index):v:0?", "-map", "\(index):a?"] : ["-map", "\(index):v:0"]
             case .audio:
-                arguments += ["-map", "\(index):a:0"]
+                if isInput { arguments += ["-map", "\(index):a:0"] }
                 // After the sound in the video track, if any, the numbers are not known; then there is
                 // at most the stream's own.
                 if !recipe.tracks.contains(where: \.carriesAudio), let language = language(track) { arguments += ["-metadata:s:a:\(audio)", "language=\(language)"] }

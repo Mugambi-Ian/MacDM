@@ -17,6 +17,14 @@ struct MergeRecipe: Codable, Sendable, Equatable {
         var codecs: [String]
         var language: String?
         var carriesAudio: Bool
+        /// As in `TrackPlan`; nil when the track is one part.
+        var parts: [MediaPart]?
+
+        /// ffmpeg's input for one part.
+        func input(part: Int) -> String {
+            let name = input as NSString
+            return "\(name.deletingPathExtension).\(part).\(name.pathExtension)"
+        }
     }
 
     var tracks: [Track]
@@ -25,6 +33,17 @@ struct MergeRecipe: Codable, Sendable, Equatable {
     var duration: Double
     /// Being written by ffmpeg. Whatever is there after a crash is incomplete.
     var output: String?
+
+    /// More than one: each part is merged by itself, then all are joined.
+    var partCount: Int { tracks.compactMap { $0.kind == .subtitle ? nil : $0.parts?.count }.max() ?? 1 }
+
+    /// The picture and sound of one part.
+    func part(_ index: Int) -> MergeRecipe {
+        var result = self
+        result.tracks.removeAll { $0.kind == .subtitle }
+        for track in result.tracks.indices { result.tracks[track].input = result.tracks[track].input(part: index) }
+        return result
+    }
 }
 
 /// Written next to the working directory once the merged file is complete, because the directory is

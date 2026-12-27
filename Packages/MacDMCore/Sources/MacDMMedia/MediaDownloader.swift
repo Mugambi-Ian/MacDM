@@ -57,6 +57,11 @@ public actor MediaDownloader: MediaDownloading {
         if deleteWorkingFiles { MediaRun.deleteFiles(WorkingDirectory(paths: environment.paths, job: id)) }
     }
 
+    /// Records the finished pieces of every running job at once: used before sleep.
+    public func checkpoint() async {
+        for run in runs.withLock({ Array($0.values) }) { await run.recordProgress() }
+    }
+
     private func run(_ id: Job.ID) -> MediaRun? { runs.withLock { $0[id] } }
 }
 
