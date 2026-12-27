@@ -22,6 +22,8 @@ print "== BitTorrent tracker"
 python3 Tools/bttracker/test_tracker.py
 print "== Stream encryption reference"
 python3 Tools/mse/test_mse.py
+print "== uTP reference"
+python3 Tools/utp/test_utp.py
 print "== Package"
 swift test --package-path $package --parallel
 
