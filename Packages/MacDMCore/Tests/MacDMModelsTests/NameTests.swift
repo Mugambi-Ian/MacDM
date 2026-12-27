@@ -163,6 +163,36 @@ func urlExtraction(text: String, expected: [String]) {
     #expect(URLExtraction.urls(in: text).map(\.absoluteString) == expected)
 }
 
+/// Signed links run to thousands of characters. None may be cut.
+@Test(arguments: [300, 600, 2000, 8000])
+func longLinksSurviveWhole(length: Int) {
+    let start = "https://files.example.com/a.zip?signature="
+    let room = length - start.count
+    let link = start + String(repeating: "aB3%2F", count: room / 6) + String(repeating: "z", count: room % 6)
+    #expect(link.count == length)
+    for text in [link, "see \(link), then", "(\(link))", "<a href=\"\(link)\">", "one\n\(link)\nhttp://b.example/x"] {
+        #expect(URLExtraction.urls(in: text).first?.absoluteString == link)
+    }
+}
+
+@Test func aLinkTooLongToBeRealIsDroppedNotCut() {
+    let link = "https://example.com/" + String(repeating: "a", count: URLExtraction.maximumLength)
+    #expect(URLExtraction.urls(in: link + " http://b.example/x").map(\.absoluteString) == ["http://b.example/x"])
+}
+
+@Test(arguments: [
+    ("https://a.example/go?next=https://b.example/x", ["https://a.example/go?next=https://b.example/x"]),
+    ("https://a.example/1,https://a.example/2;https://a.example/3", ["https://a.example/1", "https://a.example/2", "https://a.example/3"]),
+    ("url=https://a.example/1", ["https://a.example/1"]),
+    ("“https://a.example/1”", ["https://a.example/1"]),
+    ("xhttps://a.example/1", []),
+    ("https://", []), ("https://)))))", []),
+    ("[link](https://a.example/1)", ["https://a.example/1"]),
+] as [(String, [String])])
+func urlExtractionEdges(text: String, expected: [String]) {
+    #expect(URLExtraction.urls(in: text).map(\.absoluteString) == expected)
+}
+
 @Test func urlPrivacy() {
     let url = URL(string: "https://me:p%40ss@example.com:8443/a%20b?token=1#x")!
     let (clean, authorization) = url.separatingUserInfo()

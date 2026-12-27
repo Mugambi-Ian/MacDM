@@ -55,10 +55,21 @@ private func hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(
 
 @Test func loopbackGuardStopsOtherHosts() async throws {
     let configuration = URLSessionConfiguration.ephemeral
-    LoopbackGuard.install(in: configuration)
+    let log = LoopbackGuard.install(in: configuration)
+    let other = LoopbackGuard.install(in: URLSessionConfiguration.ephemeral)
     let session = URLSession(configuration: configuration)
     await #expect(throws: URLError.self) { try await session.data(from: URL(string: "http://guard-test.invalid/")!) }
-    #expect(LoopbackGuard.violations.contains("guard-test.invalid"))
+    #expect(log.violations == ["guard-test.invalid"])
+    #expect(other.violations.isEmpty)
     let server = try await RangeServer.start()
     #expect(try await session.data(from: server.url("x", size: 10)).0.count == 10)
+}
+
+@Test func stoppingTheServerReturnsFromAsyncCode() async throws {
+    for _ in 0..<5 {
+        let server = try await RangeServer.start()
+        server.stop()
+        server.stop()
+        await #expect(throws: (any Error).self) { try await URLSession(configuration: .ephemeral).data(from: server.baseURL) }
+    }
 }

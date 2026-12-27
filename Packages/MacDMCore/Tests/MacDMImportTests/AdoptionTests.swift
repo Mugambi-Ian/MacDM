@@ -204,8 +204,8 @@ private final class ExFATVolume {
         process.executableURL = URL(filePath: "/usr/bin/hdiutil")
         process.arguments = arguments
         try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw TestFailure(description: "hdiutil \(arguments[0]) failed") }
+        process.waitByPolling()
+        guard !process.isRunning, process.terminationStatus == 0 else { throw TestFailure(description: "hdiutil \(arguments[0]) failed") }
     }
 }
 
