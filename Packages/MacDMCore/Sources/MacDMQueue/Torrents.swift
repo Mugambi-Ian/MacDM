@@ -576,13 +576,7 @@ extension QueueController {
         setActivity(id, JobActivity())
         summaryChanged()
         reschedule()
-        guard let job = jobs[id], job.torrent?.seeding == .stopped(.damaged) else { return }
-        if let path = job.finalPath, !FileManager.default.fileExists(atPath: path) {
-            // Nothing is there to repair. The owner may know where it went.
-            change(id) { $0.torrent?.seeding = .stopped(.filesMissing) }
-        } else {
-            repair(id)
-        }
+        if jobs[id]?.torrent?.seeding == .stopped(.damaged) { repair(id) }
     }
 
     /// nil when the job was not seeding.
