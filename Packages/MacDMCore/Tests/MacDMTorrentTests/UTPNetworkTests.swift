@@ -156,7 +156,8 @@ func T27_calledByTheReference(_ options: [String]) async throws {
     let breaker = try UTPReference("connect", ["--port", String(endpoint.port), "--size", "100000", "--reset-after", "1"])
     let stream = try await endpoint.next()
     #expect(await stream.openNow() == nil)
-    #expect(await stream.put(await stream.take().0))
+    // The reset may come before all of this has been sent.
+    await stream.put(await stream.take().0)
     // The reset ends reading.
     _ = await stream.takeAll()
     #expect(try await breaker.facts().reset)
@@ -181,9 +182,19 @@ extension UTPService {
 // MARK: - Hostile input
 
 /// A plain UDP socket.
-private final class RawSocket {
+final class RawSocket: Sendable {
     let descriptor = socket(AF_INET, SOCK_DGRAM, 0)
     let port: UInt16
+    private let collected = Mutex<[Data]>([])
+    /// Everything that has arrived so far.
+    var packets: [Data] {
+        let new = receiveAll()
+        return collected.withLock { collected in
+            collected += new
+            return collected
+        }
+    }
+
     init() {
         let descriptor = descriptor
         var address = Self.address(0)
@@ -404,5 +415,249 @@ private func onQueue<T: Sendable>(_ service: UTPService, _ body: @escaping @Send
         #expect(counts.lost > 50 && counts.duplicated > 50 && counts.reordered > 50 && counts.blocked == 0)
         await leecher.client.shutDown()
         await seeder.client.shutDown()
+    }
+
+    @Test func T25_encryptedTransferOverUTP() async throws {
+        let fixture = TorrentFixture.single("t25e.bin", size: 8 * mebibyte + 3, trackers: elsewhere)
+        let seeder = try client(encryption: .require)
+        let (job, _) = try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        let leecher = try client({ [port] }, encryption: .require)
+        let log = EventLog(leecher.client.start(try await leecher.job(fixture), resume: false))
+        await eventually {
+            let row = await self.transport(seeder, job.id).first
+            return row?.transport == .utp && row?.isEncrypted == true
+        }
+        let finished = try #require(await log.finish())
+        #expect(fixture.matches(URL(filePath: finished.partPath)))
+        await leecher.client.shutDown()
+
+        // A peer that only speaks plaintext is tried again, over uTP as well.
+        await seeder.changeSettings { $0.torrentEncryption = .off }
+        let second = try client({ [port] })
+        let plain = EventLog(second.client.start(try await second.job(fixture), resume: false))
+        await eventually { await self.transport(seeder, job.id).first.map { $0.transport == .utp && !$0.isEncrypted } ?? false }
+        let again = try #require(await plain.finish())
+        #expect(fixture.matches(URL(filePath: again.partPath)))
+        await second.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
+    @Test func bothTransportsTogetherMakeOneConnection() async throws {
+        let fixture = TorrentFixture.single("both.bin", size: 4 * mebibyte, trackers: elsewhere)
+        let seeder = try client(tcp: true)
+        let (job, _) = try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        let leecher = try client({ [port] }, tcp: true)
+        let log = EventLog(leecher.client.start(try await leecher.job(fixture), resume: false))
+        var most = 0
+        await eventually {
+            most = max(most, await self.transport(seeder, job.id).count)
+            return log.isOver
+        }
+        #expect(await log.finish() != nil && most <= 1)
+        await leecher.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
+    @Test func eitherTransportAloneIsEnough() async throws {
+        let fixture = TorrentFixture.single("alone.bin", size: mebibyte, trackers: elsewhere)
+        for hasUTP in [true, false] {
+            let seeder = try client(tcp: true) { $0.torrentUTPEnabled = hasUTP }
+            let (job, _) = try await seeder.seed(fixture)
+            let own = try #require(seeder.client.portStatus.listening)
+            // Nothing takes TCP connections at the shim's port.
+            let shim = DatagramShim(.init(delay: .milliseconds(1)))
+            let port = hasUTP ? try shim.join(own) : own
+            let leecher = try client({ [port] }, tcp: true)
+            let log = EventLog(leecher.client.start(try await leecher.job(fixture), resume: false))
+            await eventually { await self.transport(seeder, job.id).first?.transport == (hasUTP ? .utp : .tcp) }
+            #expect(await log.finish() != nil)
+            await leecher.client.shutDown()
+            await seeder.client.shutDown()
+        }
+    }
+
+    @Test func turningUTPOffClosesThePort() async throws {
+        let fixture = TorrentFixture.single("off.bin", size: 100_000, trackers: elsewhere)
+        let seeder = try client(tcp: true)
+        try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        #expect(await isOpen(seeder, port))
+        await seeder.changeSettings { $0.torrentUTPEnabled = false }
+        #expect(await isOpen(seeder, nil))
+        await seeder.changeSettings { $0.torrentUTPEnabled = true }
+        #expect(await isOpen(seeder, port))
+        // Together with the DHT there is still one socket.
+        await seeder.changeSettings { $0.torrentDHTEnabled = true }
+        await eventually { seeder.client.dht?.nodePort != nil }
+        #expect(await isOpen(seeder, port) && seeder.client.dht?.nodePort == port)
+        await seeder.changeSettings { $0.torrentUTPEnabled = false }
+        #expect(await isOpen(seeder, port))
+        await seeder.client.shutDown()
+        #expect(await isOpen(seeder, nil))
+    }
+
+    private func isOpen(_ client: TestClient, _ port: UInt16?) async -> Bool { await client.client.udp.port == port }
+}
+
+// MARK: - Which transport
+
+/// Connects when told to, then hands out a handshake.
+private final class FakeStream: ByteStream {
+    private struct State {
+        var opening: (@Sendable ((any Error)?) -> Void)?
+        var isOpened = false
+        var isClosed = false
+        var written = Data()
+        var answer: Data?
+        var reading: (@Sendable (Data, Bool) -> Void)?
+    }
+    private let state = Mutex(State())
+    let remote: PeerAddress
+    let transport: TorrentProgress.PeerRow.Transport
+
+    init(_ remote: PeerAddress, _ transport: TorrentProgress.PeerRow.Transport) {
+        self.remote = remote
+        self.transport = transport
+    }
+
+    var isOpened: Bool { state.withLock { $0.isOpened } }
+    var isClosed: Bool { state.withLock { $0.isClosed } }
+    var written: Data { state.withLock { $0.written } }
+
+    func settle(_ error: (any Error)?) { state.withLock { $0.opening.take() }?(error) }
+
+    func answer(_ data: Data) {
+        let reading = state.withLock { state in
+            if state.reading == nil { state.answer = data }
+            return state.reading.take()
+        }
+        reading?(data, false)
+    }
+
+    func open(_ completion: @escaping @Sendable ((any Error)?) -> Void) {
+        state.withLock { state in
+            state.isOpened = true
+            state.opening = completion
+        }
+    }
+
+    func read(minimum: Int, maximum: Int, _ completion: @escaping @Sendable (Data, Bool) -> Void) {
+        let answer = state.withLock { state in
+            if state.answer == nil { state.reading = completion }
+            return state.answer.take()
+        }
+        if let answer { completion(answer, false) }
+    }
+
+    func write(_ data: Data, _ completion: @escaping @Sendable (Bool) -> Void) {
+        state.withLock { $0.written += data }
+        completion(true)
+    }
+
+    func finishWriting() {}
+    func close() { state.withLock { $0.isClosed = true } }
+}
+
+@Suite struct TransportChoiceTests {
+    private struct Fixed: StreamConnecting {
+        let stream: FakeStream
+        func stream(to address: PeerAddress) -> (any ByteStream)? { stream }
+    }
+
+    private let clock = ManualClock()
+    private let utp: FakeStream
+    private let tcp: FakeStream
+    private let greeting = PeerHandshake(capabilities: [], infoHash: Digest20(sha1: Data([1])), peerID: .random()).encoded
+    private let answer = PeerHandshake(capabilities: [], infoHash: Digest20(sha1: Data([1])), peerID: .random()).encoded
+
+    init() throws {
+        let address = try #require(PeerAddress(host: "127.0.0.1", port: 9))
+        utp = FakeStream(address, .utp)
+        tcp = FakeStream(address, .tcp)
+    }
+
+    private func dial(_ way: DialingWay) throws -> any ByteStream {
+        let utp = Fixed(stream: utp)
+        let dialer = PeerDialer(connector: Fixed(stream: tcp), time: .make(clock), encryption: { .off }, utp: { utp })
+        return try #require(dialer.stream(to: tcp.remote, torrent: Digest20(sha1: Data([1])), greeting: greeting, by: way))
+    }
+
+    /// What was opened, once this many tasks sleep on the clock.
+    private func settled(_ condition: @escaping @Sendable () -> Bool) async { await eventually { condition() } }
+
+    @Test func theFirstToConnectSpeaksAndTheOtherIsClosed() async throws {
+        let stream = try dial(.together)
+        let result = Mutex<Bool?>(nil)
+        await withCheckedContinuation { continuation in
+            stream.open { error in
+                result.withLock { $0 = error == nil }
+                continuation.resume()
+            }
+            Task {
+                await settled { utp.isOpened && tcp.isOpened }
+                tcp.settle(nil)
+                await settled { !tcp.written.isEmpty }
+                utp.settle(nil)
+                for _ in 0..<50 { await Task.yield() }
+                #expect(utp.written.isEmpty)
+                tcp.answer(answer)
+            }
+        }
+        #expect(result.withLock { $0 } == true && stream.transport == .tcp && utp.isClosed && !tcp.isClosed)
+        #expect(await stream.take(68, 68).0 == answer)
+        #expect(tcp.written == greeting)
+        stream.close()
+        #expect(tcp.isClosed)
+    }
+
+    @Test func theSecondTakesOverWhenTheFirstHangs() async throws {
+        let stream = try dial(.together)
+        let (done, finish) = AsyncStream<Bool>.makeStream()
+        stream.open { finish.yield($0 == nil) }
+        await settled { utp.isOpened && tcp.isOpened }
+        tcp.settle(nil)
+        await settled { !tcp.written.isEmpty }
+        utp.settle(nil)
+        // Its patience is one more sleeper than the time limits.
+        for _ in 0..<200 where utp.written.isEmpty { await clock.advance(by: .milliseconds(100)) }
+        #expect(utp.written == greeting)
+        utp.answer(answer)
+        for await isOpen in done {
+            #expect(isOpen)
+            break
+        }
+        #expect(stream.transport == .utp && tcp.isClosed && !utp.isClosed)
+        stream.close()
+    }
+
+    @Test func knownUTPPeersAreTriedOverUTPFirst() async throws {
+        let stream = try dial(.utpFirst)
+        let (done, finish) = AsyncStream<Bool>.makeStream()
+        stream.open { finish.yield($0 == nil) }
+        await settled { utp.isOpened && clock.sleeperCount >= 2 }
+        await clock.advance(by: RacingStream.headStart - .milliseconds(1))
+        #expect(!tcp.isOpened)
+        await clock.advance(by: .milliseconds(1))
+        await settled { tcp.isOpened }
+        // Both fail: so does the whole.
+        utp.settle(POSIXError(.ECONNREFUSED))
+        tcp.settle(POSIXError(.ECONNREFUSED))
+        for await isOpen in done {
+            #expect(!isOpen)
+            break
+        }
+        #expect(utp.isClosed && tcp.isClosed)
+    }
+
+    @Test func aRefusedUTPAttemptDoesNotWaitForItsHeadStart() async throws {
+        let stream = try dial(.utpFirst)
+        stream.open { _ in }
+        await settled { utp.isOpened }
+        utp.settle(POSIXError(.ECONNREFUSED))
+        await settled { tcp.isOpened }
+        stream.close()
+        await settled { tcp.isClosed }
     }
 }
