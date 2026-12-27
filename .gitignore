@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+build/
+DerivedData/
+*.xcodeproj
+xcuserdata/
+*.macdmpart
+.swiftpm/
+__pycache__/
