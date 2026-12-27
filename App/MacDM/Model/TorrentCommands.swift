@@ -17,6 +17,12 @@ enum TorrentFilesProblem: Equatable, Sendable {
 }
 
 extension Job {
+    /// Where its files are. "Locate…" changes only the place of a finished torrent, not where it was saved to.
+    var folder: String {
+        guard status == .completed, let finalPath else { return destinationDirectory }
+        return (finalPath as NSString).deletingLastPathComponent
+    }
+
     var torrentFilesProblem: TorrentFilesProblem? {
         guard kind == .torrent else { return nil }
         if status == .failed { return lastError?.code == "filesMissing" ? .missing : nil }
@@ -71,7 +77,7 @@ extension AppModel {
     func chooseLocation(_ ids: [Job.ID]) async {
         guard let first = jobs(ids).first,
               let folder = await system.choose(FileChoice(
-                kind: .folder, prompt: String(localized: "Move Here"), directory: first.destinationDirectory)) else { return }
+                kind: .folder, prompt: String(localized: "Move Here"), directory: first.folder)) else { return }
         for id in ids where !(await changeFiles { try await $0.moveTorrent(id, to: folder.plainPath) }) { return }
     }
 
@@ -80,7 +86,7 @@ extension AppModel {
         guard let job = boxes[id]?.row.job,
               let place = await system.choose(FileChoice(
                 kind: .any, prompt: String(localized: "Locate"),
-                message: String(localized: "Choose “\(job.name)”, or the folder it is in."), directory: job.destinationDirectory)) else { return }
+                message: String(localized: "Choose “\(job.name)”, or the folder it is in."), directory: job.folder)) else { return }
         await changeFiles { try await $0.locateTorrent(id, at: place) }
     }
 

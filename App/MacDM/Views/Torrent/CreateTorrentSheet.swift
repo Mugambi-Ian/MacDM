@@ -51,7 +51,7 @@ struct CreateTorrentSheet: View {
                 }
                 .font(.caption)
             } else if let summary = form.summary {
-                Text("\(summary.fileCount) files, \(Format.bytes(summary.totalBytes)), \(summary.pieceCount) pieces of \(Format.pieceLength(summary.pieceLength))")
+                Text("Files: \(summary.fileCount), size: \(Format.bytes(summary.totalBytes)), pieces: \(summary.pieceCount) of \(Format.pieceLength(summary.pieceLength))")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

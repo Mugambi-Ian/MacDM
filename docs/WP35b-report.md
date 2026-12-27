@@ -1,6 +1,6 @@
 # WP35b: connecting what the later torrent packages added
 
-Branch `worktree-agent-a04bbe9a34190d6e2`, first pass. The features of the package that is being built at the same time come in a second pass.
+Branch `worktree-agent-a04bbe9a34190d6e2`. The first pass is described first, then the second.
 
 ## Done
 
@@ -27,11 +27,33 @@ Branch `worktree-agent-a04bbe9a34190d6e2`, first pass. The features of the packa
 
 Two rows added within a second can still differ by one step ("now" and "10 sec ago") for one tick when the step falls between them.
 
-## Left for the second pass
+## Second pass
 
-Per-torrent limits and "Limit"; download order; super-seeding; Set Location and Rename; Force Start; queue limits; Create Torrent; watch folder, pre-allocation, `.part`; blocklist and banned peers; proxy; statistics; skip hash check and top of the queue in the Add sheet; columns Availability and Upload Limit; Ban Peer and Add Peer, for which no public call exists.
+- **Each torrent.** Torrent Info has an Options tab: both limits, exemption from the limits for all, peers, upload slots, order, first and last pieces, Force Start, seeding, super-seeding while it seeds. Download > Torrent and the context menu have the same, with "Limit" presets and Custom; peers and slots are only in the tab. Quick changes one after the other are applied in turn to what the queue has then.
+- **Files.** Set Location, Rename (inline for one file), Check Files, all with progress and a way to stop on the row and in Torrent Info. Missing or damaged files are explained with Locate and Download Again. Remove and Move Data to Trash names what could not be moved.
+- **Create Torrent.** File > Create Torrent…, by panel or drop.
+- **Settings > Torrents.** Queue, disk space, `.part`, watch folder with its problems (also notified, with "failed downloads"), blocklist, banned peers, proxy, statistics.
+- **Add sheet.** Skip the hash check, add to the top of the queue.
+- **List.** Columns Availability and Upload Limit, hidden at first; "Queued for seeding"; "Moving files… 25%".
+- **Settings numbers** can be typed, with the stepper beside the field.
+- **Help** describes what the app does now. The message for `FeedError.nearerAddress` is in the catalog.
+
+## For the torrent reviewer
+
+A stored blocklist that cannot be read **leaves the filter off** (`BlocklistKeeper.load`), so every peer is let in. The integrator decided the opposite. Settings tells the truth today ("may not be blocked"). When the client refuses everybody, set `BlocklistStatus.refusesEverybody`; the wording for it is there and tested. Also, `lastError` does not say whether the stored list or a later download failed, so Settings cannot be exact about "damaged".
+
+"Locate" right after Check Files found files missing can be refused with "This is not possible right now." for a moment, until the check has let go of the torrent.
+
+## Left out
+
+- Ban Peer and Add Peer: the client has no public call for either.
+- Unban is tested only as far as an empty list: no peer can be banned from outside the client.
+- Create Torrent: cancelling is not tested in the app (the queue's own tests do).
+- A torrent's peers and slots are not in the menus.
 
 ## Ran
+
+First pass:
 
 - `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,007 package tests in 74 suites, then the app unit tests. The run before it failed in `FetchSessionTests.limitsAreHonoured` (two wall-clock limits, load average above 50) and stopped before the app tests; the test passed by itself and in the second run.
 - `scripts/build.sh --release`: passed, before the last interface commit and the merge.

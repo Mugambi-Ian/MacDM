@@ -97,7 +97,7 @@ final class TorrentSettingsModel {
         }
         if status.rangeCount > 0 {
             var parts = [String(localized: "\(status.rangeCount) address ranges")]
-            if status.ignoredLines > 0 { parts.append(String(localized: "\(status.ignoredLines) lines ignored")) }
+            if status.ignoredLines > 0 { parts.append(String(localized: "ignored lines: \(status.ignoredLines)")) }
             if let date = status.updatedAt { parts.append(String(localized: "from \(Format.relative(date, now: now))")) }
             lines.append(parts.joined(separator: ", "))
         }

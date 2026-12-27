@@ -61,7 +61,7 @@ struct InspectorOptionsTab: View {
                 .disabled(!action.isEnabled(for: items) || row.isWorkingOnFiles)
         }
         return Section("Files") {
-            LabeledContent("Location") { FolderLabel(path: row.job.destinationDirectory) }
+            LabeledContent("Location") { FolderLabel(path: row.job.folder) }
             HStack {
                 button("Set Location…", .setLocation)
                 button("Rename…", .rename)

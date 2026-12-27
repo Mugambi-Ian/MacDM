@@ -26,7 +26,7 @@ struct HelpView: View {
                 Text("With the MacDM extension, Safari, Chrome, Brave, Edge and Arc hand their downloads to MacDM. Install it from Settings > Capture, where the steps are, and paste the pairing token into its options. Which file types and sites are taken over is set there too.")
             }
             Section("Torrents") {
-                Text("Open a torrent file, or paste a magnet link. Choose the files and their order of importance before or after adding. A finished torrent seeds until the limit in Settings > Torrents, or its own in Torrent Info > Options.")
+                Text("Open a torrent file, or paste a magnet link. Choose the files and their priority before or after adding. A finished torrent seeds until the limit in Settings > Torrents, or its own in Torrent Info > Options.")
                 Text("Torrent Info shows trackers, peers, files, pieces and speed. Limits, download order, Set Location, Rename and Check Files are in Download > Torrent. If files were moved or deleted, Locate finds them again and Download Again fetches them.")
                 Text("File > Create Torrent makes a torrent from a file or folder. The watch folder, blocklist, queue limits and proxy for torrents are in Settings > Torrents.")
             }

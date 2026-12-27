@@ -94,6 +94,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
         return result.problem.map { "\(place). \($0)" } ?? place
     }
 
+    private static func share(_ fraction: Double) -> Double { fraction.isFinite ? min(max(fraction, 0), 1) : 0 }
+
     private var movingNote: String? { if case .moving = torrent?.phase { torrentNote } else { nil } }
 
     /// The files are being moved or checked, which can be stopped.
@@ -101,8 +103,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
 
     var fileWork: (title: String, fraction: Double)? {
         switch torrent?.phase {
-        case .moving(let fraction): (String(localized: "Moving files…"), min(max(fraction, 0), 1))
-        case .checking(let fraction): (String(localized: "Checking files…"), min(max(fraction, 0), 1))
+        case .moving(let fraction): (String(localized: "Moving files…"), Self.share(fraction))
+        case .checking(let fraction): (String(localized: "Checking files…"), Self.share(fraction))
         default: nil
         }
     }
@@ -111,8 +113,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
         guard let torrent else { return nil }
         switch torrent.phase {
         case .gettingMetadata: return String(localized: "Getting torrent information…")
-        case .checking(let fraction): return String(localized: "Checking files… \(Format.percent(min(max(fraction, 0), 1)))")
-        case .moving(let fraction): return String(localized: "Moving files… \(Format.percent(min(max(fraction, 0), 1)))")
+        case .checking(let fraction): return String(localized: "Checking files… \(Format.percent(Self.share(fraction)))")
+        case .moving(let fraction): return String(localized: "Moving files… \(Format.percent(Self.share(fraction)))")
         case .stopping: return String(localized: "Stopping…")
         case .downloading: return torrent.peersConnected == 0 ? String(localized: "No peers") : nil
         case .seeding:
