@@ -95,6 +95,9 @@ The suspicions above, the parts of wp34 that were left, and four points from wp3
 | 34 | low | `TorrentClient.record` | The times of finished files were dropped when a torrent that rests was moved or reopened. Found by reading | `aFileReplacedAfterAMoveIsNoticedToo`, written after the fix and **not shown failing without it** |
 | 35 | low | `TorrentSession.after` | The pause of a speed limit was counted from when its task began to sleep, so a busy Mac made it too long and the torrent stayed below its limit | `T58_uploadLimitsOfOneTorrentAndExemption` (`OptionTests`), now and then; `aPauseThatIsOverEndsAtOnce`, written with the fix |
 
+17 and 27 were found and fixed in wp34 at the same time. For 17 its version is the one that is kept, since it also
+remembers peers until they can be judged.
+
 Add Peer and Ban Peer are new: `thePeersOfTheOwner`, `whomTheOwnerCannotAdd`.
 
 ## Decided

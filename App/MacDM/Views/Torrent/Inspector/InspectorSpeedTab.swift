@@ -5,7 +5,7 @@ struct InspectorSpeedTab: View {
     let inspector: InspectorModel
 
     var body: some View {
-        if let points = inspector.speeds?.points, let last = points.last {
+        if let points = inspector.speeds?.points, points.count > 1, let last = points.last {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 16) {
                     Label("Download \(Format.speed(last.down))", systemImage: "arrow.down")

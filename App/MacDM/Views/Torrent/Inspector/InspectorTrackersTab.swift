@@ -89,14 +89,15 @@ struct InspectorTrackersTab: View {
                         .accessibilityHidden(true)
                 }
             }
-            .width(min: 80, ideal: 110)
-            TableColumn("Last announce") { row in cell(row.value.lastAnnounce) }.width(min: 60, ideal: 90)
-            TableColumn("Next announce") { row in cell(row.value.nextAnnounce) }.width(min: 60, ideal: 90)
+            .width(min: 80, ideal: 136)
+            // Next to the status, so that the reason is in sight without scrolling.
+            TableColumn("Last Error") { row in cell(row.value.error).help(row.value.error) }.width(min: 80, ideal: 150)
+            TableColumn("Last Announce") { row in cell(row.value.lastAnnounce) }.width(min: 60, ideal: 98)
+            TableColumn("Next Announce") { row in cell(row.value.nextAnnounce) }.width(min: 60, ideal: 98)
             TableColumn("Seeds") { row in cell(number(row.value.seeds)) }.width(min: 40, ideal: 50)
-            TableColumn("Leechers") { row in cell(number(row.value.leechers)) }.width(min: 40, ideal: 60)
-            TableColumn("Completed") { row in cell(number(row.value.completed)) }.width(min: 40, ideal: 70)
+            TableColumn("Leechers") { row in cell(number(row.value.leechers)) }.width(min: 40, ideal: 66)
+            TableColumn("Completed") { row in cell(number(row.value.completed)) }.width(min: 40, ideal: 76)
             TableColumn("Peers") { row in cell(number(row.value.peers)) }.width(min: 40, ideal: 50)
-            TableColumn("Last error") { row in cell(row.value.error).help(row.value.error) }.width(min: 80, ideal: 160)
         } rows: {
             ForEach(inspector.trackers.rows) { TableRow($0) }
         }
@@ -151,7 +152,7 @@ struct AddTrackersSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Trackers").font(.headline)
-            Text("One address on each line. Trackers on neighbouring lines share a tier; an empty line starts the next one.")
+            Text("One address on each line. Trackers on neighboring lines share a tier; an empty line starts the next one.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

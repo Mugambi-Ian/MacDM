@@ -108,7 +108,7 @@ final class CaptureSettingsModel {
         }
         copySecret(token)
         app.desktop?.didWritePasteboard()
-        tokenMessage = String(localized: "Copied. Paste it into the extension's options.")
+        tokenMessage = String(localized: "Copied. Paste it into the extension’s options.")
     }
 
     /// Only after the owner has confirmed: every paired browser stops working.

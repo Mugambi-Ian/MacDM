@@ -152,7 +152,8 @@ final class AfterDownloadModel {
 
     func lookForExtractor() async {
         if let found = await tools.locate(.sevenZip, preferredPath: nil) {
-            extractor = String(localized: "7-Zip at \(found.path)")
+            extractor = found.path.hasPrefix(Bundle.main.bundlePath + "/")
+                ? String(localized: "7-Zip, included with MacDM") : String(localized: "7-Zip at \(found.path)")
             sevenZip = await unpacksRar(found.path) ? .fine : .withoutRar
         } else if let found = await tools.locate(.unar, preferredPath: nil) {
             extractor = String(localized: "unar at \(found.path)")

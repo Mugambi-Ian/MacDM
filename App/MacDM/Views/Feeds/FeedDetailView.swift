@@ -57,7 +57,7 @@ struct FeedDetailView: View {
     private func timing(_ feed: Feed) -> String {
         var parts: [String] = []
         if let checked = feed.lastChecked {
-            parts.append(String(localized: "Checked \(Format.relative(checked, now: RelativeClock.shared.now))"))
+            parts.append(String(localized: "Checked \(Format.ago(checked, now: RelativeClock.shared.now))"))
         }
         if !feed.enabled {
             parts.append(String(localized: "Disabled"))

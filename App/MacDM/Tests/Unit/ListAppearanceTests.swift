@@ -23,6 +23,8 @@ struct ListAppearanceTests {
         #expect(added(3 * 86_400).contains("17") && !added(3 * 86_400).contains("2026"))
         #expect(added(300 * 86_400).contains("25"))
         #expect(Format.relative(now.addingTimeInterval(-120), now: now) == "2 minutes ago")
+        // The clock of the views is a little behind.
+        #expect(Format.ago(now.addingTimeInterval(5), now: now) == "now" && Format.ago(now.addingTimeInterval(-120), now: now) == "2 minutes ago")
     }
 
     /// Every date is measured from the clock, not from when its row happened to be drawn.

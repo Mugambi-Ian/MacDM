@@ -185,7 +185,8 @@ private func footprint() -> Int64 {
         try await Task.sleep(for: .milliseconds(300))
         #expect(await (session.firstUpload?.inFlight ?? .max) <= 640 * 1024)
         #expect(await session.sessionUploaded < 16 * mebibyte)
-        #expect(footprint() - before < 100 * mebibyte)
+        // Of the whole process: what other tests take at the same time comes and goes.
+        await eventually { footprint() - before < 100 * mebibyte }
 
         // More than may ever wait: thrown out.
         for index in 0..<400 {

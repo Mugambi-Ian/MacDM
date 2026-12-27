@@ -76,7 +76,7 @@ extension TorrentSession {
     }
 
     func connectMore(_ now: Duration) {
-        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers else { return }
+        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, services.judgesPeers() else { return }
         let ready = known.filter { address, peer in
             peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !services.bans.contains(address.banKey)
         }
@@ -115,7 +115,7 @@ extension TorrentSession {
     /// Called through `ExtensionHost`: both sides of a hole punch call each other at the same moment.
     /// False when that is not possible or there is a connection already.
     func punch(to address: PeerAddress) -> Bool {
-        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, !selfAddresses.contains(address), !services.bans.contains(address.banKey),
+        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, services.judgesPeers(), !selfAddresses.contains(address), !services.bans.contains(address.banKey),
               known[address]?.connection == nil, !peers.values.contains(where: { $0.stream.remote == address || $0.listenAddress == address })
         else { return false }
         addPeers([address], .exchange)
@@ -295,8 +295,9 @@ extension TorrentSession {
     func forgive(_ key: PeerAddress) { strikes[key] = nil }
 
     /// The blocklist has changed.
-    func dropPeers(unless isAllowed: (PeerAddress) -> Bool) {
+    func dropPeers(unless isAllowed: (PeerAddress) -> Bool, forgetsThem: Bool = true) {
         for peer in Array(peers.values) where !isAllowed(peer.stream.remote) { disconnect(peer, .useless) }
+        guard forgetsThem else { return }
         for address in Array(known.keys) where !isAllowed(address) { known[address] = nil }
     }
 

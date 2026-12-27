@@ -122,6 +122,9 @@ public struct NetworkPolicy: Sendable {
     /// Addresses on this Mac and the local network that came with a torrent from elsewhere are not used
     /// as trackers and web seeds (`TrackerSchedule.isRefused`).
     var refusesNearby = false
+    /// False while nobody can say whom the blocklist blocks. `allowsPeer` then refuses everybody, and what is
+    /// known of peers is kept until it can be judged.
+    var judgesPeers: @Sendable () -> Bool = { true }
     /// Asked before each UDP packet and each UDP socket. False while a proxy is used that cannot carry them.
     var allowsDatagrams: @Sendable () -> Bool = { true }
     /// Hears of every socket and packet this module makes. For tests.

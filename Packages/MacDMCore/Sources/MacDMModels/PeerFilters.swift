@@ -12,7 +12,8 @@ public struct BlocklistStatus: Sendable, Equatable {
     public var isBusy: Bool
     /// Why the last fetch or load failed. The list before it stays in use.
     public var lastError: BlocklistError?
-    /// The filter is on, but the stored list cannot be read: no peer is let in until that is put right.
+    /// The stored list cannot be used, as `lastError` says. No peer is contacted or let in until there is a
+    /// good list, or the owner removes it or turns the blocklist off.
     public var refusesEverybody: Bool
 
     public init(rangeCount: Int = 0, ignoredLines: Int = 0, updatedAt: Date? = nil, isBusy: Bool = false, lastError: BlocklistError? = nil,
@@ -28,8 +29,6 @@ public struct BlocklistStatus: Sendable, Equatable {
 
 public enum BlocklistError: Error, Sendable, Equatable {
     case cannotRead, tooLarge, damaged, noRanges, tooManyRanges, invalidAddress, notReachable, cannotSave
-    /// Not a new list but the one in use, which was read when MacDM or the filter started.
-    case storedListUnreadable
 
     /// For the owner. Never contains the address of the list.
     public var message: String {
@@ -41,7 +40,6 @@ public enum BlocklistError: Error, Sendable, Equatable {
         case .tooManyRanges: "The blocklist has more than 500,000 ranges."
         case .invalidAddress: "Enter an address that begins with http or https."
         case .notReachable: "The blocklist could not be downloaded."
-        case .storedListUnreadable: "The stored blocklist could not be read."
         case .cannotSave: "The blocklist could not be saved."
         }
     }
@@ -87,14 +85,15 @@ public struct BannedPeer: Sendable, Equatable, Identifiable {
 
 extension Settings {
     /// What the proxy means for torrents as things are set now, in one sentence. nil: it is not used.
+    /// `downloadProxyNote` says what it means for ordinary downloads.
     public var torrentProxyNote: String? {
         guard torrentUseProxy else { return nil }
-        return switch URLComponents(string: proxy).flatMap({ $0.host?.isEmpty == false ? $0.scheme?.lowercased() : nil }) {
-        case "socks5", "socks", "socks5h":
+        return switch ProxyAddress.kind(proxy) {
+        case .socks:
             "Trackers and peers are reached through the proxy; µTP, DHT, UDP trackers, local discovery, port forwarding and incoming connections are off."
-        case "http", "https":
+        case .http:
             "Only trackers on the web are reached through this proxy; peers see this Mac’s own address."
-        default: "No proxy is set that torrents could use, so torrents do not connect to anything."
+        case .system, .unusable: "No proxy is set that torrents could use, so torrents do not connect to anything."
         }
     }
 }

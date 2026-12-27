@@ -132,6 +132,7 @@ All additive except the two marked "changed". New values have defaults, and data
 | MacDMModels | `Settings.torrentMaxActiveDownloads` 5, `torrentMaxActiveSeeds` 10, `torrentMaxActive` 15, `torrentIgnoreSlow` true, `torrentPreallocation` sparse, `torrentPartSuffix` false, `torrentWatchFolder` "", `torrentWatchFolderDeletes` false, `torrentBlocklistEnabled` false, `torrentBlocklistURL` "", `torrentUseProxy` false | Sections 20.10 to 20.16 |
 | MacDMModels | `TorrentRecipe`, `TorrentMetaVersion`, `TorrentRecipeSummary`, `CreatedTorrent`, `TorrentCreationError` | Create Torrent |
 | MacDMModels | `BlocklistStatus`, `BlocklistError`, `BannedPeer`, `Settings.torrentProxyNote`, `TorrentStatistics` | Settings and statistics |
+| MacDMModels | `ProxyAddress` (`kind`, `refuseIfUnusable`), `Settings.downloadProxyNote`, `BlocklistStatus.refusesEverybody` | A proxy setting that is no proxy no longer means "no proxy": the engine and the feeds let nothing through |
 | MacDMSearch | **changed:** its own `TorrentLink` is now `SearchTorrentLink`, so that it does not clash with the one in the models | Two types of one name |
 | MacDMQueue | `QueueController.init` takes `trash:`; `forceStart`, `moveTorrent`, `cancelTorrentMove`, `renameTorrent`, `renameTorrentFile`, `locateTorrent`, `downloadTorrentAgain`, `removeWithData`, `cancelRecheck`, `summarizeTorrent`, `createTorrent`, `watchFolderProblems` | Commands |
 | MacDMQueue | `EngineBlocklists`, `EngineSettings.forTorrents`, `EngineEnvironment.forTorrents` | Blocklist downloads and web seeds by the rules of the proxy |
@@ -189,7 +190,6 @@ All additive, with decoding defaults.
 |---|---|---|
 | MacDMModels | `URL.isNearby` | On this Mac or the local network, by the same reading as `isNearer(than:)` |
 | MacDMModels | `TorrentState.ownTrackers`, kept by `setTrackers` | Trackers and web seeds nearby that came with a torrent from elsewhere are not contacted; those the owner entered are. A refused tracker is a row of its own with the status `failed` and the reason |
-| MacDMModels | `BlocklistError.storedListUnreadable`; the client sets `BlocklistStatus.refusesEverybody` | `lastError` says which failed: this one means the stored list, every other one a new list, and then the list before it stays in force. Exhaustive switches need the case |
 | MacDMModels | `PeerCommandError` with `message` | Add Peer and Ban Peer |
 | MacDMTorrent | `TorrentClient.addPeer(_:_:port:)`, `banPeer(_:port:)` | The same. An added peer has no `PeerRow.source` |
 | MacDMTorrent | Behaviour: a torrent whose files are missing ends with `stopped(.filesMissing)` after Check Files too, `damaged` means that they are there. A file of another size is damaged | "Locate" for missing files, a repair for the rest |

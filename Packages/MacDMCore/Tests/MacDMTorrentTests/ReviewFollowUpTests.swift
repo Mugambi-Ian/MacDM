@@ -337,8 +337,10 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         if isThere { try Data("nonsense".utf8).write(to: list) } else { try FileManager.default.removeItem(at: list) }
         let second = try client()
         let other = PeerAddress(host: "9.9.9.9", port: 1)!
-        // The first try to get another one, at once and not in a week.
-        await eventually { await second.client.blocklistStatus().lastError == .notReachable }
+        // What is wrong with the stored list is shown, not that another one could not be fetched.
+        await eventually { await second.client.blocklistStatus().refusesEverybody }
+        await #expect(throws: BlocklistError.notReachable) { try await second.client.refreshBlocklist() }
+        #expect(await second.client.blocklistStatus().lastError == (isThere ? .noRanges : .cannotRead))
         #expect(second.client.blocklist.blocks(other))
         #expect(await second.client.blocklistStatus().refusesEverybody)
         isReachable.withLock { $0 = true }
@@ -357,7 +359,7 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         #expect(!third.client.blocklist.blocks(other))
         await third.changeSettings { $0.torrentBlocklistEnabled = true }
         #expect(third.client.blocklist.blocks(other))
-        #expect(await third.client.blocklistStatus().lastError == .storedListUnreadable)
+        #expect(await third.client.blocklistStatus().lastError == .noRanges)
         await third.client.removeBlocklist()
         #expect(!third.client.blocklist.blocks(other))
         await third.client.shutDown()

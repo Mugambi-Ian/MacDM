@@ -38,6 +38,19 @@ Two rows added within a second can still differ by one step ("now" and "10 sec a
 - **Settings numbers** can be typed, with the stepper beside the field.
 - **Help** describes what the app does now. The message for `FeedError.nearerAddress` is in the catalog.
 
+## Pictures of the views
+
+`ViewPictures` in the app's unit tests draws the real views with made-up data, at 2x, in light and dark. It is skipped unless a folder is named:
+
+```
+TEST_RUNNER_MACDM_VIEW_PICTURES=<folder> xcodebuild test -project MacDM.xcodeproj -scheme MacDM -derivedDataPath build/DerivedData -only-testing:MacDMTests/ViewPictures
+```
+
+Files are named `<view>-<state>-<light|dark>.png`; `Lower` in a name is the same view scrolled to its end. Views that need a window are drawn in one outside the screen.
+
+- Not drawn: the tab bar of the Settings window, glass, popover arrows, and the colours of an active window (tints and sidebar text look grey).
+- The pictures led to corrections in the list, details, inspector, Add, Create Torrent, menu bar, search, feeds, Settings and quit warning. One was a layout loop in the legend of the peer flags that ended the app.
+
 ## For the torrent reviewer
 
 A stored blocklist that cannot be read **leaves the filter off** (`BlocklistKeeper.load`), so every peer is let in. The integrator decided the opposite. Settings tells the truth today ("may not be blocked"). When the client refuses everybody, set `BlocklistStatus.refusesEverybody`; the wording for it is there and tested. Also, `lastError` does not say whether the stored list or a later download failed, so Settings cannot be exact about "damaged".
@@ -67,8 +80,13 @@ Second pass, with `build/integration` merged:
 - `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,137 package tests in 89 suites and 316 app unit tests. Two runs before it failed. The first found an old expectation about the Trash, tests of this package that acted before the client had opened a seed, and a real fault in the order of Force Start and other options; all are fixed. The second found that the queue's new check for missing files came too early (T62), also fixed. The other failures (T58, `addingManyLinksToALongListIsQuick`, `aFileChangedWithoutAnySignIsNoticedOnResume`, `quitThenRelaunchResumesWithNothingLost`) came at load averages of up to 200, and did not come back.
 - `scripts/build.sh --release`: passed.
 
+Pictures, with `build/integration` merged:
+
+- `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,137 package tests in 89 suites and 316 app unit tests; the 11 tests of `ViewPictures` were skipped, as they should be.
+- `ViewPictures` with a folder: passed, 208 pictures.
+
 ## Not verified
 
-- **Nobody has seen these views.** They were laid out and drawn off screen, which shows only that doing so does not fail.
+- **Nobody has seen these views in the running app.** They were looked at as pictures drawn off screen.
 - Keyboard focus, VoiceOver, Increase Contrast, and how SwiftUI spreads the columns in the real window.
 - UI tests were not run.

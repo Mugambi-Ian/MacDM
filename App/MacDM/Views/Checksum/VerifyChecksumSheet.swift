@@ -21,7 +21,7 @@ struct VerifyChecksumSheet: View {
             Text("Verify “\(file.lastPathComponent)”").font(.headline).lineLimit(2)
             TextField("SHA-256", text: $entered, prompt: Text("SHA-256 to compare with, or empty"))
                 .textFieldStyle(.roundedBorder)
-                .font(.body.monospaced())
+                .font(entered.isEmpty ? .body : .body.monospaced())
                 .onSubmit(verify)
             if let progress {
                 ProgressView(value: progress)

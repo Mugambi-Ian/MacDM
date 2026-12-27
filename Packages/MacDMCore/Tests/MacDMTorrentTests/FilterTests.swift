@@ -145,6 +145,75 @@ private struct SplitMix: RandomNumberGenerator {
         return url
     }
 
+    /// The list from the last launch may still be being read when the owner imports another.
+    @Test func anImportIsOverWhenItReturns() async throws {
+        let folder = try TemporaryDirectory()
+        let keeper = { BlocklistKeeper(paths: folder.paths, time: .make(ContinuousClock()), now: { .now }, fetch: nil, isEnabled: true) {} }
+        let large = (0..<100_000).map { "\($0 >> 16 + 1).\($0 >> 8 & 255).\($0 & 255).7" }.joined(separator: "\n")
+        try await keeper().importList(try file(folder, large))
+        let second = keeper()
+        async let loaded: Void = second.apply(isEnabled: true, address: "")
+        await eventually { await second.status.isBusy || !second.blocks(PeerAddress(host: "9.9.9.9", port: 1)!) }
+        try await second.importList(try file(folder, "1.2.3.4\n"))
+        let status = await second.status
+        #expect(!status.isBusy && status.rangeCount == 1)
+        await loaded
+        #expect(await second.status.rangeCount == 1 && second.blocks(PeerAddress(host: "1.2.3.4", port: 1)!))
+        #expect(!second.blocks(PeerAddress(host: "1.2.3.7", port: 1)!))
+        #expect(await !second.status.isBusy)
+    }
+
+    /// Nobody can say whom a damaged list blocks, so it blocks everybody until the owner has decided.
+    @Test func T66_aStoredListThatCannotBeReadLetsNobodyIn() async throws {
+        let folder = try TemporaryDirectory()
+        let fixture = TorrentFixture.single("t66d.bin", size: 100_000, trackers: [["http://127.0.0.1:9/a"]])
+        let seeder = try TestClient { _ in } environment: { $0.tracker = FakeTracker.peers { [] } }
+        try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        let list = folder.paths.dataDirectory.appending(path: "blocklist.dat")
+        let good = try file(folder, "1.2.3.4\n")
+
+        enum Way: CaseIterable { case newList, removed, switchedOff, lost }
+        for way in Way.allCases {
+            let first = try TestClient(folder: folder) { $0.torrentBlocklistEnabled = true }
+            try await first.client.importBlocklist(good)
+            await first.client.shutDown()
+            if way == .lost { try FileManager.default.removeItem(at: list) } else { try Data([0x1F, 0x8B, 8, 0]).write(to: list) }
+
+            let announces = Atomic(0), uses = Mutex<Set<NetworkUse>>([])
+            let client = try TestClient(folder: folder) { $0.torrentBlocklistEnabled = true } environment: {
+                $0.tracker = FakeTracker { _, _ in
+                    announces.wrappingAdd(1, ordering: .relaxed)
+                    return AnnounceResponse(interval: 1_800, peers: [PeerAddress(host: "127.0.0.1", port: port)!])
+                }
+                $0.network.observe = { use in uses.withLock { _ = $0.insert(use) } }
+            }
+            let error: BlocklistError = way == .lost ? .cannotRead : .damaged
+            await eventually { await client.client.blocklistStatus().lastError == error }
+            #expect(await client.client.blocklistStatus().refusesEverybody)
+            let job = try await client.job(fixture)
+            let log = EventLog(client.client.start(job, resume: false))
+            await eventually { announces.load(ordering: .relaxed) > 0 }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(uses.withLock { !$0.contains { "\($0)".contains("\(port)") } } && log.finished == nil)
+
+            switch way {
+            case .newList, .lost: try await client.client.importBlocklist(good)
+            case .removed: await client.client.removeBlocklist()
+            case .switchedOff: await client.changeSettings { $0.torrentBlocklistEnabled = false }
+            }
+            let status = await client.client.blocklistStatus()
+            #expect(!status.refusesEverybody && status.lastError == nil)
+            // What the tracker said meanwhile was kept: it is not asked again.
+            #expect(await log.finish() != nil, "\(way)")
+            // Started, completed, stopped.
+            #expect(announces.load(ordering: .relaxed) <= 3)
+            await client.client.shutDown()
+            try FileManager.default.removeItem(at: folder.paths.defaultDownloadDirectory)
+        }
+        await seeder.client.shutDown()
+    }
+
     /// This Mac has two addresses that need no setting up: 127.0.0.1 and ::1. The second is blocked.
     @Test func T66_nothingGoesToOrComesFromABlockedAddress() async throws {
         let folder = try TemporaryDirectory()
@@ -159,10 +228,8 @@ private struct SplitMix: RandomNumberGenerator {
             $0.network.observe = { use in uses.withLock { _ = $0.insert(use) } }
         }
         try await leecher.client.importBlocklist(try file(folder, "this Mac:::1-::1\nx:127.0.0.2-127.255.255.255\n"))
-        // The one read at the start may still be on its way; it is dropped.
-        await eventually { await !leecher.client.blocklistStatus().isBusy }
         let status = await leecher.client.blocklistStatus()
-        #expect(status.rangeCount == 2 && status.lastError == nil && status.updatedAt != nil)
+        #expect(status.rangeCount == 2 && status.lastError == nil && status.updatedAt != nil && !status.isBusy)
         let job = try await leecher.job(fixture)
         let log = EventLog(leecher.client.start(job, resume: false))
         let session = try #require(leecher.client.session(job.id))

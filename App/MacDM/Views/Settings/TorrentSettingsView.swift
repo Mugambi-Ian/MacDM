@@ -41,7 +41,7 @@ struct TorrentSettingsView: View {
             Toggle("Accept incoming connections", isOn: model.setting(\.torrentListenEnabled))
             HStack {
                 CommittedField(title: "Port", value: String(model.settings.torrentPort)) { model.setTorrentPort($0) }
-                Button("Randomise") { model.randomiseTorrentPort() }
+                Button("Randomize") { model.randomiseTorrentPort() }
             }
             .disabled(!model.settings.torrentListenEnabled)
             Toggle("Forward the port automatically", isOn: model.setting(\.torrentPortForwarding))
@@ -62,21 +62,29 @@ struct TorrentSettingsView: View {
 
     private var peers: some View {
         Section("Peers") {
-            Picker("Encryption", selection: model.setting(\.torrentEncryption)) {
+            Picker(selection: model.setting(\.torrentEncryption)) {
                 Text("Prefer").tag(TorrentEncryption.prefer)
                 Text("Require").tag(TorrentEncryption.require)
                 Text("Off").tag(TorrentEncryption.off)
+            } label: {
+                Text("Encryption")
+                Text(Self.encryptionNote)
             }
-            note(Self.encryptionNote)
             NumberField(title: "Peers for each torrent", value: model.setting(\.torrentMaxPeersPerTorrent), range: SettingsRange.torrentPeers, step: 5)
             NumberField(title: "Peers for all torrents", value: model.setting(\.torrentMaxPeersTotal), range: SettingsRange.torrentPeersTotal, step: 10)
-            Toggle("Find peers without a tracker (DHT)", isOn: model.setting(\.torrentDHTEnabled))
-            note(String(localized: "DHT finds peers without a tracker by contacting other BitTorrent users, including three public bootstrap servers the first time."))
+            Toggle(isOn: model.setting(\.torrentDHTEnabled)) {
+                Text("Find peers without a tracker (DHT)")
+                Text("DHT finds peers without a tracker by contacting other BitTorrent users, including three public bootstrap servers the first time.")
+            }
             Toggle("Exchange peers with other peers", isOn: model.setting(\.torrentPEXEnabled))
-            Toggle("Find peers on the local network", isOn: model.setting(\.torrentLSDEnabled))
-            note(String(localized: "Tells other BitTorrent apps on your network which torrents you have. macOS may ask for access to the local network."))
-            Toggle("Use uTP where a peer supports it", isOn: model.setting(\.torrentUTPEnabled))
-            note(String(localized: "uTP slows down when other traffic needs the connection. Without it, only TCP is used."))
+            Toggle(isOn: model.setting(\.torrentLSDEnabled)) {
+                Text("Find peers on the local network")
+                Text("Tells other BitTorrent apps on your network which torrents you have. macOS may ask for access to the local network.")
+            }
+            Toggle(isOn: model.setting(\.torrentUTPEnabled)) {
+                Text("Use uTP where a peer supports it")
+                Text("uTP slows down when other traffic needs the connection. Without it, only TCP is used.")
+            }
         }
     }
 
@@ -97,8 +105,10 @@ struct TorrentSettingsView: View {
             limit("Active downloads", \.torrentMaxActiveDownloads)
             limit("Active seeds", \.torrentMaxActiveSeeds)
             limit("Active torrents in all", \.torrentMaxActive)
-            Toggle("Do not count slow torrents", isOn: model.setting(\.torrentIgnoreSlow))
-            note(String(localized: "Torrents above a limit wait. Force Start runs one anyway."))
+            Toggle(isOn: model.setting(\.torrentIgnoreSlow)) {
+                Text("Do not count slow torrents")
+                Text("Torrents above a limit wait. Force Start runs one anyway.")
+            }
         }
     }
 
@@ -135,7 +145,7 @@ struct TorrentSettingsView: View {
                 Label {
                     VStack(alignment: .leading) {
                         Text(problem.title).lineLimit(1).truncationMode(.middle)
-                        Text("\(problem.message) \(Format.relative(problem.date, now: RelativeClock.shared.now))")
+                        Text("\(problem.message) \(Format.ago(problem.date, now: RelativeClock.shared.now))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
@@ -179,7 +189,7 @@ struct TorrentSettingsView: View {
                 Text("Nobody is banned.").foregroundStyle(.secondary)
             } else {
                 List(status.banned, selection: $bannedSelection) { peer in
-                    LabeledContent(peer.address) { Text(Format.relative(peer.bannedAt, now: RelativeClock.shared.now)) }
+                    LabeledContent(peer.address) { Text(Format.ago(peer.bannedAt, now: RelativeClock.shared.now)) }
                 }
                 .frame(height: 110)
                 .accessibilityLabel("Banned Peers")

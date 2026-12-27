@@ -41,6 +41,7 @@ struct FeedFetcher: Sendable {
         if let dictionary = Self.proxyDictionary(proxy, bypass: proxyBypass) {
             configuration.connectionProxyDictionary = dictionary
         }
+        ProxyAddress.refuseIfUnusable(proxy, in: configuration)
 
         let request = Self.request(address, etag: etag, lastModified: lastModified, userAgent: userAgent,
                                    authorization: authorization)

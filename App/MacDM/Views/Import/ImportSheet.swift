@@ -76,11 +76,11 @@ struct ImportSheet: View {
             get: { session.continuePartials && !session.isHyperDMRunning },
             set: { session.continuePartials = $0 }))
             .disabled(session.isHyperDMRunning)
-        Text("MacDM does not change Hyper Download Manager's files. Imported downloads arrive paused.")
+        Text("MacDM does not change Hyper Download Manager’s files. Imported downloads arrive paused.")
             .font(.caption)
             .foregroundStyle(.secondary)
         HStack {
-            Button("Don't Ask Again") {
+            Button("Don’t Ask Again") {
                 model.stopOfferingImport()
                 dismiss()
             }
