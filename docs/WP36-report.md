@@ -68,3 +68,10 @@ All confirmed, with these differences:
 - Settings show "7-Zip at …" with no hint that this copy lacks RAR support, and offer
   `brew install sevenzip`, which installs such a copy.
 - A failed extraction is only shown as a warning in the details; there is no notification.
+
+## Test runs
+`MACDM_SKIP_UI_TESTS=1 scripts/test.sh`, with the current `build/integration` merged in, passed on the
+third try. The first run had 9 issues in `MacDMTorrentTests` (waits that ran out). In the second the
+same kind came back and `E20_throughput` never ended, so that run was stopped. The torrent tests
+passed alone. `RealRarTests` now runs one archive at a time to be a better neighbour, but the torrent
+waits also failed once in a run without it, on a very busy Mac.
