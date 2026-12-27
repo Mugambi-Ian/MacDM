@@ -18,6 +18,8 @@ final class TestClient: Sendable {
         try FileManager.default.createDirectory(at: folder.paths.defaultDownloadDirectory, withIntermediateDirectories: true)
         var value = Settings(paths: folder.paths)
         value.torrentPort = 0
+        // Tests of the DHT turn it on.
+        value.torrentDHTEnabled = false
         configure(&value)
         let box = SettingsBox(value)
         self.box = box
