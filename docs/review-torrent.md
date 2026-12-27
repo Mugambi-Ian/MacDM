@@ -1,6 +1,6 @@
 # Review of the torrent client
 
-Scope: `Packages/MacDMCore/Sources/MacDMTorrent` as of `05fd664`, read against hostile input. Every fix
+Scope: `Packages/MacDMCore/Sources/MacDMTorrent` as of `05fd664`, merged with `15ddb42` later, read against hostile input. Every fix
 has a test in `ReviewTests.swift` that failed before it. What wp34 adds (proxy, blocklist, super-seeding,
 moving, creating, global write cache) was not merged at that point and is **not** covered.
 
@@ -20,6 +20,7 @@ moving, creating, global write cache) was not merged at that point and is **not*
 | 10 | low | `SessionPeers`, `interested` | Repeated `interested` made the client choose among all peers each time | `repeatedInterestIsNoNews` |
 | 11 | low | `SessionPeers.rechoke` | A peer snubbed while downloading was kept out of the regular slots for as long as we seeded | `whoWasSlowToGiveMayStillReceive` |
 | 12 | low | `TorrentStorage.removePads` | A foreign file in `.macdm-pad` failed a complete download at the end, every time | `strangeFilesAmongThePaddingDoNotStopTheEnd` |
+| 13 | low | `TorrentSession.end` | No stranger needed: `completed` was cancelled on its way when a torrent that does not seed ended, and then left out; the tracker did not count the download. Seen in a full run on a busy Mac | `completedStillArrivesWhenTheTorrentStops` |
 
 ## Suspected, not proven and not changed
 
