@@ -112,6 +112,7 @@ private var fullSettings: Settings {
     s.torrentUploadSlots = 5
     s.torrentSeedPolicy = .untilMinutes(9)
     s.torrentEncryption = .require
+    s.torrentUTPEnabled.toggle()
     s.torrentPortForwarding.toggle()
     s.schemaVersion = 2
     s.searchSources = [SearchSource(id: UUID(), displayName: "Made up", baseURL: URL(string: "https://source.invalid/api")!, enabled: false)]
@@ -247,7 +248,7 @@ private var fullSettings: Settings {
     #expect(s.torrentPort == 51413 && s.torrentListenEnabled && s.torrentMaxPeersPerTorrent == 50 && s.torrentMaxPeersTotal == 200)
     #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
     #expect(s.torrentSeedPolicy == .untilRatio(1.0))
-    #expect(s.torrentEncryption == .prefer && s.torrentPortForwarding)
+    #expect(s.torrentEncryption == .prefer && s.torrentPortForwarding && s.torrentUTPEnabled)
     #expect(s.verifyChecksums && !s.autoExtract && !s.postCommand.enabled && !s.webhook.enabled)
 }
 

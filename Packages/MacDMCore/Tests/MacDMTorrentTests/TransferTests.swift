@@ -217,7 +217,8 @@ import Testing
 
         let session = try #require(leecher.client.session(job.id))
         await session.pauseDuringCheck()
-        #expect(again.isOver || again.paused != nil)
+        // The log is filled by another task.
+        await eventually { again.isOver && again.paused != nil }
         #expect(TorrentFiles(paths: leecher.folder.paths).loadResume(hash)?.needsCheck == true)
 
         await leecher.client.cancel(job.id, deleteFiles: true)

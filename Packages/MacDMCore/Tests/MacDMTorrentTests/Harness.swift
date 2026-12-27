@@ -20,6 +20,8 @@ final class TestClient: Sendable {
         value.torrentPort = 0
         // Tests of the DHT turn it on.
         value.torrentDHTEnabled = false
+        // So do tests of uTP; the others count TCP connections.
+        value.torrentUTPEnabled = false
         configure(&value)
         let box = SettingsBox(value)
         self.box = box
@@ -107,7 +109,7 @@ final class EventLog: Sendable {
 /// Real sockets need real time; polls instead of sleeping for a fixed time. The limit only ends a test
 /// that hangs: on a busy Mac a client may take most of a minute to start.
 @discardableResult
-func eventually(within limit: Duration = .seconds(120), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool) async -> Bool {
+func eventually(within limit: Duration = .seconds(180), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now.advanced(by: limit)
     while ContinuousClock.now < deadline {
         if await condition() { return true }

@@ -44,7 +44,7 @@ func withCallback<Value: Sendable>(orWhenCancelled fallback: Value, _ start: (@e
 }
 
 extension ByteStream {
-    fileprivate func openNow() async -> (any Error)? {
+    func openNow() async -> (any Error)? {
         await withCallback(orWhenCancelled: CancellationError()) { done in open { done($0) } }
     }
 
@@ -143,19 +143,28 @@ final class EncryptedStream: ByteStream {
 
 /// Makes outgoing connections that follow the encryption setting (spec/13 section 15.3).
 struct PeerDialer: Sendable {
+    /// TCP.
     let connector: any StreamConnecting
     let time: TimeSource
     let encryption: @Sendable () -> TorrentEncryption
+    /// nil while uTP is not to be used.
+    var utp: @Sendable () -> (any StreamConnecting)? = { nil }
 
     /// The stream sends `greeting`, our handshake, by itself before `open` calls back, because it is
     /// part of the encryption handshake. nil when the address may not be contacted.
-    func stream(to address: PeerAddress, torrent: Digest20, greeting: Data) -> (any ByteStream)? {
-        connector.stream(to: address).map { DialedStream($0, torrent: torrent, greeting: greeting, encryption: encryption(), dialer: self) }
+    func stream(to address: PeerAddress, torrent: Digest20, greeting: Data, by way: DialingWay = .together) -> (any ByteStream)? {
+        func dialed(_ connector: (any StreamConnecting)?) -> DialedStream? {
+            guard let connector, let stream = connector.stream(to: address) else { return nil }
+            return DialedStream(stream, connector: connector, torrent: torrent, greeting: greeting, encryption: encryption(), dialer: self)
+        }
+        let (utp, tcp) = (dialed(utp()), way == .onlyUTP ? nil : dialed(connector))
+        guard let utp, let tcp else { return utp ?? tcp }
+        return RacingStream(utp: utp, tcp: tcp, prefersUTP: way == .utpFirst, time: time)
     }
 }
 
 /// An outgoing connection: encrypted, plain, or first one and then the other.
-private final class DialedStream: ByteStream {
+final class DialedStream: ByteStream {
     static let openTimeout = Duration.seconds(10)
     static let handshakeTimeout = Duration.seconds(10)
 
@@ -163,17 +172,22 @@ private final class DialedStream: ByteStream {
         var stream: any ByteStream
         var task: Task<Void, Never>?
         var isClosed = false
+        var isConnecting = true
     }
 
     let remote: PeerAddress
     private let torrent: Digest20
     private let greeting: Data
     private let encryption: TorrentEncryption
+    private let connector: any StreamConnecting
     private let dialer: PeerDialer
+    /// Asked once the transport is connected, before anything is sent. False: give up.
+    private let mayProceed = Mutex<@Sendable () async -> Bool>({ true })
     private let state: Mutex<State>
 
-    init(_ stream: any ByteStream, torrent: Digest20, greeting: Data, encryption: TorrentEncryption, dialer: PeerDialer) {
+    init(_ stream: any ByteStream, connector: any StreamConnecting, torrent: Digest20, greeting: Data, encryption: TorrentEncryption, dialer: PeerDialer) {
         remote = stream.remote
+        self.connector = connector
         self.torrent = torrent
         self.greeting = greeting
         self.encryption = encryption
@@ -184,6 +198,10 @@ private final class DialedStream: ByteStream {
     private var stream: any ByteStream { state.withLock { $0.stream } }
     var transport: TorrentProgress.PeerRow.Transport { stream.transport }
     var isEncrypted: Bool { stream.isEncrypted }
+
+    /// The transport has not connected yet.
+    var isConnecting: Bool { state.withLock { $0.isConnecting } }
+    func waitBeforeGreeting(_ gate: @escaping @Sendable () async -> Bool) { mayProceed.withLock { $0 = gate } }
 
     func open(_ completion: @escaping @Sendable ((any Error)?) -> Void) {
         let task = Task {
@@ -201,10 +219,12 @@ private final class DialedStream: ByteStream {
     private func connect() async -> (any Error)? {
         // A peer that cannot be reached at all is not tried a second time.
         if let error = await opened(stream) { return error }
+        state.withLock { $0.isConnecting = false }
+        guard await mayProceed.withLock({ $0 })() else { return CancellationError() }
         if encryption != .off {
             if let encrypted = await encrypted(stream) { return replaceStream(with: encrypted) ? nil : CancellationError() }
             stream.close()
-            guard encryption == .prefer, !Task.isCancelled, let plain = dialer.connector.stream(to: remote) else { return POSIXError(.ECONNABORTED) }
+            guard encryption == .prefer, !Task.isCancelled, let plain = connector.stream(to: remote) else { return POSIXError(.ECONNABORTED) }
             guard replaceStream(with: plain) else { return CancellationError() }
             if let error = await opened(plain) { return error }
         }

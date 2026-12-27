@@ -24,7 +24,7 @@ before. Padding is never requested or written; version 1 peers that ask for it g
 | T38 | Pass: scripted version 1-only and version 2-only peers, each in its own swarm; both announced to |
 | T39 | Pass: from a torrent file and from a magnet link, with either kind of peer |
 | T40 | Pass: the block is proven wrong and its sender banned after three; also without anyone who has proofs |
-| T41 | Pass: 700 pieces in one file; also hybrids by either hash, and peers that refuse or lie about hashes |
+| T41 | Pass: 700 pieces in one file; over uTP with TCP shut off; also hybrids by either hash, and peers that refuse or lie about hashes |
 | T42 | Pass: 20,000 damaged proofs; also 20,000 damaged file trees and 20,000 hash messages |
 
 Transfer tests are in `Version2TransferTests`, the others in `Version2FormatTests`.
@@ -55,6 +55,7 @@ Transfer tests are in `Version2TransferTests`, the others in `Version2FormatTest
 | `Torrents.swift` (test support) | `ScriptedSeeder` answers for the hash it is asked for, can refuse others and answer hash requests |
 | `FormatTests.swift`, `CodingTests.swift` | Version 2 is accepted now; the new model fields |
 | `Harness.swift`, `TransferTests.swift` | Waits give up after 2 minutes instead of 30 s; T9 no longer counts blocks still on their way to the killed leecher |
+| `TransferTests.swift` | T10 waits for the pause to reach its log |
 | `DiscoveryTests.swift` | `magnetGivesUpAfterTenMinutes` waits for the handshake before it moves the clock |
 | Models | See `docs/contract-changes.md` |
 

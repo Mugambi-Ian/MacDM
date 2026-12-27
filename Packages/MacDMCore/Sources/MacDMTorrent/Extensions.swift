@@ -56,6 +56,8 @@ protocol PeerExtension: AnyObject {
     func peerGone(_ peer: SourceID, _ host: ExtensionHost)
     /// Four times a second.
     func tick(_ now: Duration, _ host: ExtensionHost)
+    /// An outgoing connection could not be made.
+    func connectionFailed(to address: PeerAddress, _ host: ExtensionHost)
 }
 
 extension PeerExtension {
@@ -64,6 +66,7 @@ extension PeerExtension {
     func handshakeFields(_ host: ExtensionHost) -> [String: Bencode] { [:] }
     func peerGone(_ peer: SourceID, _ host: ExtensionHost) {}
     func tick(_ now: Duration, _ host: ExtensionHost) {}
+    func connectionFailed(to address: PeerAddress, _ host: ExtensionHost) {}
 }
 
 /// Fetches the `info` dictionary of a magnet link from peers (BEP 9). It hands the result to
@@ -98,9 +101,10 @@ enum PeerOrigin: Sendable, Hashable { case tracker, magnet, resume, incoming, dh
 
 /// What an extension may do with its session. Only valid on the session's queue.
 final class ExtensionHost {
-    private unowned let session: TorrentSession
+    unowned let owner: TorrentSession
+    private var session: TorrentSession { owner }
 
-    init(_ session: TorrentSession) { self.session = session }
+    init(_ session: TorrentSession) { owner = session }
 
     /// False when the peer is gone or does not support the extension.
     @discardableResult
@@ -120,10 +124,15 @@ final class ExtensionHost {
     func metadataProgressed() { session.assumeIsolated { $0.metadataProgressed() } }
 
     /// Peers learned through peer exchange.
-    func addPeers(_ entries: [PeerExchangeMessage.Entry]) {
+    func addPeers(_ entries: [PeerExchangeMessage.Entry], from sharer: SourceID) {
         session.assumeIsolated { session in
             session.addPeers(entries.map(\.address), .exchange)
-            for entry in entries where session.known[entry.address]?.origin == .exchange { session.known[entry.address]?.hints = entry.flags }
+            for entry in entries where session.known[entry.address]?.origin == .exchange {
+                session.known[entry.address]?.hints = entry.flags
+                var sharers = session.known[entry.address]?.sharedBy.filter { $0 != sharer && session.peers[$0] != nil } ?? []
+                sharers.append(sharer)
+                session.known[entry.address]?.sharedBy = Array(sharers.suffix(KnownPeer.maximumSharers))
+            }
         }
     }
 

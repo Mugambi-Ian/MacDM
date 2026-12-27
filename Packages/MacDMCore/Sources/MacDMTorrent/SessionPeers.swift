@@ -24,8 +24,9 @@ enum DisconnectReason {
 // Connections and messages (spec/13 section 6). Everything a peer sends is checked before use.
 extension TorrentSession {
     static let handshakeTimeout = Duration.seconds(10)
-    /// Only a backstop: `PeerDialer` limits each of its steps, and there can be four of 10 seconds.
-    static let connectTimeout = Duration.seconds(45)
+    /// Only a backstop: `PeerDialer` limits each of its steps, and there can be four of 10 seconds,
+    /// and `RacingStream` makes one transport wait for the other.
+    static let connectTimeout = Duration.seconds(60)
     static let keepAliveInterval = Duration.seconds(120)
     static let silenceLimit = Duration.seconds(240)
     static let blockTimeout = Duration.seconds(60)
@@ -55,20 +56,38 @@ extension TorrentSession {
             peer.connection == nil && peer.nextAttempt <= now && !((peer.isSeed || peer.hints.contains(.isSeed)) && isComplete) && !banned.contains(address.banKey)
         }
         // Those that worked before come first.
-        for (address, entry) in ready.shuffled().sorted(by: { $0.value.hasConnected && !$1.value.hasConnected }) {
+        for (address, _) in ready.shuffled().sorted(by: { $0.value.hasConnected && !$1.value.hasConnected }) {
             guard peers.count < limits.maximumPeers, services.budget.beginOutgoing() else { return }
-            let swarm = swarm(for: entry)
-            guard let stream = services.dialer.stream(to: address, torrent: swarm, greeting: greeting(swarm)) else {
-                services.budget.outgoingSettled()
-                services.budget.end()
-                known[address] = nil
-                continue
-            }
-            let peer = addPeer(stream, isIncoming: false)
-            peer.swarm = swarm
-            known[address]?.connection = peer.id
-            stream.open { [weak self, id = peer.id] error in self?.post { $0.opened(id, error == nil) } }
+            connect(to: address, by: known[address]?.hints.contains(.supportsUTP) == true ? .utpFirst : .together)
         }
+    }
+
+    /// The caller has taken a place in the budget.
+    private func connect(to address: PeerAddress, by way: DialingWay) {
+        let swarm = known[address].map(swarm(for:)) ?? identity.wireHashes[0]
+        guard let stream = services.dialer.stream(to: address, torrent: swarm, greeting: greeting(swarm), by: way) else {
+            services.budget.outgoingSettled()
+            services.budget.end()
+            known[address] = nil
+            return
+        }
+        let peer = addPeer(stream, isIncoming: false)
+        peer.isPunched = way == .onlyUTP
+        peer.swarm = swarm
+        known[address]?.connection = peer.id
+        stream.open { [weak self, id = peer.id] error in self?.post { $0.opened(id, error == nil) } }
+    }
+
+    /// Called through `ExtensionHost`: both sides of a hole punch call each other at the same moment.
+    /// False when that is not possible or there is a connection already.
+    func punch(to address: PeerAddress) -> Bool {
+        guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers, !selfAddresses.contains(address), !banned.contains(address.banKey),
+              known[address]?.connection == nil, !peers.values.contains(where: { $0.stream.remote == address || $0.listenAddress == address })
+        else { return false }
+        addPeers([address], .exchange)
+        guard known[address] != nil, services.budget.beginOutgoing() else { return false }
+        connect(to: address, by: .onlyUTP)
+        return known[address]?.connection != nil
     }
 
     private func addPeer(_ stream: any ByteStream, isIncoming: Bool) -> Peer {
@@ -210,6 +229,9 @@ extension TorrentSession {
                     known[address]?.failed(now)
                 }
             }
+        }
+        if reason == .failed, !wasReady, !peer.isIncoming, !peer.isPunched, let host {
+            for handler in handlers { handler.connectionFailed(to: peer.stream.remote, host) }
         }
     }
 

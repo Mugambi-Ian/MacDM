@@ -47,6 +47,12 @@ All additive. Data written before still loads.
 - `TorrentProgress.PeerRow.isEncrypted`, last in its initialiser, default `false` (section 20.18 shows it).
 
 `MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new settings.
+
+## WP30: uTP (spec/13 sections 3, 14), granted in its brief
+
+- `Settings.torrentUTPEnabled: Bool` (`true`). Additive; data written before still loads.
+- `MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include it.
+
 ## WP17 — milestone 2 wiring
 
 | Module | Change | Why |

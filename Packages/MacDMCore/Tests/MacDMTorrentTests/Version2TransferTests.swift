@@ -6,6 +6,10 @@ import Synchronization
 import Testing
 @testable import MacDMTorrent
 
+private struct NoTCP: StreamConnecting {
+    func stream(to address: PeerAddress) -> (any ByteStream)? { nil }
+}
+
 // Version 2 and hybrid torrents between clients in this process, over loopback (spec/13 section 17).
 @Suite(.serialized) struct Version2TransferTests {
     private static let files: [TorrentFixture.File] = [
@@ -248,6 +252,31 @@ import Testing
         let stored = try stored(leecher, fixture.infoHashHex)
         let original = try Metainfo(torrentFile: fixture.metainfo)
         #expect(stored.rawInfo == fixture.info && stored.v2 == original.v2)
+        await leecher.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
+    @Test(arguments: [TorrentFixture.Version.v2, .hybrid]) func T41_magnetOverUTPAlone(_ version: TorrentFixture.Version) async throws {
+        let fixture = TorrentFixture.version2("over utp", Self.files, version, trackers: [["http://127.0.0.1:9/a"]])
+        let v2 = Data(try #require(fixture.infoHashV2).prefix(20))
+        let seeder = try TestClient { $0.torrentUTPEnabled = true } environment: {
+            $0.tracker = FakeTracker.peers { [] }
+            $0.connector = NoTCP()
+        }
+        let seeding = try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        // Found in the version 2 swarm only.
+        let fake = tracker { $0 == v2 ? [port] : [] }
+        let leecher = try TestClient { $0.torrentUTPEnabled = true } environment: {
+            $0.tracker = fake
+            $0.connector = NoTCP()
+        }
+        let job = try await magnetJob(leecher, "magnet:?xt=urn:btmh:1220\(fixture.infoHashV2Hex)&tr=http://127.0.0.1:9/a")
+        let log = EventLog(leecher.client.start(job, resume: false))
+        await eventually { await seeder.client.torrentSnapshot(seeding.job.id)?.peers.first?.transport == .utp }
+        let finished = try #require(await log.finish())
+        #expect(fixture.matches(URL(filePath: finished.partPath)))
+        #expect(try rootsMatch(fixture, URL(filePath: finished.partPath)))
         await leecher.client.shutDown()
         await seeder.client.shutDown()
     }

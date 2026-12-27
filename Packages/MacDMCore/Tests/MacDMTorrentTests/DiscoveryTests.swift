@@ -405,7 +405,7 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
         let log = EventLog(leecher.client.start(job, resume: false))
         await eventually { await leecher.client.torrentSnapshot(job.id)?.peersFromExchange == 1 }
         #expect(await leecher.client.session(job.id)?.origin(ofPort: seederPort) == .exchange)
-        #expect(await leecher.client.session(job.id)?.hints(ofPort: seederPort) == [.isSeed, .isReachable])
+        #expect(await leecher.client.session(job.id)?.hints(ofPort: seederPort) == [.isSeed, .isReachable, .prefersEncryption])
         let finished = try #require(await log.finish())
         #expect(fixture.matches(URL(filePath: finished.partPath)))
         for client in [leecher, middle, seeder] { await client.client.shutDown() }

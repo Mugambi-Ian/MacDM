@@ -24,6 +24,8 @@ print "== Stream encryption reference"
 python3 Tools/mse/test_mse.py
 print "== Version 2 torrent reference"
 python3 Tools/bep52/test_bep52.py
+print "== uTP reference"
+python3 Tools/utp/test_utp.py
 print "== Package"
 swift test --package-path $package --parallel
 
