@@ -111,8 +111,9 @@ targets:
     platform: macOS
     sources:
       - path: App/MacDM/Tests/Unit
-      # Synthetic HyperDM data, shared with the import module's own tests.
+      # Synthetic HyperDM and browser data, shared with the import module's own tests.
       - path: Packages/MacDMCore/Tests/MacDMImportTests/HyperDMFixture.swift
+      - path: Packages/MacDMCore/Tests/MacDMImportTests/BrowserFixture.swift
     dependencies:
       - target: MacDM
       - package: MacDMCore

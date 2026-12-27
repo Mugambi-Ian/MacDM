@@ -187,11 +187,7 @@ Token field with Paste and Test buttons; port; the toggles from 4.2; the bypass 
 
 MacDM bundles the extension folder inside the app (`MacDM.app/Contents/Resources/WebExtension`) and copies it to `~/Library/Application Support/MacDM/WebExtension` on launch when the bundled version is newer (a stable path that survives app rebuilds).
 
-Settings > Capture shows, per detected browser (Chrome, Brave, Edge, Arc):
-
-1. "Show Extension Folder" (reveals the folder in Finder).
-2. Steps: open the browser's extensions page, turn on Developer Mode, click "Load unpacked", choose the folder.
-3. "Copy Pairing Token".
+Settings > Capture has "Copy Pairing Token" and "Set Up Browser Extension…", which opens the steps for each browser profile (spec/14 section 4).
 
 MacDM does not automate these steps and does not write into any browser's profile.
 
@@ -201,7 +197,7 @@ Known limitation to state in the UI: Chromium browsers show a "Disable developer
 
 `Extensions/SafariContainer` is an app-extension target (`com.apple.Safari.web-extension`) embedded in MacDM.app, whose resources are the same `WebExtension` folder with a Safari-adjusted manifest produced by `scripts/build.sh` (removes `downloads`, sets `interceptClicks` default). The extension's native handler class is a stub; all communication is loopback HTTP from the extension's own scripts. The appex is sandboxed with `com.apple.security.network.client`.
 
-Enabling: Safari > Settings > Extensions > MacDM. Settings > Capture has "Open Safari Extension Settings" (`SFSafariApplication.showPreferencesForExtension`).
+Enabling: Safari > Settings > Extensions > MacDM. The set-up steps have a button that opens Safari's extension settings (`SFSafariApplication.showPreferencesForExtension`).
 
 Signing constraint (risk R1, must be resolved at the start of the Safari work package, before writing code):
 

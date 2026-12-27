@@ -16,7 +16,7 @@ These were chosen by the owner and are not open for agents to change.
 |---|---|---|
 | D1 | Approach | New native Swift app. HyperDM's binary and licence are never touched. |
 | D2 | Platform | macOS 26.0 and later only. SwiftUI, standard system controls, Liquid Glass via standard toolbars and sidebars. |
-| D3 | Data sharing | One-time import of HyperDM jobs and settings on first launch. MacDM then keeps its own store. MacDM never writes to HyperDM's files. |
+| D3 | Data sharing | One-time import of HyperDM jobs and settings, offered in the welcome window on first launch (D18). MacDM then keeps its own store. MacDM never writes to HyperDM's files. |
 | D4 | Unfinished HyperDM downloads | Try to adopt their progress by decoding HyperDM's `.meta` progress files. See [spec/03-hyperdm-import.md](spec/03-hyperdm-import.md). |
 | D5 | Turbo | Always on, no paywall, no licence code anywhere: up to 32 connections, dynamic re-splitting, mirror sources, no enforced caps. |
 | D6 | Default connections | Adaptive: start at 8, climb to 32 while speed keeps rising, back off when the server refuses. |
@@ -31,6 +31,7 @@ These were chosen by the owner and are not open for agents to change.
 | D15 | BitTorrent | `.torrent` files and magnet links are in scope (added 2026-12-27), with MacDM's own client. See [spec/13-bittorrent.md](spec/13-bittorrent.md). |
 | D16 | Priorities | Ordinary downloads and torrents are the priority features and must be first-class before the app ships (owner, 2026-12-27). Streaming video is paused and disabled for version 1 (owner, same day): the HLS and DASH code stays in the package behind `Features.streamingVideo = false`, nothing in the app offers it, and work on it (including WP20) resumes only after version 1 is ready. |
 | D17 | Archive tool | MacDM carries its own 7-Zip, built from the author's source with the RAR decoders by `scripts/build-7zz.sh` (owner, 2026-12-27). Homebrew's 7-Zip is built without them and cannot unpack compressed RAR archives, which is what the owner mostly downloads. The carried tool is used first, after a path the owner sets; installed tools remain the fallback. Its licences, including the unRAR licence (unpacking only), are in the app's resources. Extraction is tested on real archives made by RAR and WinRAR (`Packages/MacDMCore/Tests/Fixtures/rar`), RAR4 and RAR5. |
+| D18 | Onboarding | A welcome window on the first launch: download folder, import from HyperDM and from the profiles of Chrome, Chromium, Brave, Edge, Arc and Vivaldi, and the steps for the browser extension (owner, 2026-12-27). Every step can be passed over; it comes once and can be opened again. A browser's files are only read, and only its profile names, download lists and list of extensions. See [spec/14-onboarding.md](spec/14-onboarding.md). |
 
 ### Undecided (do not build)
 
@@ -193,6 +194,7 @@ MacDM/
 | [spec/11-cloud-and-device-sync.md](spec/11-cloud-and-device-sync.md) | Undecided | none |
 | [spec/12-build-test-agents.md](spec/12-build-test-agents.md) | Project setup, signing, test plan, work packages, agent rules | all |
 | [spec/13-bittorrent.md](spec/13-bittorrent.md) | BitTorrent and magnet links | M3 |
+| [spec/14-onboarding.md](spec/14-onboarding.md) | Welcome window, import from browsers, extension set-up | M3 |
 
 ---
 

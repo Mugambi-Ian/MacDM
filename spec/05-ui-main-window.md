@@ -229,7 +229,7 @@ Shown per spec/03 section 3. Width 560.
 3. A list of jobs: name, size, and the planned result with an icon (continue from X / start from beginning + reason / skip + reason).
 4. Checkboxes: "Import settings" (on), "Continue partial downloads where possible" (on; disabled while HyperDM runs).
 5. Footer note: "MacDM does not change Hyper Download Manager's files. Imported downloads arrive paused."
-6. Buttons: Import (default), Not Now, Don't Ask Again.
+6. Buttons: Import (default), Not Now. The sheet no longer opens by itself: spec/14.
 7. After commit: a result view with totals and "Show Report".
 
 ---
@@ -243,11 +243,11 @@ Shown per spec/03 section 3. Width 560.
 | General | `gearshape` | Download folder; duplicate policy; sort into category folders; compact rows; launch at login; show menu bar item; show speed in menu bar; keep running when window closes; remove completed after N days | M1 (launch at login and menu bar in M2) |
 | Downloads | `bolt` | Default connections (Adaptive / fixed); adaptive start (slider 1 to 32); simultaneous downloads (stepper, 0 shown as "Unlimited"); total connection budget; User-Agent; timeouts; proxy and bypass list | M1 |
 | Speed & Schedule | `calendar.badge.clock` | Global limit; default per-download limit; schedule windows editor (table of rows: days as 7 toggle chips, start, end, enabled); bandwidth windows editor (same plus limit); prevent sleep; pause on Low Data Mode; pause on hotspot | M2 |
-| Capture | `link` | Clipboard watching and auto-add; file types to capture (token field); minimum size; browser integration status, port, "Copy Pairing Token", "Regenerate Token", "Show Extension Folder", per-browser install steps; allowed and blocked sites | M2 |
+| Capture | `link` | Clipboard watching and auto-add; file types to capture (token field); minimum size; browser integration status, port, "Regenerate Token", "Set Up Browser Extension…" (spec/14), "Copy Pairing Token"; allowed and blocked sites | M2 |
 | Notifications | `bell` | The four notification settings; "Open Notification Settings…" | M2 |
 | After Download | `checkmark.seal` | Verify checksums; auto-extract and what to do with archives; after each; after all; command (text, enabled, "Test"); webhook (URL, enabled, "Test"); extractor status ("7-Zip not installed" with the Homebrew command and a copy button) | M3 |
 | Video | `play.rectangle` | ffmpeg path with detected version; preferred height; container | M3 |
-| HyperDM | `square.and.arrow.down.on.square` | "Import from HyperDM…", "Show Last Report" | M1 |
+| Import | `square.and.arrow.down.on.square` | "Import from HyperDM…", "Show Last Report", "Import from Browser…", "Welcome to MacDM…" | M1, M3 |
 | Advanced | `wrench.and.screwdriver` | Stall timeout; "Reveal Data Folder"; "Reset Host Profiles"; "Export Diagnostics…" (writes a redacted JSON: versions, settings without secrets, job counts) | M1 |
 
 ---
@@ -272,6 +272,7 @@ Standard App, Edit, View, Window, Help menus are kept. Added:
 | New Download… | Command-N |
 | Add from Clipboard | Shift-Command-V |
 | Import from HyperDM… | |
+| Import from Browser… (spec/14) | |
 | Close Window | Command-W |
 
 **Edit**: standard, plus Find (Command-F) focusing search.
@@ -305,7 +306,7 @@ Standard App, Edit, View, Window, Help menus are kept. Added:
 | Remove | Delete |
 | Remove and Delete File… | Command-Delete |
 
-**Help**: "MacDM Help" opens a bundled help page listing shortcuts and browser set-up steps.
+**Help**: "MacDM Help" opens a bundled help page listing shortcuts and features. "Welcome to MacDM…" and "Set Up Browser Extension…" open the windows of spec/14.
 
 ---
 
