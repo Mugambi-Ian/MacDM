@@ -12,6 +12,11 @@ enum Ending: Sendable, Equatable {
     case cancelled(deletePartFile: Bool)
 }
 
+extension Ending? {
+    /// The first reason stands: losing the network must not turn "delete" into "pause".
+    mutating func settle(_ ending: Ending) { self = self ?? ending }
+}
+
 /// One URL of a running job.
 struct SourceRuntime: Sendable {
     enum Phase: Sendable, Equatable {

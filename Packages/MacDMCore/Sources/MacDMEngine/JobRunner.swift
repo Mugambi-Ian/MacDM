@@ -108,7 +108,7 @@ final class JobRunner: @unchecked Sendable {
     // MARK: - Life cycle
 
     private func end(_ ending: Ending) {
-        state.withLock { if $0.ending == nil { $0.ending = ending } }
+        state.withLock { $0.ending.settle(ending) }
         main.withLock { $0 }?.cancel()
         wake()
     }
@@ -122,11 +122,11 @@ final class JobRunner: @unchecked Sendable {
             try await prepare()
             await supervise()
         } catch let error as EngineError {
-            state.withLock { if $0.ending == nil { $0.ending = .failed(error) } }
+            state.withLock { $0.ending.settle(.failed(error)) }
         } catch let pause as PauseError {
-            state.withLock { if $0.ending == nil { $0.ending = .pausing(pause.reason) } }
+            state.withLock { $0.ending.settle(.pausing(pause.reason)) }
         } catch {
-            state.withLock { if $0.ending == nil { $0.ending = .paused } }
+            state.withLock { $0.ending.settle(.paused) }
         }
         await shutDown(onEnd: onEnd)
     }
@@ -439,7 +439,7 @@ final class JobRunner: @unchecked Sendable {
         let now = clock.elapsed()
         state.withLock { state in
             state.startedAt = now
-            state.ending = state.ending ?? .finished
+            state.ending.settle(.finished)
         }
     }
 
@@ -507,9 +507,9 @@ final class JobRunner: @unchecked Sendable {
                                     ceiling: state.hostCeiling(now), now: now)
             closeSurplus(&state)
 
-            if let since = state.offlineSince, now - since >= Self.offlineLimit { state.ending = .pausing(.networkUnavailable) }
+            if let since = state.offlineSince, now - since >= Self.offlineLimit { state.ending.settle(.pausing(.networkUnavailable)) }
             let isWaiting = !state.connections.values.contains { $0.phase == .fetching }
-            if isWaiting, now - state.lastActivity >= .seconds(settings.stallTimeout), state.ending == nil { state.ending = .failed(.stalled) }
+            if isWaiting, now - state.lastActivity >= .seconds(settings.stallTimeout) { state.ending.settle(.failed(.stalled)) }
 
             let isDue = now - state.lastCheckpoint >= Self.checkpointInterval && !state.isCheckpointing
             if isDue {
@@ -773,7 +773,7 @@ final class JobRunner: @unchecked Sendable {
     private func kill(_ state: inout JobState, _ index: Int, _ error: EngineError, _ now: Duration) {
         state.sources[index].fatalError = error
         guard state.hasLivingSource else {
-            state.ending = .failed(state.sources.count == 1 ? error : .allSourcesDead)
+            state.ending.settle(.failed(state.sources.count == 1 ? error : .allSourcesDead))
             return
         }
         if index == state.reference {
@@ -791,7 +791,7 @@ final class JobRunner: @unchecked Sendable {
         state.sources[index].phase = .dead(reason: reason)
         events.yield(.warning(.mirrorDropped(host: state.sources[index].url.displayHost, reason: reason)))
         report(state, index, clock.elapsed())
-        if !state.hasLivingSource, state.ending == nil { state.ending = .failed(.allSourcesDead) }
+        if !state.hasLivingSource { state.ending.settle(.failed(.allSourcesDead)) }
     }
 
     private func report(_ state: JobState, _ index: Int, _ now: Duration) {
@@ -860,7 +860,7 @@ final class JobRunner: @unchecked Sendable {
                 events.yield(.warning(.linkRefreshed(host: probe.finalURL.displayHost)))
                 report(state, index, now)
             case .failure(.resourceChanged):
-                if index == state.reference { state.ending = state.ending ?? .failed(.resourceChanged) } else { drop(&state, index, "it serves a different file") }
+                if index == state.reference { state.ending.settle(.failed(.resourceChanged)) } else { drop(&state, index, "it serves a different file") }
             case .failure(.network):
                 state.sources[index].lastResolve = nil
                 state.sources[index].restingUntil = now + .seconds(5)

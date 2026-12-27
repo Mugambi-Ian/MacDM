@@ -198,4 +198,16 @@ private final class JumpingClock: Clock, Sendable {
             #expect((3...10).contains(try server.requests().fetches.count))
         }
     }
+
+    /// Losing the network, a source, or the disk must not overrule what the owner asked for.
+    @Test func theFirstEndingStands() {
+        for first in [Ending.cancelled(deletePartFile: true), .paused, .finished] {
+            var ending: Ending? = first
+            ending.settle(.failed(.stalled))
+            #expect(ending == first)
+        }
+        var ending: Ending?
+        ending.settle(.paused)
+        #expect(ending == .paused)
+    }
 }
