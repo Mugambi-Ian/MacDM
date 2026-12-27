@@ -154,7 +154,7 @@ extension TorrentSession {
 
         if let content {
             peer.have = Bitfield(count: content.geometry.pieceCount)
-            if content.picker.verified.setCount > 0 { send(.bitfield(content.picker.verified.data), to: peer) }
+            if superSeeder == nil, content.picker.verified.setCount > 0 { send(.bitfield(content.picker.verified.data), to: peer) }
         }
         if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
         if peer.capabilities.contains(.dht), content?.metainfo.isPrivate != true, let port = nodePort {
@@ -162,6 +162,7 @@ extension TorrentSession {
         }
         // Before the first block: a peer whose data contradicts the hashes is soon gone.
         maintainHashes(now)
+        showNextPiece(to: peer)
         read(peer)
     }
 
@@ -210,6 +211,7 @@ extension TorrentSession {
         peer.stream.close()
         if let have = peer.have { content?.picker.removeSource(peer.id, have) }
         hashPeerGone(peer.id)
+        superSeedingPeerLeft(peer)
         if peer.handshake != nil, let host { for handler in handlers { handler.peerGone(peer.id, host) } }
 
         for address in Set([peer.stream.remote, peer.listenAddress].compactMap { $0 }) where known[address]?.connection == peer.id {
@@ -368,6 +370,7 @@ extension TorrentSession {
         guard peer.have?[piece] == false else { return true }
         peer.have?[piece] = true
         if let have = peer.have { self.content?.picker.sourceGained(piece, have) }
+        peerGained(piece, peer)
         haveChanged(peer)
         if !peer.amInterested, !content.isFinished, content.picker.isNeeded(piece) { setInterested(true, peer) }
         return true
@@ -383,6 +386,7 @@ extension TorrentSession {
         guard peer.have?.setCount == 0, let have = Bitfield(count: content.geometry.pieceCount, wire: bits) else { return false }
         peer.have = have
         self.content?.picker.addSource(have)
+        peerBegan(peer)
         haveChanged(peer)
         updateInterest(peer)
         return true
@@ -391,7 +395,10 @@ extension TorrentSession {
     private func haveChanged(_ peer: Peer) {
         guard peer.isSeed else { return }
         if let address = peer.listenAddress { known[address]?.isSeed = true }
-        if phase == .seeding { disconnect(peer, .useless) }
+        if phase == .seeding {
+            seedAppeared()
+            disconnect(peer, .useless)
+        }
     }
 
     func updateInterest(_ peer: Peer) {
@@ -546,6 +553,11 @@ extension TorrentSession {
             return peer.ignoredRequests <= Self.maximumUploadQueue
         }
         guard content.picker.verified[block.piece] else { return false }
+        // It was not told of this piece, but there is no harm in asking.
+        guard superSeeder?.mayRequest(block.piece, peer.id) != false else {
+            peer.ignoredRequests += 1
+            return peer.ignoredRequests <= Self.maximumUploadQueue
+        }
         guard peer.uploads.count < Self.maximumUploadQueue else { return false }
         guard !peer.uploads.contains(block) else { return true }
         peer.uploads.append(block)

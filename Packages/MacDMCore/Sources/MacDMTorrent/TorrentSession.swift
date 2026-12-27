@@ -56,7 +56,12 @@ actor TorrentSession: QueueActor {
     let capabilities: PeerCapabilities
     var limits: SessionLimits
     var settingsSeedPolicy: SeedPolicy
-    let strategy: any PieceSelecting
+    /// What decides when the owner has not chosen an order.
+    let baseStrategy: any PieceSelecting
+    var strategy: any PieceSelecting { OrderedPieces.strategy(options, content, base: baseStrategy) }
+    var options: TorrentOptions
+    /// Set while each piece is shown to one peer at a time.
+    var superSeeder: SuperSeeder?
     private let trustsResume: Bool
     /// Everything is saved and closed, and the trackers know.
     private let onEnd: @Sendable (TorrentSession) -> Void
@@ -136,7 +141,8 @@ actor TorrentSession: QueueActor {
         self.services = services
         self.limits = limits
         self.capabilities = capabilities
-        self.strategy = strategy
+        baseStrategy = strategy
+        options = (job.torrent?.options ?? TorrentOptions()).normalised
         self.output = output
         self.onEnd = onEnd
         self.onStop = onStop
@@ -394,6 +400,7 @@ actor TorrentSession: QueueActor {
         content = TorrentContent(metainfo: metainfo, files: selection, storage: storage, path: layout.rootPath,
                                  isFinished: isSeedingJob, strategy: strategy)
 
+        updateOrder()
         // Trust the record only as far as the files it speaks of are there.
         var verified: Bitfield?
         if let resume, !resume.needsCheck, resume.path == layout.rootPath || isSeedingJob,
@@ -402,8 +409,11 @@ actor TorrentSession: QueueActor {
         }
         if let trusted = verified {
             let usable = Self.dropMissing(trusted, PieceGeometry(metainfo), present)
-            content?.setVerified(usable, strategy: strategy)
+            setVerified(usable)
             findUnconfirmed()
+        } else if options.skipsCheck, resume == nil, !zip(wanted, present).contains(where: { $0 && !$1 }) {
+            // The owner says that they are right.
+            setVerified(Self.dropMissing(Bitfield(count: metainfo.pieceCount, filled: true), PieceGeometry(metainfo), present))
         } else if zip(metainfo.files, present).contains(where: { !$0.isPadding && $1 }) {
             try await check(present)
         }
@@ -422,6 +432,18 @@ actor TorrentSession: QueueActor {
             beginSeeding()
         }
         await startNetworking()
+    }
+
+    /// `strategy` reads the content, so it is worked out before the content changes.
+    private func setVerified(_ pieces: Bitfield) {
+        let strategy = strategy
+        content?.setVerified(pieces, strategy: strategy)
+    }
+
+    /// The order depends on the options and on which files are wanted.
+    private func updateOrder() {
+        let strategy = strategy
+        content?.picker.strategy = strategy
     }
 
     private static func dropMissing(_ pieces: Bitfield, _ geometry: PieceGeometry, _ present: [Bool]) -> Bitfield {
@@ -506,7 +528,7 @@ actor TorrentSession: QueueActor {
         guard !isStopping else { return }
         phase = previous
         isCheckUnfinished = false
-        self.content?.setVerified(verified, strategy: strategy)
+        setVerified(verified)
         await save()
     }
 
@@ -554,6 +576,7 @@ actor TorrentSession: QueueActor {
         if handlers.isEmpty { startHandlers(with: nil) }
         if content.metainfo.isPrivate { handlers.removeAll(where: \.isForbiddenForPrivateTorrents) }
         startPeerSources()
+        updateSuperSeeding()
         for peer in peers.values where peer.isReady { adoptEarlyState(of: peer) }
         if content.metainfo.isHybrid {
             fetchLayers(of: content.metainfo)
@@ -672,6 +695,8 @@ actor TorrentSession: QueueActor {
         state.downloadedBytes = downloaded
         state.seedPolicy = seedPolicy
         state.seeding = seedingState
+        state.options = options
+        state.path = content?.path
         return state
     }
 
@@ -840,6 +865,7 @@ actor TorrentSession: QueueActor {
             return
         }
         phase = .seeding
+        updateSuperSeeding()
         for peer in Array(peers.values) where peer.isSeed { disconnect(peer, .useless) }
         rechoke(now)
     }
@@ -947,6 +973,7 @@ actor TorrentSession: QueueActor {
         } catch {
             return await end(end(for: error))
         }
+        updateOrder()
         guard !isStopping, phase == .downloading else { return }
         emit(.metadata(state()))
         for peer in peers.values where peer.isReady { updateInterest(peer) }
@@ -963,9 +990,21 @@ actor TorrentSession: QueueActor {
         if isNetworking { rechoke(now) }
     }
 
+    func apply(_ options: TorrentOptions) {
+        self.options = options
+        updateOrder()
+        updateSuperSeeding()
+    }
+
     func warn(_ error: EngineError) { emit(.warning(.media(error.message()))) }
 
     // MARK: Saving
+
+    /// Before the Mac sleeps. The work is done on the queue of the files; this session goes on meanwhile.
+    func checkpoint() async {
+        guard content != nil, !isStopping, !isCheckUnfinished, [.downloading, .finishing, .seeding].contains(phase) else { return }
+        await save()
+    }
 
     /// Files first, then the record, so that it never promises pieces a crash could lose.
     private func save(needsCheck: Bool = false) async {

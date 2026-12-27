@@ -32,12 +32,17 @@ public struct TorrentState: Codable, Sendable, Equatable {
     /// 40 lowercase hex characters. nil: a pure version 2 torrent, or not known yet. Differs from
     /// `infoHash` when a hybrid torrent was added by its version 2 hash.
     public var infoHashV1: String?
+    public var options: TorrentOptions
+    /// Absolute path of the partial or, once complete, final file or folder, as the client knows it.
+    /// nil: nothing is on disk yet.
+    public var path: String?
 
     public init(infoHash: String, magnet: String? = nil, metadataComplete: Bool = true, pieceLength: Int64 = 0,
                 pieceCount: Int = 0, isPrivate: Bool = false, files: [TorrentFile] = [], trackers: [[String]] = [],
                 webSeeds: [String] = [], uploadedBytes: Int64 = 0, downloadedBytes: Int64 = 0,
                 seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil, infoHashV2: String? = nil,
-                metaVersion: TorrentMetaVersion? = nil, infoHashV1: String? = nil) {
+                metaVersion: TorrentMetaVersion? = nil, infoHashV1: String? = nil, options: TorrentOptions = TorrentOptions(),
+                path: String? = nil) {
         self.infoHash = infoHash
         self.magnet = magnet
         self.metadataComplete = metadataComplete
@@ -54,6 +59,8 @@ public struct TorrentState: Codable, Sendable, Equatable {
         self.infoHashV2 = infoHashV2
         self.metaVersion = metaVersion
         self.infoHashV1 = infoHashV1
+        self.options = options
+        self.path = path
     }
 
     /// Requires `infoHash`; everything else has a default.
@@ -75,6 +82,8 @@ public struct TorrentState: Codable, Sendable, Equatable {
         infoHashV2 = try c.decodeIfPresent(String.self, forKey: .infoHashV2)
         metaVersion = try c.decodeIfPresent(TorrentMetaVersion.self, forKey: .metaVersion)
         infoHashV1 = try c.decodeIfPresent(String.self, forKey: .infoHashV1)
+        options = try c.value(.options, or: TorrentOptions())
+        path = try c.decodeIfPresent(String.self, forKey: .path)
     }
 
     /// Size of the wanted files.
@@ -381,6 +390,8 @@ public protocol TorrentDownloading: Sendable {
     /// Verifies every piece again, now or, if the job is not running, at its next start.
     func recheck(_ id: Job.ID) async
     func reannounce(_ id: Job.ID) async
+    /// Takes effect at once in a torrent that is active. Others get their options from the job.
+    func setOptions(_ id: Job.ID, _ options: TorrentOptions) async
     /// nil when the torrent is not active.
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
     func settingsDidChange() async
@@ -396,6 +407,7 @@ public protocol TorrentDownloading: Sendable {
 extension TorrentDownloading {
     public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async {}
     public func networkDidChange() async {}
+    public func setOptions(_ id: Job.ID, _ options: TorrentOptions) async {}
     public func checkpoint() async {}
 }
 

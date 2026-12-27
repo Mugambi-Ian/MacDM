@@ -53,6 +53,8 @@ public final class TorrentClient: TorrentDownloading {
         /// Grows when the metadata of a magnet link shows a second hash.
         var hashes: InfoHash
         let download: TokenBucket
+        let upload: TokenBucket
+        var options: TorrentOptions
         var partialPath: String?
     }
 
@@ -159,7 +161,9 @@ public final class TorrentClient: TorrentDownloading {
         }
         let settings = environment.settings()
         let download = TokenBucket(time: time)
-        let limits = self.limits(settings, download)
+        let options = (job.torrent?.options ?? TorrentOptions()).normalised
+        let upload = TokenBucket(rate: options.uploadLimit, time: time)
+        let limits = self.limits(settings, options, download, upload)
 
         enum Outcome { case start(TorrentSession, previous: TorrentSession?), attach(TorrentSession), refuse(EngineError) }
         let outcome: Outcome = state.withLock { state in
@@ -168,7 +172,7 @@ public final class TorrentClient: TorrentDownloading {
             guard !state.entries.values.contains(where: { $0.hashes.overlaps(hash) }) else { return .refuse(.jobAlreadyRunning) }
             download.setRate(state.jobLimits[job.id] ?? job.speedLimit)
             let session = makeSession(job, hash, resume, settings, limits, output)
-            state.entries[job.id] = Entry(session: session, hashes: hash, download: download)
+            state.entries[job.id] = Entry(session: session, hashes: hash, download: download, upload: upload, options: options)
             return .start(session, previous: state.ending[job.id])
         }
         switch outcome {
@@ -239,7 +243,7 @@ public final class TorrentClient: TorrentDownloading {
             state.port.configured = Self.port(settings)
             return (Array(state.entries.values), before)
         }
-        for entry in entries { await entry.session.apply(limits(settings, entry.download), seedPolicy: settings.torrentSeedPolicy) }
+        for entry in entries { await entry.session.apply(limits(settings, entry), seedPolicy: settings.torrentSeedPolicy) }
         // The listener and the router's mapping outlive the last torrent.
         guard !entries.isEmpty || before.listening != nil else { return }
         let now = await preparePort()
@@ -260,6 +264,14 @@ public final class TorrentClient: TorrentDownloading {
         await utp.shutDown()
         await dht?.shutDown()
         await removal
+    }
+
+    /// Saves what every torrent has, all at the same time. A torrent that is saving already is waited for.
+    public func checkpoint() async {
+        let sessions = state.withLock { $0.entries.values.map(\.session) }
+        await withTaskGroup(of: Void.self) { group in
+            for session in sessions { group.addTask { await session.checkpoint() } }
+        }
     }
 
     // MARK: Beyond the protocol
@@ -285,10 +297,31 @@ public final class TorrentClient: TorrentDownloading {
     func session(_ id: Job.ID) -> TorrentSession? { state.withLock { $0.entries[id]?.session } }
     var portStatus: PortStatus { state.withLock { $0.port } }
     var connectionCount: Int { budget.total }
+    var activeIDs: [Job.ID] { state.withLock { Array($0.entries.keys) } }
 
-    private func limits(_ settings: Settings, _ job: TokenBucket) -> SessionLimits {
-        SessionLimits(download: [environment.sharedDownloadLimiter ?? globalDownload, job], upload: [globalUpload],
-                      maximumPeers: max(1, settings.torrentMaxPeersPerTorrent), uploadSlots: max(1, settings.torrentUploadSlots))
+    private func limits(_ settings: Settings, _ entry: Entry) -> SessionLimits {
+        limits(settings, entry.options, entry.download, entry.upload)
+    }
+
+    /// What the torrent says comes before what the settings say.
+    private func limits(_ settings: Settings, _ options: TorrentOptions, _ download: TokenBucket, _ upload: TokenBucket) -> SessionLimits {
+        SessionLimits(download: options.ignoresGlobalLimits ? [download] : [environment.sharedDownloadLimiter ?? globalDownload, download],
+                      upload: options.ignoresGlobalLimits ? [upload] : [globalUpload, upload],
+                      maximumPeers: max(1, options.maximumPeers ?? settings.torrentMaxPeersPerTorrent),
+                      uploadSlots: max(1, options.uploadSlots ?? settings.torrentUploadSlots))
+    }
+
+    public func setOptions(_ id: Job.ID, _ options: TorrentOptions) async {
+        let options = options.normalised
+        let entry = state.withLock { state in
+            state.entries[id]?.options = options
+            return state.entries[id]
+        }
+        guard let entry else { return }
+        entry.upload.setRate(options.uploadLimit)
+        let settings = environment.settings()
+        await entry.session.apply(limits(settings, entry), seedPolicy: settings.torrentSeedPolicy)
+        await entry.session.apply(options)
     }
 
     private func makeSession(_ job: Job, _ hash: InfoHash, _ resume: Bool, _ settings: Settings, _ limits: SessionLimits,

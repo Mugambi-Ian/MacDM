@@ -154,6 +154,8 @@ extension QueueController {
             selectFiles(files, of: id)
         case .seedPolicy(let policy):
             setSeedPolicy(policy, of: id)
+        case .torrentOptions(let options):
+            setTorrentOptions(options, of: id)
         }
     }
 

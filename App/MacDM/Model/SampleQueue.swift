@@ -236,6 +236,7 @@ actor SampleQueue: QueueFacade {
         case .postActions(let actions): job.postActions = actions
         case .torrentFiles(let files): job.torrent?.files = files
         case .seedPolicy(let policy): job.torrent?.seedPolicy = policy
+        case .torrentOptions(let options): job.torrent?.options = options
         }
         changed(job)
     }

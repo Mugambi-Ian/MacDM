@@ -263,6 +263,7 @@ extension QueueController {
                 $0.torrent?.infoHash = old.infoHash
                 $0.torrent?.magnet = torrent?.magnet
                 $0.torrent?.seedPolicy = torrent?.seedPolicy
+                $0.torrent?.options = old.options
                 $0.torrent?.isPrivate = new.isPrivate
                 $0.totalBytes = new.wantedBytes
             }
@@ -354,6 +355,9 @@ extension QueueController {
         change(id) {
             var state = new
             state.seedPolicy = old.seedPolicy
+            // The client only ever turns super-seeding off.
+            state.options = old.options
+            if !new.options.superSeeding { state.options.superSeeding = false }
             state.magnet = old.magnet ?? new.magnet
             if !new.isPrivate { state.trackers = Self.union(old.trackers, new.trackers) }
             // Said while the client was still at it.
@@ -449,6 +453,13 @@ extension QueueController {
         }
         seedHolds.remove(id)
         relaunchTorrent(id)
+    }
+
+    func setTorrentOptions(_ options: TorrentOptions, of id: Job.ID) {
+        let options = options.normalised
+        guard let torrent = jobs[id]?.torrent, torrent.options != options else { return }
+        change(id) { $0.torrent?.options = options }
+        tellTorrents { await $0.setOptions(id, options) }
     }
 
     /// The client takes trackers, name and policy only when a torrent starts.
