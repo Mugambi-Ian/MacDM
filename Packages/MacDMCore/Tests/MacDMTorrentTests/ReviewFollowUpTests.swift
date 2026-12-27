@@ -200,5 +200,28 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
     // MARK: What trackers say
 
+    @Test func whatATrackerSaysIsShownWithoutSecrets() async throws {
+        func said(_ text: String) async -> String? {
+            let body = "d14:failure reason\(text.utf8.count):\(text)e"
+            let policy = NetworkPolicy.loopback(allowsHost: { _ in true })
+            let client = TrackerClient(session: {
+                LoopbackGuard.install(in: $0)
+                RemoteStandIn.install(in: $0)
+            }, policy: policy, time: .make(ContinuousClock()), userAgent: "Test")
+            let request = AnnounceRequest(infoHash: Digest20(Data(repeating: 1, count: 20))!, peerID: .random(), port: 9, uploaded: 0, downloaded: 0, left: 1,
+                                          event: .started, key: 1)
+            let address = RemoteStandIn.url("0123456789abcdef/announce", ["body": body, "passkey": "S3cret+Key"]).absoluteString
+            do {
+                _ = try await client.announce(request, to: address)
+                return nil
+            } catch { return (error as? TrackerError)?.message }
+        }
+        #expect(await said("Unregistered torrent: do not announce so often") == "Unregistered torrent: do not announce so often")
+        #expect(await said("Passkey 0123456789ABCDEF is banned") == "Passkey \u{2026} is banned")
+        #expect(await said("See http://help.invalid/?k=S3cret%2BKey or S3cret+Key") == "See http://help.invalid/?k=\u{2026} or \u{2026}")
+        #expect(await said(String(repeating: "x", count: 195) + "0123456789abcdef")?.contains("01234") == false)
+        #expect(await said(String(repeating: "x", count: 500))?.count == 200)
+    }
+
     // MARK: Hostile peers
 }
