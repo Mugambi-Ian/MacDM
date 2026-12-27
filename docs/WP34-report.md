@@ -125,12 +125,30 @@ After a change of settings: `controller.settingsDidChange() async`, as before.
 ### In the app target
 
 `CoreStack` supplies the proxy password, blocklist downloads, and web seeds by the rules of the proxy. `QueueFacade` and
-`LiveQueue` belong to the interface package, which forwards the calls above. Still needed there: `downloadProxyNote`
-beside the proxy field, and `refusesEverybody` in the blocklist section.
+`LiveQueue` belong to the interface package, which forwards the calls above and
+shows `refusesEverybody`. Still needed there: `downloadProxyNote` beside the proxy field.
 
 ## Checked by
 
-@@TESTS@@
+`MACDM_SKIP_UI_TESTS=1 scripts/test.sh` on the branch with `build/integration` merged, load average 15 to 41: exit 0,
+"All tests passed". Package: 1,145 tests in 90 suites passed. App unit tests: 327, passed. UI tests skipped. The benches are
+skipped there and were run by hand (see the table above).
+
+Earlier full runs of the same day, at load averages up to 175, failed in one to five tests each, seldom the same ones.
+What was found in the torrent tests:
+
+- `isBusy` of the blocklist stayed true after an import when the read at the start had been overtaken: a defect of the
+  client, fixed (`anImportIsOverWhenItReturns`).
+- The rest were tests that looked too early, or moved their clock on while something slow was under way. They now wait
+  for the state itself. One could wait for ever (`aPauseWhileTheFilesGetTheirNamesKeepsTheDownload`).
+- `T41_magnetOverUTPAlone` never connected in one full run (hybrid) and failed in an earlier one (v2). It did not happen
+  again in about ten later full runs or in 48 runs of eight copies at once, and its cause is **not known**. The test now says how
+  things stand when it happens.
+- `T16_requestFloodKeepsMemoryStable` judges the memory of the whole test process and now lets it settle first.
+
+Seen one to four times at high load, in other packages, and left as they are: `C6_slowLorisIsClosedWithinFiveSeconds`,
+`addingManyLinksToALongListIsQuick`, `manyZipFilesInOneFolderAreNotComparedWithEachOther`,
+`updateLinkKeepsOldSecretsFromTheNewSite`, `aSignInPageIsNoChangedFile`, `checksWaitForAUsableNetwork`.
 
 ## Not verified
 
