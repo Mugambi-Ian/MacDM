@@ -132,6 +132,7 @@ All additive except the two marked "changed". New values have defaults, and data
 | MacDMModels | `Settings.torrentMaxActiveDownloads` 5, `torrentMaxActiveSeeds` 10, `torrentMaxActive` 15, `torrentIgnoreSlow` true, `torrentPreallocation` sparse, `torrentPartSuffix` false, `torrentWatchFolder` "", `torrentWatchFolderDeletes` false, `torrentBlocklistEnabled` false, `torrentBlocklistURL` "", `torrentUseProxy` false | Sections 20.10 to 20.16 |
 | MacDMModels | `TorrentRecipe`, `TorrentMetaVersion`, `TorrentRecipeSummary`, `CreatedTorrent`, `TorrentCreationError` | Create Torrent |
 | MacDMModels | `BlocklistStatus`, `BlocklistError`, `BannedPeer`, `Settings.torrentProxyNote`, `TorrentStatistics` | Settings and statistics |
+| MacDMModels | `ProxyAddress` (`kind`, `refuseIfUnusable`), `Settings.downloadProxyNote`, `BlocklistStatus.refusesEverybody` | A proxy setting that is no proxy no longer means "no proxy": the engine and the feeds let nothing through |
 | MacDMSearch | **changed:** its own `TorrentLink` is now `SearchTorrentLink`, so that it does not clash with the one in the models | Two types of one name |
 | MacDMQueue | `QueueController.init` takes `trash:`; `forceStart`, `moveTorrent`, `cancelTorrentMove`, `renameTorrent`, `renameTorrentFile`, `locateTorrent`, `downloadTorrentAgain`, `removeWithData`, `cancelRecheck`, `summarizeTorrent`, `createTorrent`, `watchFolderProblems` | Commands |
 | MacDMQueue | `EngineBlocklists`, `EngineSettings.forTorrents`, `EngineEnvironment.forTorrents` | Blocklist downloads and web seeds by the rules of the proxy |

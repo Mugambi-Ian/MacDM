@@ -20,6 +20,8 @@ struct TorrentServices: Sendable {
     let ipv6: @Sendable () -> PeerAddress?
     /// nil: web seeds are not used.
     let webSeeds: (any WebSeedFetching)?
+    /// See `NetworkPolicy.judgesPeers`.
+    let judgesPeers: @Sendable () -> Bool
     let allowsWebSeed: @Sendable (_ host: String) -> Bool
     /// The torrent turned out to have these hashes. False when another job has it.
     let claimHashes: @Sendable (_ hash: InfoHash, _ job: Job.ID) -> Bool

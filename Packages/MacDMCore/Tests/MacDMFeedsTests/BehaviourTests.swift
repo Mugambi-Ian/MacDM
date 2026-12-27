@@ -376,4 +376,14 @@ import Testing
         #expect(FeedFetcher.proxyDictionary("http://127.0.0.1:8", bypass: ["a"])?["HTTPSPort"] as? Int == 8)
         #expect(FeedFetcher.proxyDictionary("junk://x", bypass: []) == nil)
     }
+
+    @Test func aProxySettingThatIsNoProxyLetsNothingThrough() async throws {
+        let server = try await RangeServer.start()
+        for proxy in ["127.0.0.1:8080", "junk://x"] {
+            await #expect(throws: FeedError.network(code: URLError.cannotConnectToHost.rawValue)) {
+                try await FeedFetcher().fetch(server.url("f.xml", size: 10), etag: nil, lastModified: nil, userAgent: "x", proxy: proxy, proxyBypass: [])
+            }
+        }
+        #expect(try server.requests().isEmpty)
+    }
 }

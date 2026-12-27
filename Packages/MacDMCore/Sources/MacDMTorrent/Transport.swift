@@ -119,6 +119,9 @@ public struct NetworkPolicy: Sendable {
     /// Trackers: a name or an address literal.
     public var allowsHost: @Sendable (_ host: String) -> Bool
     var allowsPeer: @Sendable (PeerAddress) -> Bool
+    /// False while nobody can say whom the blocklist blocks. `allowsPeer` then refuses everybody, and what is
+    /// known of peers is kept until it can be judged.
+    var judgesPeers: @Sendable () -> Bool = { true }
     /// Asked before each UDP packet and each UDP socket. False while a proxy is used that cannot carry them.
     var allowsDatagrams: @Sendable () -> Bool = { true }
     /// Hears of every socket and packet this module makes. For tests.

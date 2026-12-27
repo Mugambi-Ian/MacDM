@@ -79,9 +79,9 @@ struct MerklePieceVerifier: PieceVerifying {
     }
 }
 
-/// Hashing runs here, on several cores and never on a network queue.
+/// Hashing runs here and never on a network queue. The class lets it have all the fast cores.
 enum HashQueue {
-    static let shared = DispatchQueue(label: "local.macdm.torrent.hash", qos: .utility, attributes: .concurrent)
+    static let shared = DispatchQueue(label: "local.macdm.torrent.hash", qos: .userInitiated, attributes: .concurrent)
 
     static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in shared.async { continuation.resume(returning: work()) } }

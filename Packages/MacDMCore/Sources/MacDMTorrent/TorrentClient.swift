@@ -125,6 +125,7 @@ public final class TorrentClient: TorrentDownloading {
         writeCache = WriteCache(limit: environment.writeCacheLimit)
         statistics = StatisticsKeeper(paths: environment.paths, time: time, now: environment.date)
         environment.network.allowsPeer = { [allowsPeer = environment.network.allowsPeer] in allowsPeer($0) && !blocklist.blocks($0) }
+        environment.network.judgesPeers = { blocklist.isDecided }
         environment.network.allowsDatagrams = { [allows = environment.network.allowsDatagrams] in allows() && proxy.current.allowsDirectPeers }
         self.environment = environment
         let settled = environment
@@ -384,7 +385,7 @@ public final class TorrentClient: TorrentDownloading {
 
     /// Connections to addresses that are on the list now are closed.
     private func blocklistChanged() {
-        for session in state.withLock({ $0.entries.values.map(\.session) }) { session.post { [policy = environment.network] in $0.dropPeers(unless: policy.allowsPeer) } }
+        for session in state.withLock({ $0.entries.values.map(\.session) }) { session.post { [policy = environment.network] in $0.dropPeers(unless: policy.allowsPeer, forgetsThem: policy.judgesPeers()) } }
     }
 
     public func blocklistStatus() async -> BlocklistStatus { await blocklist.status }
@@ -453,6 +454,7 @@ public final class TorrentClient: TorrentDownloading {
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
             extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: own.compactMap { $0 } + environment.peerSources,
             external: external, ipv6: ipv6, webSeeds: environment.webSeeds,
+            judgesPeers: environment.network.judgesPeers,
             allowsWebSeed: { [policy = environment.network, proxy] in proxy.current != .unusable && policy.allowsWebSeed($0) },
             claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false }, settings: environment.settings,
             bans: bans, statistics: statistics, writeCache: writeCache, moveFault: environment.moveFault)

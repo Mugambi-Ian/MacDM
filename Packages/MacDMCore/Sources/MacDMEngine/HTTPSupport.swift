@@ -408,6 +408,7 @@ struct SessionMaker: Sendable {
         configuration.waitsForConnectivity = false
         configuration.httpAdditionalHeaders = ["Accept-Encoding": "identity"]
         if let proxy = proxyDictionary() { configuration.connectionProxyDictionary = proxy }
+        ProxyAddress.refuseIfUnusable(settings.proxy, in: configuration)
         return factory.makeSession(configuration, delegate, queue)
     }
 
@@ -422,7 +423,7 @@ struct SessionMaker: Sendable {
         return parts
     }
 
-    /// nil: the system's proxy settings.
+    /// nil: the system's proxy settings, or a setting that cannot be used and lets nothing through.
     func proxyDictionary() -> [AnyHashable: Any]? {
         guard let proxy = proxyURL, let host = proxy.host else { return nil }
         var result: [AnyHashable: Any] = ["ExceptionsList": settings.proxyBypass]
