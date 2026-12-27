@@ -42,6 +42,10 @@ Two rows added within a second can still differ by one step ("now" and "10 sec a
 
 A stored blocklist that cannot be read **leaves the filter off** (`BlocklistKeeper.load`), so every peer is let in. The integrator decided the opposite. Settings tells the truth today ("may not be blocked"). When the client refuses everybody, set `BlocklistStatus.refusesEverybody`; the wording for it is there and tested. Also, `lastError` does not say whether the stored list or a later download failed, so Settings cannot be exact about "damaged".
 
+For a moment after a seed begins, its row says "Seeding" while the client is still opening it. In that moment Check Files is dropped without a word, Rename is refused, and switching super-seeding on is lost: the client's first report still has the old options, and `takeTorrentState` lets it turn super-seeding off, while the session keeps it on.
+
+Check Files on a seeding torrent whose folder is gone ends as "damaged", not "files missing". The queue now corrects that when nothing is left at the torrent's place. When only some of its files are gone they count as damaged and are downloaded again.
+
 "Locate" right after Check Files found files missing can be refused with "This is not possible right now." for a moment, until the check has let go of the torrent.
 
 ## Left out

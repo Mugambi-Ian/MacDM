@@ -180,3 +180,4 @@ Additive.
 | App | `SystemActing.choose(_:)`, `chooseOutput(_:)` | Panels that tests can answer |
 | App | Removing a torrent with its data goes through `removeWithData`, not the Trash directly | Files of others in its folder stay |
 | App | "Choose Files…" is offered for finished torrents too | The queue takes it now |
+| MacDMQueue | Behaviour: a finished torrent that Check Files calls damaged, with nothing at its place, becomes `stopped(.filesMissing)` | "Locate" instead of a repair that cannot work |

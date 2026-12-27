@@ -238,7 +238,6 @@ struct TorrentControlLiveTests {
         while await app.model.queue.torrentSnapshot(id)?.phase != .seeding, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        await app.wait { app.job(id)?.torrent?.seeding.isActive == true }
         return (id, folder, output)
     }
 
