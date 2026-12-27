@@ -15,6 +15,29 @@ enum ProcessRunner {
         var input = Data()
         /// For output that is data: nothing of standard error is mixed into it.
         var discardsErrors = false
+        /// Regular files sent to standard input one after another, in place of `input`, as fast as the
+        /// program reads them. They are never copied.
+        var inputFiles: [String] = []
+        /// Told how many bytes of `inputFiles` the program has taken so far.
+        var onInput: (@Sendable (Int64) -> Void)?
+        /// Ends a program that has stopped getting anywhere.
+        var watch: Watch?
+    }
+
+    /// Progress is bytes taken from `inputFiles` and bytes written to files. Waiting is counted in
+    /// ticks, so that neither a busy Mac nor one that slept looks like a stuck program.
+    struct Watch: Sendable {
+        var tick = Duration.seconds(5)
+        /// Without progress for this long, and having used `processorTime` meanwhile: going in circles.
+        var stalled = Duration.seconds(60)
+        var processorTime = Duration.seconds(10)
+        /// Without progress for this long, whatever it does.
+        var blocked = Duration.seconds(600)
+        /// Bytes it may write to files, or print, before it is stopped.
+        var writeLimit = Int64.max
+        /// Printing counts as progress. Otherwise it does not: a program going in circles may
+        /// complain each time round.
+        var printsData = false
     }
 
     struct Result: Sendable {
@@ -24,7 +47,10 @@ enum ProcessRunner {
         var output: Data
         /// Earlier output was dropped.
         var truncated: Bool
+        /// It was stopped by `timeout` or by its `watch`.
         var timedOut: Bool
+        /// One of `inputFiles` could not be read to its end.
+        var inputFailed: Bool
 
         var text: String { String(decoding: output, as: UTF8.self) }
     }
@@ -50,6 +76,8 @@ enum ProcessRunner {
             }
         }
         defer { timer?.cancel() }
+        let watcher = request.watch.map { limits in Task { await watch(child, limits, clock) } }
+        defer { watcher?.cancel() }
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 Thread.detachNewThread {
@@ -63,12 +91,51 @@ enum ProcessRunner {
         return result
     }
 
+    private static func watch(_ child: Child, _ limits: Watch, _ clock: any Clock<Duration>) async {
+        guard var last = child.usage() else { return }
+        var progress = last
+        var idle = Duration.zero
+        while true {
+            do { try await clock.sleep(for: limits.tick) } catch { return }
+            guard let now = child.usage() else { return }
+            if max(now.written, now.printed) > limits.writeLimit { break }
+            let hasMoved = now.written != last.written || now.taken != last.taken
+                || (limits.printsData && now.printed != last.printed)
+            if !hasMoved {
+                idle += limits.tick
+                if idle >= limits.blocked { break }
+                if idle >= limits.stalled, now.processorTime - progress.processorTime >= limits.processorTime { break }
+            } else {
+                idle = .zero
+                progress = now
+            }
+            last = now
+        }
+        child.stop(timedOut: true, clock: clock)
+    }
+
+    private struct Usage {
+        var processorTime: Duration
+        var written: Int64
+        var taken: Int64
+        var printed: Int64
+    }
+
+    /// What this process sees itself of the program's work.
+    private struct Traffic {
+        var taken: Int64 = 0
+        var printed: Int64 = 0
+        var inputFailed = false
+    }
+
     private final class Child: Sendable {
         private struct State {
             var exited = false
             var stopping = false
             var timedOut = false
         }
+
+        let traffic = Mutex(Traffic())
 
         let pid: pid_t
         let output: Int32
@@ -84,6 +151,65 @@ enum ProcessRunner {
         private func signalGroup(_ signal: Int32) {
             state.withLock { state in
                 if !state.exited { _ = kill(-pid, signal) }
+            }
+        }
+
+        /// nil once it has ended.
+        func usage() -> Usage? {
+            var info = rusage_info_v4()
+            let isKnown = state.withLock { state in
+                guard !state.exited else { return false }
+                return withUnsafeMutablePointer(to: &info) { pointer in
+                    pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                        proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) == 0
+                    }
+                }
+            }
+            guard isKnown else { return nil }
+            var base = mach_timebase_info_data_t()
+            mach_timebase_info(&base)
+            let ticks = Double(info.ri_user_time) + Double(info.ri_system_time)
+            let nanoseconds = ticks * Double(base.numer) / Double(max(1, base.denom))
+            let traffic = traffic.withLock { $0 }
+            return Usage(processorTime: .seconds(nanoseconds / 1e9), written: Int64(clamping: info.ri_logical_writes),
+                         taken: traffic.taken, printed: traffic.printed)
+        }
+
+        /// Sends the files until all are sent or the program stops reading. Blocks its thread, which
+        /// ends with the program: the pipe then has no reader.
+        func feed(_ files: [String], to pipe: Int32, onInput: (@Sendable (Int64) -> Void)?) {
+            defer { close(pipe) }
+            var buffer = [UInt8](repeating: 0, count: 256 * 1024)
+            for file in files {
+                let descriptor = open(file, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+                guard descriptor >= 0 else { return traffic.withLock { $0.inputFailed = true } }
+                defer { close(descriptor) }
+                var info = stat()
+                guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+                    return traffic.withLock { $0.inputFailed = true }
+                }
+                while true {
+                    let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+                    if count == 0 { break }
+                    guard count > 0 else {
+                        if errno == EINTR { continue }
+                        return traffic.withLock { $0.inputFailed = true }
+                    }
+                    var sent = 0
+                    while sent < count {
+                        let step = buffer.withUnsafeBytes { write(pipe, $0.baseAddress! + sent, count - sent) }
+                        guard step > 0 else {
+                            if step < 0, errno == EINTR { continue }
+                            return
+                        }
+                        sent += step
+                        let taken = traffic.withLock { traffic in
+                            traffic.taken += Int64(step)
+                            return traffic.taken
+                        }
+                        onInput?(taken)
+                    }
+                }
             }
         }
 
@@ -118,6 +244,7 @@ enum ProcessRunner {
                     let count = buffer.withUnsafeMutableBytes { read(output, $0.baseAddress, $0.count) }
                     if count > 0 {
                         let chunk = Data(buffer[0..<count])
+                        traffic.withLock { $0.printed += Int64(count) }
                         onOutput?(chunk)
                         kept.append(chunk)
                         if kept.count > 2 * limit {
@@ -159,7 +286,7 @@ enum ProcessRunner {
             let signal = status & 0x7f
             return Result(
                 status: signal == 0 ? (status >> 8) & 0xff : 128 + signal, output: kept, truncated: truncated,
-                timedOut: state.withLock { $0.timedOut })
+                timedOut: state.withLock { $0.timedOut }, inputFailed: traffic.withLock { $0.inputFailed })
         }
     }
 
@@ -214,11 +341,17 @@ enum ProcessRunner {
             close(output[0])
             throw LaunchError(code: code)
         }
+        let child = Child(pid: pid, output: output[0])
+        if !request.inputFiles.isEmpty {
+            let pipe = input[1], files = request.inputFiles, onInput = request.onInput
+            Thread.detachNewThread { child.feed(files, to: pipe, onInput: onInput) }
+            return child
+        }
         // Small (a password line), so it fits in the pipe without waiting for the child.
         request.input.prefix(4_096).withUnsafeBytes { bytes in
             _ = write(input[1], bytes.baseAddress, bytes.count)
         }
         close(input[1])
-        return Child(pid: pid, output: output[0])
+        return child
     }
 }

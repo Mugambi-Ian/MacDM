@@ -53,7 +53,7 @@ struct ExtractStage: PipelineStage {
         if case .extracted = outcome { done = true }
         await coordinator.release(setID, extracted: done)
         Self.record(outcome, source, setID: setID, in: &context)
-        if case .extracted(let folder, _, _) = outcome,
+        if case .extracted(let folder, _, _, _) = outcome,
            let problem = try await context.services.announceExtraction(
                context, archive: source.first.lastPathComponent, folder: folder) {
             context.warn(problem)
@@ -104,8 +104,8 @@ struct ExtractStage: PipelineStage {
         let name = source.first.lastPathComponent
         let isAdopted = context.job.expectedSHA256 == nil && context.job.origin == .hyperDM(adopted: true)
         switch outcome {
-        case .extracted(let folder, let trashed, let warnings):
-            if isAdopted { context.job.verification = .passed }
+        case .extracted(let folder, let trashed, let warnings, let verified):
+            if isAdopted, verified { context.job.verification = .passed }
             context.extractedFolder = folder
             warnings.forEach { context.warn($0) }
             if trashed > 0 {
@@ -113,7 +113,7 @@ struct ExtractStage: PipelineStage {
             }
             context.services.extractions.send(PostProcessor.Extraction(
                 jobID: context.job.id, setID: setID, archiveName: name, folder: folder))
-        case .tested:
+        case .tested(verified: true):
             context.job.verification = .passed
         case .damaged:
             if isAdopted { context.job.verification = .failed(actual: "") }
@@ -127,12 +127,27 @@ struct ExtractStage: PipelineStage {
     static func message(_ outcome: ArchiveExtraction.Outcome, name: String) -> String {
         switch outcome {
         case .missingPart(let number): "“\(name)” is incomplete: missing part \(number)."
+        case .needsRarSevenZip(.password): """
+            “\(name)” is protected with a password and was not extracted. The installed 7-Zip cannot unpack such \
+            archives, because it was built without RAR support, as Homebrew’s copy is. Install unar, or put the 7zz \
+            from 7-zip.org in /usr/local/bin.
+            """
+        case .needsRarSevenZip(.method): """
+            “\(name)” was not extracted. It uses a RAR feature that macOS cannot unpack, and the installed 7-Zip was \
+            built without RAR support, as Homebrew’s copy is. Install unar, or put the 7zz from 7-zip.org in \
+            /usr/local/bin.
+            """
+        case .unconfirmed: """
+            “\(name)” could not be unpacked correctly, so nothing was kept. It is damaged, or it needs a 7-Zip with \
+            RAR support, which the installed copy lacks.
+            """
         case .noExtractor: "7-Zip is not installed, so “\(name)” was not extracted."
         case .hostile: "Archive tried to write outside its folder, so “\(name)” was not extracted."
         case .damaged: "“\(name)” is damaged and was not extracted."
         case .passwordNeeded: "“\(name)” needs a password and was not extracted."
         case .diskFull(let error): "“\(name)” was not extracted. \(error.message)"
         case .failed(let reason): "“\(name)” was not extracted. \(reason)"
+        case .tested(verified: false): "The checksums in “\(name)” could not be confirmed, only the sizes."
         case .extracted, .tested: ""
         }
     }
