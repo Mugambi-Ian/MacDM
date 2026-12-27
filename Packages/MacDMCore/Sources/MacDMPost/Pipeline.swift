@@ -27,6 +27,9 @@ struct PostContext: Sendable {
     /// Read once, so that a change in settings cannot split one run.
     let settings: Settings
     let trash: PostProcessor.Trash
+    let services: PostServices
+    /// Where the extract stage put the archive's contents.
+    var extractedFolder: URL?
     let emit: @Sendable (PostEvent) -> Void
     /// Where the finalise stage puts the file. The sort stage may change it.
     var targetDirectory: URL
@@ -34,7 +37,8 @@ struct PostContext: Sendable {
     var isFinalised = false
 
     init(job: Job, partPath: String, environment: PostEnvironment, trash: @escaping PostProcessor.Trash,
-         emit: @escaping @Sendable (PostEvent) -> Void) {
+         services: PostServices, emit: @escaping @Sendable (PostEvent) -> Void) {
+        self.services = services
         self.job = job
         self.partPath = partPath
         self.environment = environment

@@ -1,0 +1,249 @@
+import Foundation
+import MacDMModels
+import Synchronization
+
+/// Why an extractor did not do what was asked.
+enum ExtractorFailure: Error, Equatable {
+    case wrongPassword
+    /// The 1-based number of the volume, when the tool said which.
+    case missingVolume(Int?)
+    case damaged
+    case diskFull
+    /// The tool cannot take a password; 7-Zip is needed.
+    case needsSevenZip
+}
+
+/// One of the tools of spec/09 section 5.3 and the exact way it is called. Every call is an argument
+/// array, run under `sandbox-exec` with no network and no right to write anywhere but the folder
+/// being extracted into. That holds whatever the archive's entry names say and however two tools
+/// read the same file differently.
+struct Extractor: Sendable {
+    enum Kind: Sendable, Equatable { case sevenZip, unar, bsdtar, ditto }
+
+    var kind: Kind
+    var path: String
+    var clock: any Clock<Duration>
+
+    static let sandbox = "/usr/bin/sandbox-exec"
+    static let listingLimit = 32 * 1024 * 1024
+    static let maximumLinks = 2_000
+
+    /// Which tool reads this archive. nil: none that is installed can.
+    static func choose(
+        for source: ArchiveSource, encrypted: Bool, macMetadata: Bool, tools: any ToolLocating,
+        clock: any Clock<Duration>
+    ) async -> Extractor? {
+        func find(_ tool: ExternalTool, _ kind: Kind) async -> Extractor? {
+            await tools.locate(tool, preferredPath: nil).map { Extractor(kind: kind, path: $0.path, clock: clock) }
+        }
+        let isSingle = source.style == nil
+        // 7-Zip would give back only the `.tar` inside a `.tar.gz`, so tar files go to bsdtar.
+        if source.format == .tar { return await find(.bsdtar, .bsdtar) }
+        if source.format == .zip, isSingle, macMetadata, !encrypted, let ditto = await find(.ditto, .ditto) {
+            return ditto
+        }
+        if let found = await find(.sevenZip, .sevenZip) { return found }
+        if let found = await find(.unar, .unar) { return found }
+        guard isSingle, !encrypted else { return nil }
+        switch source.format {
+        case .zip: return await find(.ditto, .ditto)
+        case .sevenZip: return await find(.bsdtar, .bsdtar)
+        case .rar, .tar: return nil
+        }
+    }
+
+    // MARK: Running
+
+    private static let environment = [
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(),
+        "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8",
+    ]
+
+    /// The command line that confines `executable`. `writable` is passed as a parameter of the
+    /// profile, never written into its text.
+    static func confined(_ executable: String, _ arguments: [String], writable: String?) -> [String] {
+        var allowed = "(literal \"/dev/null\")"
+        var result: [String] = []
+        if let writable {
+            allowed += " (subpath (param \"OUT\"))"
+            result += ["-D", "OUT=\(writable)"]
+        }
+        result += ["-p", "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* \(allowed))"]
+        return result + [executable] + arguments
+    }
+
+    private func run(
+        _ executable: String, _ arguments: [String], password: String, writable: String? = nil,
+        directory: String, outputLimit: Int = 64 * 1024, dataOnly: Bool = false,
+        onOutput: (@Sendable (Data) -> Void)? = nil
+    ) async throws -> ProcessRunner.Result {
+        var request = ProcessRunner.Request(
+            executable: Self.sandbox, arguments: Self.confined(executable, arguments, writable: writable),
+            environment: Self.environment, directory: directory, input: Data((password + "\n").utf8))
+        request.discardsErrors = dataOnly
+        do {
+            return try await ProcessRunner.run(request, outputLimit: outputLimit, clock: clock, onOutput: onOutput)
+        } catch is ProcessRunner.LaunchError {
+            throw ExtractorFailure.damaged
+        }
+    }
+
+    private static func folder(of source: ArchiveSource) -> String {
+        source.first.deletingLastPathComponent().path(percentEncoded: false)
+    }
+
+    /// The meaning of a failed call, read from what the tool said.
+    static func failure(_ result: ProcessRunner.Result, _ source: ArchiveSource) -> ExtractorFailure {
+        let text = result.text
+        let lower = text.lowercased()
+        if lower.contains("wrong password") || lower.contains("cannot open encrypted archive")
+            || lower.contains("requires a password") || (result.status == 255 && text.contains("Enter password")) {
+            return .wrongPassword
+        }
+        if let match = text.firstMatch(of: /Missing volume : ([^\r\n]+)/) {
+            let member = ArchiveSet.identify(fileName: String(match.1))
+            return .missingVolume(member.flatMap { member in
+                member.index == ArchiveSet.lastIndex ? nil : member.index - member.style.firstIndex + 1
+            })
+        }
+        if lower.contains("unexpected end of archive"), source.style != nil { return .missingVolume(nil) }
+        if lower.contains("no space left") || lower.contains("not enough space") { return .diskFull }
+        return .damaged
+    }
+
+    // MARK: Listing
+
+    struct Listing: Sendable {
+        /// nil when the tool cannot list; the sandbox and the check of the result still apply.
+        var entries: [ArchiveEntry]?
+        /// How many volumes the tool read, when it says.
+        var volumes: Int?
+    }
+
+    func list(_ source: ArchiveSource, password: String) async throws -> Listing {
+        let file = source.first.path(percentEncoded: false)
+        let folder = Self.folder(of: source)
+        switch kind {
+        case .sevenZip:
+            let result = try await run(path, ["l", "-slt", "-sccUTF-8", "-spd", "--", file], password: password,
+                                       directory: folder, outputLimit: Self.listingLimit)
+            guard result.status <= 1 else { throw Self.failure(result, source) }
+            let text = result.text
+            guard !result.truncated, var entries = ArchiveListing.parseSevenZip(text) else { throw ExtractorFailure.damaged }
+            try await readLinkTargets(&entries, source, password: password)
+            let volumes = text.firstMatch(of: /(?m)^Volumes = (\d+)$/).flatMap { Int($0.1) }
+            return Listing(entries: entries, volumes: volumes)
+        case .bsdtar, .ditto:
+            let result = try await run("/usr/bin/bsdtar", ["--numeric-owner", "-tvf", file], password: "",
+                                       directory: folder, outputLimit: Self.listingLimit)
+            guard result.status == 0, !result.truncated, let entries = ArchiveListing.parseTar(result.text) else {
+                throw ExtractorFailure.damaged
+            }
+            return Listing(entries: entries)
+        case .unar:
+            let lsar = (path as NSString).deletingLastPathComponent + "/lsar"
+            guard FileManager.default.isExecutableFile(atPath: lsar) else { return Listing() }
+            let secret = password.isEmpty ? [] : ["-password", password]
+            let result = try await run(lsar, ["-j"] + secret + [file], password: "", directory: folder,
+                                       outputLimit: Self.listingLimit, dataOnly: true)
+            guard result.status == 0, !result.truncated, let entries = ArchiveListing.parseLsar(result.output) else {
+                throw password.isEmpty ? ExtractorFailure.wrongPassword : .damaged
+            }
+            return Listing(entries: entries)
+        }
+    }
+
+    /// 7-Zip does not list where a link in a zip or 7z file points: it is the entry's content.
+    private func readLinkTargets(_ entries: inout [ArchiveEntry], _ source: ArchiveSource, password: String) async throws {
+        var read = 0
+        for index in entries.indices where entries[index].isSymbolicLink && entries[index].linkTarget == nil {
+            read += 1
+            guard read <= Self.maximumLinks else { throw ExtractorFailure.damaged }
+            let result = try await run(
+                path, ["e", "-so", "-bd", "-spd", "--", source.first.path(percentEncoded: false), entries[index].path],
+                password: password, directory: Self.folder(of: source), outputLimit: 4_096, dataOnly: true)
+            guard result.status == 0, !result.truncated, !result.output.isEmpty,
+                  let target = String(data: result.output, encoding: .utf8) else {
+                if result.status != 0 { throw ExtractorFailure.wrongPassword }
+                // Unreadable: left without a target, which counts as hostile.
+                continue
+            }
+            entries[index].linkTarget = target
+        }
+    }
+
+    // MARK: Testing and extracting
+
+    /// The integrity test of spec/09 section 5.4 step 1: everything is read and checked.
+    func test(_ source: ArchiveSource, password: String, progress: @escaping @Sendable (Double) -> Void) async throws {
+        let file = source.first.path(percentEncoded: false)
+        let folder = Self.folder(of: source)
+        let result: ProcessRunner.Result
+        switch kind {
+        case .sevenZip:
+            result = try await run(path, ["t", "-bsp1", "-sccUTF-8", "-spd", "--", file], password: password,
+                                   directory: folder, onOutput: Self.percentages(progress))
+        case .bsdtar, .ditto:
+            // The content goes to the pipe and is dropped.
+            result = try await run("/usr/bin/bsdtar", ["-x", "-O", "-f", file], password: "", directory: folder,
+                                   outputLimit: 4_096, dataOnly: false)
+        case .unar:
+            let lsar = (path as NSString).deletingLastPathComponent + "/lsar"
+            guard FileManager.default.isExecutableFile(atPath: lsar) else { return }
+            let secret = password.isEmpty ? [] : ["-password", password]
+            result = try await run(lsar, ["-t"] + secret + [file], password: "", directory: folder)
+        }
+        let limit: Int32 = kind == .sevenZip ? 1 : 0
+        guard result.status <= limit else {
+            // Content sent to the pipe must not be read as the tool's words.
+            throw kind == .bsdtar || kind == .ditto ? .damaged : Self.failure(result, source)
+        }
+    }
+
+    /// Extracts into `destination`, which is inside `staging`, the only folder the tool can write
+    /// to. Returns false when the tool finished with warnings.
+    func extract(
+        _ source: ArchiveSource, password: String, into destination: String, staging: String,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> Bool {
+        let file = source.first.path(percentEncoded: false)
+        let arguments: [String]
+        switch kind {
+        case .sevenZip:
+            // `.` and not the path: 7-Zip replaces a `*` in `-o` with the archive's name.
+            arguments = ["x", "-bsp1", "-sccUTF-8", "-y", "-aou", "-snl-", "-spd", "-o.", "--", file]
+        case .unar:
+            // unar takes a password only as an argument, which other processes can see.
+            let secret = password.isEmpty ? [] : ["-password", password]
+            arguments = ["-quiet", "-force-rename", "-no-directory", "-output-directory", destination] + secret + [file]
+        case .bsdtar:
+            arguments = ["-x", "-f", file, "-C", destination, "--no-same-owner", "--no-same-permissions",
+                         "--no-acls", "--no-xattrs", "--no-fflags"]
+        case .ditto:
+            arguments = ["-x", "-k", file, destination]
+        }
+        let result = try await run(
+            path, arguments, password: kind == .sevenZip ? password : "", writable: staging, directory: destination,
+            onOutput: kind == .sevenZip ? Self.percentages(progress) : nil)
+        if result.status == 0 { return true }
+        if kind == .sevenZip, result.status == 1 { return false }
+        throw Self.failure(result, source)
+    }
+
+    /// 7-Zip's `-bsp1` progress, rewritten in place with backspaces and returns.
+    static func percentages(_ progress: @escaping @Sendable (Double) -> Void) -> @Sendable (Data) -> Void {
+        let best = Mutex(0)
+        return { data in
+            let text = String(decoding: data, as: UTF8.self)
+            for part in text.split(whereSeparator: { $0 == "\u{8}" || $0 == "\r" || $0 == "\n" || $0 == "\r\n" }) {
+                guard let match = part.firstMatch(of: /^ *([0-9]{1,3})%/), let value = Int(match.1), value <= 100 else { continue }
+                let isNew = best.withLock { best in
+                    guard value > best else { return false }
+                    best = value
+                    return true
+                }
+                if isNew { progress(Double(value) / 100) }
+            }
+        }
+    }
+}
