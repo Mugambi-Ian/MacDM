@@ -97,8 +97,8 @@ enum WebPage {
     static func isExcluded(contentType: String?, name: String) -> Bool {
         if let contentType, !contentType.isEmpty { return !isPage(contentType: contentType) }
         // A second part file of the same name has a number at its end.
-        let suffix = (name as NSString).pathExtension.lowercased().prefix { $0 != " " }
-        return !suffix.isEmpty && !suffixes.contains(String(suffix))
+        let suffix = (name.replacing(/\ \([0-9]+\)$/, with: "") as NSString).pathExtension.lowercased()
+        return !suffix.isEmpty && !suffixes.contains(suffix)
     }
 }
 

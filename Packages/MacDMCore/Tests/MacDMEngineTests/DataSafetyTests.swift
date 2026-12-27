@@ -153,10 +153,12 @@ private final class JumpingClock: Clock, Sendable {
         #expect(outcome.failure == .linkExpired(host: "127.0.0.1"))
         #expect(outcome.failedState?.segments == state.segments)
         // A page that belongs there is a changed file.
-        var page = request
+        var page = harness.request(server.url("a.html", size: content.size, ["throttle": "\(MiB)"]))
+        let half = try #require(await harness.run(page, pausingAt: 0.2).paused)
         page.sources = [Source(url: server.url("b.html", size: 100))]
-        page.name = "a.html"
-        #expect(await harness.run(page, resume: state).failure == .resourceChanged)
+        outcome = await harness.run(page, resume: half)
+        #expect(outcome.failure == .resourceChanged)
+        #expect(outcome.events.contains { if case .probed(let probe) = $0 { probe.contentType?.hasPrefix("text/html") == true } else { false } })
         #expect(await harness.run({ var other = request; other.sources = [Source(url: server.url("c.bin", size: 100))]; return other }(),
                                   resume: state).failure == .resourceChanged)
 
