@@ -66,7 +66,7 @@ shortened SHA-256 hash, so:
   `infoHashV2` set, the link needs `xt=urn:btmh:1220<infoHashV2>`; a hybrid can have both.
 - `QueueController.job(withHash:)` and `AppModel.torrentJob` look only at `infoHash`, so the same hybrid
   added by its other hash is not found; the second job then fails with `jobAlreadyRunning`.
-- `ClipboardRules` recognises only `urn:btih:` links as the same torrent.
+- `ClipboardRules` knows only `urn:btih:`, so a copied link with only `urn:btmh:` is not offered.
 
 ## Not verified
 
@@ -77,5 +77,5 @@ shortened SHA-256 hash, so:
 
 ## Test run
 
-`MACDM_SKIP_UI_TESTS=1 scripts/test.sh` on the branch with `build/integration` (08e159e) merged; the figures
-are in the hand-over message. UI tests were not run.
+`MACDM_SKIP_UI_TESTS=1 scripts/test.sh` on the merged branch; the figures are in the hand-over message.
+UI tests were not run.
