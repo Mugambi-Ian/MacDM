@@ -169,7 +169,8 @@ public enum JobStatus: String, Codable, Sendable, CaseIterable {
         case .running: [.paused, .waiting, .processing, .failed, .queued]
         case .processing: [.completed, .failed]
         case .paused: [.queued]
-        case .failed: [.queued, .paused]
+        // `.processing`: "Keep Anyway" after a checksum mismatch (spec/09 section 2).
+        case .failed: [.queued, .paused, .processing]
         case .completed: [.queued]
         }
     }

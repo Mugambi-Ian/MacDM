@@ -9,7 +9,7 @@ private let allowed: [JobStatus: Set<JobStatus>] = [
     .running: [.paused, .waiting, .processing, .failed, .queued],
     .processing: [.completed, .failed],
     .paused: [.queued],
-    .failed: [.queued, .paused],
+    .failed: [.queued, .paused, .processing],
     .completed: [.queued],
 ]
 

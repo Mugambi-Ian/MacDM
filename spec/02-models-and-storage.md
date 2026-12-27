@@ -94,7 +94,7 @@ waiting -> queued | paused
 running -> paused | waiting | processing | failed | queued (pre-empted)
 processing -> completed | failed
 paused  -> queued
-failed  -> queued (retry) | paused
+failed  -> queued (retry) | paused | processing ("Keep Anyway" after a checksum mismatch)
 completed -> queued (re-download, after confirmation)
 ```
 

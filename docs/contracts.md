@@ -135,7 +135,7 @@ and are noted in `docs/contract-changes.md`.
 | Settings.swift | struct | `Settings` |
 | URLTools.swift | enum | `URLExtraction` |
 
-## MacDMStore — WP2; `ToolLocator` WP18
+## MacDMStore — WP2; `ToolLocator` built by the integrator
 
 | File | Kind | Name |
 |---|---|---|
