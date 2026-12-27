@@ -1,0 +1,190 @@
+import AppKit
+import Foundation
+import MacDMModels
+import Testing
+@testable import MacDM
+
+/// Time that moves only when a test says so.
+@MainActor
+final class ManualDesktopClock {
+    private(set) var now = Date(timeIntervalSince1970: 1_000_000)
+    private var sleepers: [(due: Date, resume: CheckedContinuation<Void, Never>)] = []
+
+    var clock: DesktopClock {
+        DesktopClock(now: { self.now }, sleep: { duration in
+            await withCheckedContinuation { continuation in
+                self.sleepers.append((self.now.addingTimeInterval(duration / .seconds(1)), continuation))
+            }
+        })
+    }
+
+    var sleeperCount: Int { sleepers.count }
+
+    func advance(_ duration: Duration) async {
+        await settle()
+        now.addTimeInterval(duration / .seconds(1))
+        let due = sleepers.filter { $0.due <= now }
+        sleepers.removeAll { $0.due <= now }
+        for sleeper in due { sleeper.resume.resume() }
+        await settle()
+    }
+
+    /// Lets tasks that are ready run.
+    func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+}
+
+/// Counts every look at the contents, so that tests can prove there was none.
+@MainActor
+final class SpyPasteboard: PasteboardReading {
+    private(set) var changeCount = 0
+    private(set) var declaredTypes: [String] = []
+    private(set) var reads = 0
+    private(set) var detections = 0
+    var readsWithoutAsking = false
+    private var contents: String?
+
+    func copy(_ text: String, types: [String] = ["public.utf8-plain-text"]) {
+        contents = text
+        declaredTypes = types
+        changeCount += 1
+    }
+
+    /// As the system would: web links only, never magnet links.
+    func detectsWebLink() async -> Bool {
+        detections += 1
+        return contents.map { !$0.hasPrefix("magnet:") && $0.contains("http") } ?? false
+    }
+
+    func string() -> String? {
+        reads += 1
+        return contents
+    }
+}
+
+@MainActor
+final class FakeCentre: NotificationCentre {
+    var status = NotificationAuthorization.authorized
+    var grants = true
+    private(set) var requests = 0
+    private(set) var posted: [NotificationMessage] = []
+    private(set) var removed: [String] = []
+
+    func authorization() async -> NotificationAuthorization { status }
+    func requestAuthorization() async -> Bool {
+        requests += 1
+        status = grants ? .authorized : .denied
+        return grants
+    }
+    func add(_ message: NotificationMessage) async { posted.append(message) }
+    func remove(_ identifiers: [String]) { removed += identifiers }
+}
+
+@MainActor
+final class FakeDockTile: DockTileShowing {
+    private(set) var shown: [DockState] = []
+    func show(_ state: DockState) { shown.append(state) }
+}
+
+@MainActor
+final class FakeLoginItem: LoginItemControlling {
+    struct Refused: LocalizedError { var errorDescription: String? { "Not in Applications." } }
+
+    var status = LoginItemStatus.notRegistered
+    var refuses = false
+    var needsApproval = false
+    private(set) var registrations = 0
+    private(set) var removals = 0
+
+    func register() throws {
+        if refuses { throw Refused() }
+        registrations += 1
+        status = needsApproval ? .requiresApproval : .enabled
+    }
+
+    func unregister() throws {
+        removals += 1
+        status = .notRegistered
+    }
+}
+
+/// Counts what reaches the queue, which is the only way the app makes a request for a link.
+actor SpyQueue: QueueFacade {
+    private(set) var submitted: [[JobDraft]] = []
+    private(set) var probes = 0
+    private(set) var resumed: [Job.ID] = []
+
+    func events() async -> AsyncStream<QueueEvent> { AsyncStream { $0.finish() } }
+    func start() async throws {}
+    func shutDown() async {}
+    func allJobs() async -> [Job] { [] }
+    func add(_ drafts: [JobDraft]) async -> [Job.ID] { await submit(drafts).compactMap(\.addedID) }
+    func submit(_ drafts: [JobDraft]) async -> [AddOutcome] {
+        submitted.append(drafts)
+        return drafts.map { _ in .added(Job.ID()) }
+    }
+    func insert(_ jobs: [Job]) async {}
+    func resume(_ ids: [Job.ID]) async { resumed += ids }
+    func pause(_ ids: [Job.ID]) async {}
+    func startNow(_ ids: [Job.ID]) async {}
+    func remove(_ ids: [Job.ID], partFile: PartFileDisposition) async {}
+    func restart(_ ids: [Job.ID]) async {}
+    func move(_ ids: [Job.ID], before: Job.ID?) async {}
+    func setPriority(_ ids: [Job.ID], _ p: Int) async {}
+    func update(_ id: Job.ID, _ change: JobEdit) async {}
+    func updateLink(_ id: Job.ID, newURL: URL) async throws {}
+    func pauseAll() async {}
+    func resumeAll() async {}
+    func settingsDidChange() async {}
+    func probe(_ request: JobRequest) async throws -> ProbeResult {
+        probes += 1
+        throw EngineError.invalidURL
+    }
+}
+
+@MainActor
+struct DesktopFixture {
+    let model: AppModel
+    let queue = SpyQueue()
+    let system = FakeSystem()
+    let time = ManualDesktopClock()
+    let pasteboard = SpyPasteboard()
+    let centre = FakeCentre()
+    let dock = FakeDockTile()
+    let login = FakeLoginItem()
+    var desktop: DesktopServices { model.desktop! }
+
+    init(_ configure: (inout Settings) -> Void = { _ in }) {
+        var settings = Settings()
+        settings.downloadDirectory = "/nonexistent/macdm-tests"
+        configure(&settings)
+        let services = AppServices(queue: queue, settings: SampleSettingsStore(settings), initialSettings: settings)
+        model = AppModel(services: services, defaults: nil, system: system)
+        model.installDesktop(DesktopDependencies(
+            pasteboard: pasteboard, notifications: centre, dockTile: dock, loginItem: login, clock: time.clock))
+        desktop.activate = {}
+    }
+
+    func job(_ name: String, _ status: JobStatus, id: Job.ID = Job.ID(), total: Int64 = 1_000,
+             error: EngineError? = nil, completedAt: Date? = nil) -> Job {
+        Job(id: id, name: name, sources: [Source(url: URL(string: "https://files.example.com/\(name)?token=s3cret")!)],
+            destinationDirectory: "/nonexistent/macdm-tests",
+            finalPath: status == .completed ? "/nonexistent/macdm-tests/\(name)" : nil, totalBytes: total,
+            status: status, completedAt: completedAt, lastError: error?.jobError())
+    }
+
+    /// The baseline poll: whatever is on the pasteboard before watching starts is left alone.
+    func watch() async { await desktop.watcher.poll() }
+
+    func copyAndPoll(_ text: String, types: [String] = ["public.utf8-plain-text"]) async {
+        pasteboard.copy(text, types: types)
+        await desktop.watcher.poll()
+    }
+
+    func posted() async -> [NotificationMessage] {
+        await time.settle()
+        await desktop.notifications.settle()
+        return centre.posted
+    }
+}
