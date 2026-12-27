@@ -141,6 +141,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         settings = loadedSettings
         // A summary asked for before now was worked out from the default settings.
         timetable = nil
+        let knownFiles = Set(loadedJobs.compactMap(\.finalPath))
         for var job in loadedJobs where jobs[job.id] == nil {
             let saved = job.status
             job.recoverAfterLaunch()
@@ -149,6 +150,7 @@ public actor QueueController: DraftAccepting, JobInserting {
                 job.lastError = .streamingUnavailable
             }
             if saved == .processing { finishInterruptedTorrent(&job) }
+            if saved == .processing || saved == .running { finishInterruptedDownload(&job, knownFiles: knownFiles) }
             jobs[job.id] = job
             if job.status != saved { persist(job) }
         }
