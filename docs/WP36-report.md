@@ -70,8 +70,13 @@ All confirmed, with these differences:
 - A failed extraction is only shown as a warning in the details; there is no notification.
 
 ## Test runs
-`MACDM_SKIP_UI_TESTS=1 scripts/test.sh`, with the current `build/integration` merged in, passed on the
-third try. The first run had 9 issues in `MacDMTorrentTests` (waits that ran out). In the second the
-same kind came back and `E20_throughput` never ended, so that run was stopped. The torrent tests
-passed alone. `RealRarTests` now runs one archive at a time to be a better neighbour, but the torrent
-waits also failed once in a run without it, on a very busy Mac.
+`MACDM_SKIP_UI_TESTS=1 scripts/test.sh` passed completely once, before WP30 was merged in: 859
+package tests, 2 of them skipped for want of a 7-Zip with RAR support, and 243 app tests. With WP30
+merged it was run twice and failed both times, on a very busy Mac, in tests of other modules and in
+different ones each time: `limitsAreHonoured` and `C6_slowLorisIsClosedWithinFiveSeconds` (limits in
+real time), then `T5_seederToLeecherOverTheHTTPTracker`. The script stops there, so the app tests and
+the tests of this module were then run on their own, and passed (263 and 135).
+
+Before that, two runs failed in `MacDMTorrentTests`; in one of them `E20_throughput` never ended and
+the run was stopped. `RealRarTests` now runs one archive at a time to be a better neighbour. The
+torrent failures also came up in a run without it.
