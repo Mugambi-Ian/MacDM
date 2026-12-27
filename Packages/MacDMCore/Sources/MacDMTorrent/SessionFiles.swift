@@ -150,7 +150,7 @@ extension TorrentStorage {
     /// Like `checkpoint`, but a record that cannot be written is an error.
     func commit(_ resume: TorrentResume, for hash: InfoHash, in files: TorrentFiles) throws(StorageError) {
         try sync()
-        do { try files.saveResume(resume, for: hash) } catch {
+        do { try files.saveResume(stamped(resume), for: hash) } catch {
             throw StorageError(code: (error as? POSIXError)?.code.rawValue ?? EIO, path: files.resumeURL(hash).lastPathComponent)
         }
     }

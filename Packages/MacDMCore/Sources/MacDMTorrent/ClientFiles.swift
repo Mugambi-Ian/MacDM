@@ -64,7 +64,8 @@ extension TorrentClient {
                                                      needsCheck: true, path: path, isComplete: job.status == .completed, files: [])
         record.path = path
         record.isComplete = job.status == .completed
-        record.files = resting.files.map { TorrentResume.File(wanted: $0.wanted, priority: $0.priority, path: $0.path) }
+        let stamps = record.files.count == resting.files.count ? record.files.map(\.stamp) : resting.files.map { _ in nil }
+        record.files = zip(resting.files, stamps).map { TorrentResume.File(wanted: $0.wanted, priority: $0.priority, path: $0.path, stamp: $1) }
         return record
     }
 

@@ -473,7 +473,7 @@ actor TorrentSession: QueueActor {
             let usable = Self.dropMissing(trusted, PieceGeometry(metainfo), present)
             setVerified(usable)
             findUnconfirmed()
-            if isInPlace, let resume {
+            if let resume {
                 let changed = await Self.changedPieces(resume, storage, geometry)
                 if changed.setCount > 0 { try await check(present, only: changed) }
                 guard !isStopping else { return }
@@ -1481,15 +1481,19 @@ extension TorrentProgress.TrackerRow {
 }
 
 extension TorrentStorage {
+    /// With the sizes and times of finished files.
+    func stamped(_ resume: TorrentResume) -> TorrentResume {
+        guard resume.isComplete, let stamps = try? stamps() else { return resume }
+        var resume = resume
+        for (index, stamp) in zip(resume.files.indices, zip(geometry.files, stamps).filter { !$0.0.isPadding }.map(\.1)) { resume.files[index].stamp = stamp }
+        return resume
+    }
+
     /// Makes the files durable and then saves the record that describes them.
     func checkpoint(_ resume: TorrentResume, for hash: InfoHash, in files: TorrentFiles) -> StorageError? {
         do { try sync() } catch { return error }
-        var resume = resume
-        if resume.isComplete, let stamps = try? stamps() {
-            for (index, stamp) in zip(resume.files.indices, zip(geometry.files, stamps).filter { !$0.0.isPadding }.map(\.1)) { resume.files[index].stamp = stamp }
-        }
         // Not being able to save progress must not stop a download; the files can be checked instead.
-        try? files.saveResume(resume, for: hash)
+        try? files.saveResume(stamped(resume), for: hash)
         return nil
     }
 }
