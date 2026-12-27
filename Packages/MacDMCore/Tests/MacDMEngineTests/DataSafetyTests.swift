@@ -113,4 +113,21 @@ private final class JumpingClock: Clock, Sendable {
         #expect(outcome.failure == nil)
         #expect(outcome.paused != nil)
     }
+
+    /// Without ranges every try starts over, so the bytes of each try are no progress.
+    @Test(arguments: [["norange": "1"], ["chunked": "1"]]) func aServerThatAlwaysCutsOffIsGivenUp(options: [String: String]) async throws {
+        let server = try await TestServer()
+        let harness = try Harness(clock: JumpingClock(skipsLongSleeps: true))
+        let url = server.url("a.bin", size: 4 * MiB, options.merging(["dropafter": "\(2 * MiB)"]) { a, _ in a })
+        let request = harness.request(url)
+        let watch = Task {
+            while try server.requests().count < 30 { try await Task.sleep(for: .milliseconds(20)) }
+            await harness.engine.pause(request.jobID)
+        }
+        let outcome = await harness.run(request)
+        watch.cancel()
+        let failure = try #require(outcome.failure)
+        #expect(failure.message() == "The server keeps closing the connection before the file is complete.")
+        #expect((3...7).contains(try server.requests().fetches.count))
+    }
 }

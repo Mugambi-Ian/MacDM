@@ -74,7 +74,7 @@ package enum FetchFailure: Error, Sendable, Equatable {
         case .stopped: .network(code: URLError.cancelled.rawValue, host: url.displayHost)
         case .http(let status, _): SourceFailure.error(status: status, host: url.displayHost)
         case .transport(let code): .network(code: code, host: url.displayHost)
-        case .endedEarly: .protocolViolation("the server closes the connection before the end of the file")
+        case .endedEarly: .protocolViolation(EngineError.brokenOff)
         case .tooManyRedirects: .tooManyRedirects
         case .protocolViolation(let detail): .protocolViolation(detail)
         case .resourceChanged: .resourceChanged

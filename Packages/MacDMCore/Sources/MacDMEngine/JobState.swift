@@ -108,6 +108,8 @@ struct JobState: Sendable {
     var helpers: [Int: Task<Void, Never>] = [:]
     var nextHelper = 0
     var pendingMirrors = 0
+    /// Responses without ranges that ended before the file did. Nothing of them is kept, so the bytes
+    /// they brought are no progress.
     var brokenStreams = 0
 
     var meter = SpeedMeter()

@@ -320,6 +320,7 @@ Standard App, Edit, View, Window, Help menus are kept. Added:
 | `insufficientDiskSpace` | "Not enough space on "Macintosh HD". 10.6 GB needed, 3.2 GB available." |
 | `linkExpired` | "This link has expired. Get a new link from the website and choose Update Link." |
 | `authenticationRequired` | "The server needs a user name and password." |
+| `protocolViolation`, when the server breaks off every time | "The server keeps closing the connection before the file is complete." |
 | `stalled` | "No data received for 2 minutes. MacDM will try again." |
 | `sourceMismatch` | "The new link points to a different file (size or version does not match)." |
 | `checksumMismatch` | "The file does not match the SHA-256 you provided." |

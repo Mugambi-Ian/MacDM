@@ -251,6 +251,8 @@ Per connection: 1, 2, 4, 8, 16, 30, 30... seconds, with plus or minus 20 percent
 
 Stall rule: if no connection has written a byte for `settings.stallTimeout` (default 120 s) and every connection is in back-off, the job fails with `.stalled`. Otherwise the job keeps trying indefinitely.
 
+A source without ranges starts from the first byte on every try, so what a broken response brought is no progress. After 5 responses that ended before the file did, with the back-off above between them, the job fails: with `.protocolViolation` and the message "The server keeps closing the connection before the file is complete.", or with `.stalled` if the last one fell silent instead.
+
 ### 8.3 Re-resolve
 
 Many hosts redirect to a signed URL that expires. When a segment gets `401`, `403`, or `410` on a source whose final URL differs from its original URL, the engine probes the original URL again. If the new probe has the same total and the same strong ETag (or both lack one and `Last-Modified` matches), the source's final URL is replaced and work continues. This is tried at most once per 60 s per source.

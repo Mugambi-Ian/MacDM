@@ -580,7 +580,9 @@ final class JobRunner: @unchecked Sendable {
             var outcome = await connection.fetch(current)
             if case .streamEnded(let isUnproven) = outcome {
                 if isUnproven, await !connection.isStillOpen(current.url) {
-                    outcome = brokenOff()
+                    // It seems to have been cut off. Better no file than a shortened one that looks
+                    // complete.
+                    outcome = .endedEarly
                 } else {
                     state.withLock { $0.map.endStream() }
                     outcome = .finished
@@ -598,18 +600,6 @@ final class JobRunner: @unchecked Sendable {
         connection.close()
         state.withLock { _ = $0.connections.removeValue(forKey: connection.id) }
         wake()
-    }
-
-    /// A stream of unknown length seems to have been cut off. Better no file than a shortened one that
-    /// looks complete.
-    private func brokenOff() -> FetchOutcome {
-        state.withLock { state in
-            state.brokenStreams += 1
-            if state.brokenStreams >= 3, state.ending == nil {
-                state.ending = .failed(.protocolViolation("the server closes the connection before the end of the file"))
-            }
-        }
-        return .endedEarly
     }
 
     private func nextPlan(_ id: SegmentMap.ConnectionID) -> FetchPlan? {
@@ -638,7 +628,9 @@ final class JobRunner: @unchecked Sendable {
             switch outcome {
             case .stopped: return .close
             case .finished: return .again
-            case .endedEarly, .streamEnded: return transient(&state, id, index, now)
+            case .endedEarly, .streamEnded:
+                if isCutOffForGood(&state, .protocolViolation(EngineError.brokenOff)) { return .close }
+                return transient(&state, id, index, now)
             case .disk(let code):
                 state.ending = .pausing(pauseReason(code, state))
                 return .close
@@ -665,10 +657,21 @@ final class JobRunner: @unchecked Sendable {
                 guard Transport.isTransient(code) else {
                     return fatal(&state, plan, .network(code: code, host: plan.url.displayHost), now)
                 }
+                if hadResponse, !Transport.isOffline(code), isCutOffForGood(
+                    &state, code == URLError.timedOut.rawValue ? .stalled : .protocolViolation(EngineError.brokenOff)) { return .close }
                 if !hadResponse, isRefusal(code, state, record, host, now) { return refused(&state, record, host, nil, now) }
                 return transient(&state, id, index, now)
             }
         }
+    }
+
+    /// Section 8.2: a file that has to start over each time is not tried for ever.
+    private func isCutOffForGood(_ state: inout JobState, _ error: EngineError) -> Bool {
+        guard !state.isRanged else { return false }
+        state.brokenStreams += 1
+        guard state.brokenStreams >= Prober.maximumAttempts else { return false }
+        state.ending = .failed(error)
+        return true
     }
 
     /// Section 6.3. Only when others get through: if nobody does, the host is down, not refusing.
