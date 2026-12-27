@@ -139,7 +139,9 @@ private func pausedWithProgress(_ h: Harness, etag: String?, lastModified: Strin
     await eventually { try! old.requests().contains { $0.range != "bytes=0-0" } }
     #expect(try old.requests().allSatisfy { $0.headers["cookie"] == "session=old" && $0.headers["authorization"] == "Basic b2xk" })
     if !isRunning { await first.pause([id]) }
-    try await first.updateLink(id, newURL: new.url("a.bin", size: size, ["throttle": "1048576"]))
+    // Slow enough that a running job is not finished before the first queue is shut down, however
+    // busy the Mac: with every connection it gets, it then had nothing left to ask the second time.
+    try await first.updateLink(id, newURL: new.url("a.bin", size: size, ["throttle": "16384"]))
     await first.shutDown()
 
     // Counted before the queue starts: a job that was running goes on by itself.
