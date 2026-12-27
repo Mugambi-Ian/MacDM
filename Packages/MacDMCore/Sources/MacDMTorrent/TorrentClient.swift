@@ -275,12 +275,14 @@ public final class TorrentClient: TorrentDownloading {
     public func recheck(_ id: Job.ID) async {
         if let session = session(id) {
             // Runs on: progress is in the events and the snapshot, and pause or cancel stop it.
-            Task { await session.recheck() }
+            session.post { $0.requestCheck() }
             return
         }
         guard var resume = files.allResumes().first(where: { $0.jobID == id }), let digest = Digest20(hex: resume.infoHash) else { return }
         resume.needsCheck = true
         try? files.saveResume(resume, for: InfoHash(v1: digest))
+        // Started meanwhile, perhaps with the record as it was.
+        session(id)?.post { $0.requestCheck() }
     }
 
     public func cancelRecheck(_ id: Job.ID) async { await session(id)?.cancelCheck() }
@@ -404,8 +406,6 @@ public final class TorrentClient: TorrentDownloading {
     }
     public func removeBlocklist() async { await blocklist.remove() }
 
-    /// Of all torrents, since MacDM was opened. The latest first.
-    public func bannedPeers() async -> [BannedPeer] { bans.all }
     /// "Ban Peer": closes its connections in every torrent and lets it into none until `unban`, or until
     /// MacDM quits. It is in `bannedPeers()` from then on, without the port: another port of the same
     /// address is the same peer, except on this Mac. `address` and `port` as in `TorrentProgress.PeerRow.address`.
@@ -426,6 +426,8 @@ public final class TorrentClient: TorrentDownloading {
         try await session.addPeer(peer)
     }
 
+    /// Of all torrents, since MacDM was opened. The latest first.
+    public func bannedPeers() async -> [BannedPeer] { bans.all }
 
     /// `address`: as in the list.
     public func unban(_ address: String) async {

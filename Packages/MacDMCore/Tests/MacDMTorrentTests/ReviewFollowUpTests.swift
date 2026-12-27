@@ -383,6 +383,36 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
     // MARK: Commands while a torrent opens
 
+    /// "Check Files" was dropped, and renaming refused, for a torrent that was shown as seeding.
+    @Test func commandsWaitUntilTheTorrentIsOpen() async throws {
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        var job = try await client.seedJob(pair)
+        let path = try #require(job.finalPath)
+        var log = EventLog(client.client.start(job, resume: true))
+        await client.client.recheck(job.id)
+        var state = try await client.client.renameFile(job, 0, to: "new.bin")
+        #expect(state.files[0].path == ["new.bin"] && FileManager.default.fileExists(atPath: path + "/new.bin"))
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .seeding }
+        await client.client.pause(job.id)
+        job.torrent = log.lastState
+
+        // The owner vouched for the files, so nothing but "Check Files" finds this.
+        try flip(path + "/new.bin", at: 10)
+        TorrentFiles(paths: client.folder.paths).deleteResume(InfoHash(v1: Digest20(pair.infoHash)!))
+        job.torrent?.options.skipsCheck = true
+        log = EventLog(client.client.start(job, resume: true))
+        state = try await client.client.renameFile(job, 1, to: "b2.bin")
+        #expect(state.files[1].path == ["b2.bin"] && !log.isOver)
+        await client.client.pause(job.id)
+        TorrentFiles(paths: client.folder.paths).deleteResume(InfoHash(v1: Digest20(pair.infoHash)!))
+        job.torrent = state
+        log = EventLog(client.client.start(job, resume: true))
+        await client.client.recheck(job.id)
+        await eventually { log.isOver }
+        #expect(log.lastState?.seeding == .stopped(.damaged))
+        await client.client.shutDown()
+    }
+
     /// The queue cannot tell an old report from a new one by itself.
     @Test func superSeedingIsReportedWhenItWasChanged() async throws {
         let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }

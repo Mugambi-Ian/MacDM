@@ -199,6 +199,35 @@ private func completed(_ number: Int = 1) -> Job {
 
 // MARK: A seed that is only about to begin
 
+/// The client had not even been asked to seed yet: it changed files and records next to the start.
+@Test func commandsWaitUntilTheClientHasTheSeed() async throws {
+    let job = completed()
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    let gate = AsyncStream<Void>.makeStream()
+    h.torrents.state.withLock {
+        $0.pausing = Task { for await _ in gate.stream { break } }
+        $0.fileWork = { [torrents = h.torrents] _, job, _ in
+            guard torrents.active.contains(job.id) else { throw TorrentFilesError.notAvailable }
+            return moved(job, job.finalPath ?? "")
+        }
+    }
+    await h.queue.setSeeding([job.id], active: false)
+    await h.queue.setSeeding([job.id], active: true)
+    #expect(await h.activity(job.id)?.phase == .seeding)
+    // The fake still has the old one.
+    h.torrents.end(job.id)
+    let check = Task { await h.queue.recheck([job.id]) }
+    let rename = Task { try await h.queue.renameTorrentFile(job.id, 0, to: "new.bin") }
+    await settleTasks()
+    #expect(h.torrents.state.withLock { $0.rechecked.isEmpty })
+    gate.continuation.yield()
+    try await rename.value
+    await check.value
+    #expect(h.torrents.state.withLock { $0.rechecked } == [job.id])
+    await h.expectTorrents([job.id])
+}
+
 /// A report from before the owner turned super-seeding on turned it off, while the client had it on.
 @Test func anOldReportDoesNotUndoSuperSeeding() async throws {
     let job = completed()

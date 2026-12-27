@@ -91,9 +91,9 @@ extension TorrentClient {
         if let name { try Self.validate(name) }
         let flag = CancelFlag()
         return try await withTaskCancellationHandler {
-            if let session = session(job.id) {
-                guard job.status == .completed, let path = await session.partialPath else { throw TorrentFilesError.notAvailable }
-                return try await session.relocate(to: directory, root: name ?? (path as NSString).lastPathComponent, cancel: flag, progress: progress)
+            if let session = await active(job.id) {
+                guard job.status == .completed else { throw TorrentFilesError.notAvailable }
+                return try await session.relocate(to: directory, root: name, cancel: flag, progress: progress)
             }
             return try await moveResting(job, directory, name, flag, progress)
         } onCancel: { flag.set() }
@@ -157,7 +157,7 @@ extension TorrentClient {
 
     public func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState {
         try Self.validate(name)
-        if let session = session(job.id) { return try await session.rename(file, to: name) }
+        if let session = await active(job.id) { return try await session.rename(file, to: name) }
         var resting = try await resting(job)
         guard !resting.metainfo.isSingleFile, resting.files.indices.contains(file) else { throw TorrentFilesError.notAvailable }
         let old = resting.files[file].path

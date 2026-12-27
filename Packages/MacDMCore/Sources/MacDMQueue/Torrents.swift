@@ -10,11 +10,30 @@ final class Seed {
     var task: Task<Void, Never>?
     var isStopping = false
     var ticks = 0
+    let start = Latch()
 
     init(id: Job.ID, isCheckOnly: Bool, previous: Task<Void, Never>?) {
         self.id = id
         self.isCheckOnly = isCheckOnly
         self.previous = previous
+    }
+}
+
+/// Commands wait here until the client has been asked to start the torrent: before that it takes them for
+/// commands to a torrent that rests, and changes its files next to the start. Belongs to the queue.
+final class Latch {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func open() {
+        isOpen = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
+    }
+
+    func wait(isolation: isolated (any Actor)? = #isolation) async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiters.append($0) }
     }
 }
 
@@ -549,10 +568,13 @@ extension QueueController {
 
     private func follow(_ seed: Seed) async {
         await seed.previous?.value
+        defer { seed.start.open() }
         let id = seed.id
         guard seeds[id] === seed, var job = jobs[id], let torrents else { return }
         if seed.isCheckOnly { job.torrent?.seedPolicy = .forever }
-        for await event in torrents.start(job, resume: true) {
+        let events = torrents.start(job, resume: true)
+        seed.start.open()
+        for await event in events {
             switch event {
             case .metadata(let state):
                 if seed.isCheckOnly {
@@ -583,6 +605,12 @@ extension QueueController {
         if jobs[id]?.torrent?.seeding == .stopped(.damaged) { repair(id) }
     }
 
+    /// Returns at once when the torrent is not about to start.
+    func waitForStart(_ id: Job.ID) async {
+        if let seed = seeds[id] { await seed.start.wait() }
+        if let run = runs[id], run.backend == .torrent, run.phase == .preparing { await run.start.wait() }
+    }
+
     /// nil when the job was not seeding.
     @discardableResult
     func stopSeed(_ id: Job.ID) -> Task<Void, Never>? {
@@ -605,6 +633,7 @@ extension QueueController {
         for id in ids {
             guard let job = jobs[id], job.torrent != nil, fileWork[id] == nil else { continue }
             await teardowns[id]?.value
+            await waitForStart(id)
             await torrents.recheck(id)
             guard jobs[id]?.status == .completed, seeds[id] == nil, !isShutDown else { continue }
             startSeed(id, checkOnly: true)

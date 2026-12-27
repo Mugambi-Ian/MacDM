@@ -235,6 +235,7 @@ extension QueueController {
         let previous = seeds[id] == nil && (stops || !isRunning) ? teardowns[id] : nil
         let task = Task { () throws -> TorrentState? in
             await previous?.value
+            await self.waitForStart(id)
             guard let job = self.jobs[id] else { throw TorrentFilesError.notAvailable }
             try Task.checkCancellation()
             return try await work(torrents, job) { [weak self] fraction in

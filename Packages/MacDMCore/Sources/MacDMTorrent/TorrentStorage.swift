@@ -176,11 +176,6 @@ actor TorrentStorage: QueueActor {
         return renameat(from, old, to, new) == 0
     }
 
-    // MARK: Moving
-
-    /// One rename of the whole torrent. Nothing is read or written here meanwhile, and files that are
-    /// open stay open.
-    func relocate(_ mover: TorrentMover) throws(StorageError) {
     /// Like `renameExclusively`, but the file itself is not in its own way. A name that differs only in
     /// case is taken by it on most volumes; on others it can be somebody else's.
     static func renameKeepingOthers(_ from: Int32, _ old: String, _ to: Int32, _ new: String) -> Bool {
@@ -194,6 +189,11 @@ actor TorrentStorage: QueueActor {
         return renameat(from, old, to, new) == 0
     }
 
+    // MARK: Moving
+
+    /// One rename of the whole torrent. Nothing is read or written here meanwhile, and files that are
+    /// open stay open.
+    func relocate(_ mover: TorrentMover) throws(StorageError) {
         for (index, file) in files where file.isDirty { try sync(file, index) }
         try mover.transferNow()
         try adopt(mover.target)

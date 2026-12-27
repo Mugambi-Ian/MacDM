@@ -92,6 +92,11 @@ actor TorrentSession: QueueActor {
     private var isCheckCancelled = false
     /// "Check Files" was asked for, and what was known before still is.
     private var canCancelCheck = false
+    /// Commands that came while the torrent was opening, in their order. Each begins when the one before is done.
+    private var waiting: [() -> Void] = []
+    private var isCatchingUp = false
+    private var isCheckWaiting = false
+    private var isCheckingAll = false
     private var metadataDeadline = Duration.zero
     var content: TorrentContent?
     /// Changes when the pieces are checked again: results of older work are ignored.
@@ -274,6 +279,7 @@ actor TorrentSession: QueueActor {
         _ = await services.preparePort()
         guard !isStopping else { return }
         phase = .metadata
+        nextCommand()
         metadataProgressed()
         hashWork.pending = pending
         startHandlers(with: fetcher)
@@ -447,13 +453,13 @@ actor TorrentSession: QueueActor {
         do throws(StorageError) {
             if !isInPlace, let resume, !resume.needsCheck, try await Self.isDataMissing(resume, storage, geometry, wanted) { throw StorageError(code: ENOENT, path: root) }
             present = try await storage.prepare()
+            found = try await storage.found()
         } catch {
             if error.isMissing, error.path.isEmpty {
                 throw isSeedingJob ? EngineError.filesMissing : EngineError.destinationMissing(path: directory)
             }
             if isSeedingJob, error.isMissing { throw EngineError.filesMissing }
             throw error
-            found = try await storage.found()
         }
         // One of another size is damaged.
         if isSeedingJob, zip(wanted, found).contains(where: { $0 && !$1 }) { throw EngineError.filesMissing }
@@ -681,6 +687,43 @@ actor TorrentSession: QueueActor {
     /// For the client: where this session keeps its files.
     var partialPath: String? { content?.path }
 
+    // MARK: Commands while the torrent opens
+
+    /// Its files are being looked at. The queue may call it seeding already.
+    private var isOpening: Bool { !isStopping && (phase == .preparing || phase == .checking && !canCancelCheck) }
+
+    /// Waits until the torrent is open and the commands before this one are done. True when `nextCommand`
+    /// has to be called at the end.
+    func turn() async -> Bool {
+        guard isOpening || isCatchingUp else { return false }
+        await withCheckedContinuation { continuation in waiting.append { continuation.resume() } }
+        return true
+    }
+
+    func nextCommand() {
+        isCatchingUp = !waiting.isEmpty
+        if isCatchingUp { waiting.removeFirst()() }
+    }
+
+    /// "Check Files", now or as soon as the torrent is open.
+    func requestCheck() {
+        guard isOpening || isCatchingUp else {
+            Task { await recheck() }
+            return
+        }
+        // Everything is being checked as it is.
+        guard !isCheckWaiting, !(isOpening && isCheckingAll) else { return }
+        isCheckWaiting = true
+        waiting.append { [self] in
+            let isWanted = isCheckWaiting
+            isCheckWaiting = false
+            Task {
+                if isWanted { await recheck() }
+                nextCommand()
+            }
+        }
+    }
+
     // MARK: Checking files
 
     /// Hashes every piece whose files are there, or only those of `only` that count as right. Fills in `content`.
@@ -695,6 +738,9 @@ actor TorrentSession: QueueActor {
         epoch += 1
         let (geometry, storage, verifier) = (content.geometry, content.storage, content.verifier)
         forgetDoubts()
+        isCheckingAll = only == nil
+        if isCheckingAll { isCheckWaiting = false }
+        defer { isCheckingAll = false }
         var candidates = Self.dropMissing(only ?? Bitfield(count: geometry.pieceCount, filled: true), geometry, present).indexes
         var verified = Bitfield(count: geometry.pieceCount)
         if only != nil {
@@ -786,11 +832,15 @@ actor TorrentSession: QueueActor {
     }
 
     /// Everything is as it was before "Check Files".
-    func cancelCheck() { if phase == .checking, canCancelCheck { isCheckCancelled = true } }
+    func cancelCheck() {
+        isCheckWaiting = false
+        if phase == .checking, canCancelCheck { isCheckCancelled = true }
+    }
 
     // MARK: Running
 
     private func startNetworking() async {
+        defer { nextCommand() }
         _ = await services.preparePort()
         guard !isStopping, let content else { return }
         phase = content.isFinished ? .seeding : .downloading
@@ -1280,6 +1330,9 @@ actor TorrentSession: QueueActor {
     // MARK: Selection
 
     func select(_ files: [TorrentFile]) async {
+        // During a check it is taken at once.
+        let isLate = phase == .preparing ? await turn() : false
+        defer { if isLate { nextCommand() } }
         guard var content, !content.isFinished, [.downloading, .checking].contains(phase), files.count == content.files.count,
               files.contains(where: \.wanted)
         else { return }
@@ -1319,9 +1372,12 @@ actor TorrentSession: QueueActor {
     }
 
     func apply(_ options: TorrentOptions) {
+        let isNews = self.options.superSeeding != options.superSeeding
         self.options = options
         updateOrder()
         updateSuperSeeding()
+        // The queue may have taken an older report for the end of super-seeding.
+        if isNews, !isStopping { emit(.metadata(state())) }
     }
 
     func warn(_ error: EngineError) { emit(.warning(.media(error.message()))) }
@@ -1372,12 +1428,9 @@ actor TorrentSession: QueueActor {
         isComplete && error.isMissing ? .seedingDone(.filesMissing) : end(for: error)
     }
 
-        let isNews = self.options.superSeeding != options.superSeeding
     func diskFailed(_ error: StorageError) { Task { await self.end(self.end(for: error)) } }
 
     /// Winds everything down. Returns when the trackers know, or after about 3 seconds. A second
-        // The queue may have taken an older report for the end of super-seeding.
-        if isNews, !isStopping { emit(.metadata(state())) }
     /// call waits for the first.
     func end(_ end: End) async {
         guard !isStopping else { return await ended() }
@@ -1391,6 +1444,9 @@ actor TorrentSession: QueueActor {
         activeSources = []
         disconnectAll()
         handlers = []
+        for command in waiting { command() }
+        waiting = []
+        isCatchingUp = false
         await endRelocation()
 
         if case .success(let path)? = await finishing?.value, !isComplete {
