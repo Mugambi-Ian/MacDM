@@ -502,4 +502,14 @@ private let piece = 256 * 1024
         #expect(try await Harness(fixture).only().counts == [.unfinishedTorrent: 1])
         #expect(ContinuousClock.now - start < .seconds(20))
     }
+
+    @Test func aSlashInTheNameOfALinkMakesNoFolder() async throws {
+        try FileManager.default.createDirectory(at: fixture.media.appending(path: "a"), withIntermediateDirectories: true)
+        try Data(count: 500).write(to: fixture.media.appending(path: "a/b.zip"))
+        try aria("https://a.example/x/a%2Fb.zip\n dir=\(path(fixture.media))\n")
+        let h = Harness(fixture)
+        #expect(try await h.importAll().imported == [.unfinished: 1])
+        let job = try await h.job()
+        #expect(job.destinationDirectory == path(fixture.media) && job.finalPath == nil && !job.name.contains("/"))
+    }
 }

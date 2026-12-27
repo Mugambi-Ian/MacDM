@@ -64,8 +64,8 @@ struct OtherAppResolver {
     private func resolve(_ link: LinkEntry) -> Found {
         let url = link.links[0]
         let addressName = url.lastPathComponent == "/" ? "" : url.lastPathComponent
-        // `out` can have folders in it.
-        let parts = (link.name ?? addressName).split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        // `out` can have folders in it. A slash in the name of a link is only a character of it.
+        let parts = link.name.map { $0.split(separator: "/", omittingEmptySubsequences: true).map(String.init) } ?? [addressName]
         let isSafe = !parts.isEmpty && parts.allSatisfy(\.isPlainFileName) && link.name?.hasPrefix("/") != true
         let folder = ([link.directory].compactMap { $0 } + (isSafe ? parts.dropLast() : [])).joined(separator: "/")
         let directory = link.directory == nil ? downloadDirectory : destination(folder)
