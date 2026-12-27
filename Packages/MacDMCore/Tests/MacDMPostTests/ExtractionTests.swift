@@ -407,6 +407,8 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(world.listing() == ["set"])
         #expect(world.trash.contents.count == 3)
         #expect(last?.warnings == ["Extracted to “set”; the archive was moved to the Trash."])
+        // Not a problem to show on the row.
+        #expect(last?.job?.extraction?.problem == nil && last?.job?.extraction?.folder?.contains("set") == true)
     }
 
     @Test func aStrayVolumeThatWasNotReadStays() async throws {

@@ -116,3 +116,21 @@ All additive: new values come last in their initialisers and have defaults. Data
 | Package.swift | `MacDMTorrentTests` also depends on `MacDMEngine` and `MacDMQueue` | Web seeds are tested with the real engine. No product depends on more than before |
 
 `MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new fields.
+
+## WP35b: the interface of the later torrent packages, archive results, list fixes
+
+Additive unless it says otherwise.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMQueue | `QueueController.setTrackers(_:_:)`, `trackerAddresses(_:)` (`TorrentTrackers.swift`) | The inspector edits the list of a torrent whether it runs or not |
+| MacDMQueue | Behaviour: a tracker list that the owner changed is no longer joined with the one in the client's next report, or in metadata that arrives later | A removed tracker came back |
+| MacDMModels | `Job.extraction: ExtractionResult?` (`folder`, `problem`); absent in older data | What a row says after extracting |
+| MacDMQueue | `QueueController.setExtraction(_:_:)` (`Extraction.swift`) | "Extract", the other parts of a set, and dismissing the warning |
+| MacDMPost | `PostProcessor.ExtractionFailure`, `extractionFailures()` | Automatic extractions that fail are notified |
+| MacDMPost | `PostProcessor.unpacksRar(sevenZip:)` | Settings says when the 7-Zip it found cannot unpack RAR |
+| MacDMPost | Text: without any 7-Zip the message asks to install MacDM again, not to install 7-Zip | MacDM carries its own |
+| MacDMModels | `ByteCount.text(_:)`; also used by the space error, the import report and `macdm-cli` | One spelling of sizes |
+| App | `QueueFacade.setTrackers`, `trackerAddresses`, `setExtraction`, with defaults | |
+| App | `PathControl` is replaced by `FolderLabel`; `InspectorModel.copyInfoHash()` by `copyHash(_:)`; `Format.added(_:)` takes `now:` | |
+| App | Progress is shown with the summary that counts it, instead of at once and then every 250 ms | Rows and status bar agree |

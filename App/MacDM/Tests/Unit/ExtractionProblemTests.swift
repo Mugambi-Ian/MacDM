@@ -28,6 +28,37 @@ struct ExtractionProblemTests {
         #expect(!JobRow(job: job).hasExtractionProblem)
     }
 
+    @Test func showInFinderRevealsTheArchiveAndItsFolder() throws {
+        let fixture = Fixture()
+        let directory = try TemporaryDirectory()
+        let archive = directory.url.appending(path: "a.zip"), folder = directory.url.appending(path: "a", directoryHint: .isDirectory)
+        try Data("x".utf8).write(to: archive)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var job = fixture.job("a.zip", .completed)
+        job.finalPath = archive.path(percentEncoded: false)
+        job.extraction = ExtractionResult(folder: folder.path(percentEncoded: false))
+        fixture.show([job])
+        fixture.model.perform(.showInFinder, on: [job.id])
+        #expect(fixture.system.revealed.map(\.lastPathComponent) == ["a.zip", "a"])
+        // The archive went to the Trash after it was extracted.
+        try FileManager.default.removeItem(at: archive)
+        fixture.system.revealed = []
+        fixture.model.perform(.showInFinder, on: [job.id])
+        #expect(fixture.system.revealed.map(\.lastPathComponent) == ["a"])
+    }
+
+    @Test func theDetailsAndTheAddSheetLayOut() {
+        let fixture = Fixture()
+        for status in JobStatus.allCases {
+            var job = fixture.job("a.zip", status)
+            job.warnings = ["2 links were left out."]
+            job.extraction = ExtractionResult(folder: "/nonexistent/a", problem: "2 links were left out.")
+            draw(DetailsView(model: fixture.model, box: RowBox(JobRow(job: job))))
+        }
+        fixture.model.showAddSheet()
+        if let request = fixture.model.addRequest { draw(AddSheet(model: fixture.model, request: request)) } else { Issue.record("No sheet") }
+    }
+
     /// Through the whole app: a damaged archive is told of, marked, and settled by "Extract".
     @Test func aDamagedArchiveIsToldMarkedAndSettled() async throws {
         let server = try await RangeServer.start()
