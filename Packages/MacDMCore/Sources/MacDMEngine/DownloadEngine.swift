@@ -123,7 +123,7 @@ struct RequestSetup {
                                 proxyPassword: settings.proxy.isEmpty ? nil : try? environment.secrets.get(.proxyPassword))
         requests = RequestFactory(jar: CookieJar(seed: secrets.cookie, origin: origin), credentials: credentials, context: request.request,
                                   userAgent: settings.userAgent, proxyLogin: sessions.proxyLogin(),
-                                  refusesNearerAddresses: request.refusesNearerAddresses)
+                                  refusesNearerAddresses: request.refusesNearerAddresses, origins: sources.map(\.url))
     }
 }
 

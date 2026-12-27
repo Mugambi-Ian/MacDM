@@ -166,6 +166,15 @@ extension URL {
         return !(origin.scheme?.lowercased() == "https" && scheme?.lowercased() != "https")
     }
 
+    /// `https://host:port/`; nil for anything but a web address.
+    fileprivate var originOnly: String? {
+        guard isWebURL, var parts = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return nil }
+        parts.path = "/"
+        parts.query = nil
+        parts.fragment = nil
+        return parts.string
+    }
+
     fileprivate var effectivePort: Int { port ?? (scheme?.lowercased() == "https" ? 443 : 80) }
 
     /// Host, with the port when it is not the usual one: the unit that limits and profiles apply to.
@@ -282,6 +291,9 @@ struct RequestFactory: Sendable {
     /// nil: no proxy, or none that needs a password.
     var proxyLogin: ProxyLogin?
     var refusesNearerAddresses = false
+    /// The link the job was added for and its mirrors. Only these get the job's own headers and the
+    /// whole Referer.
+    var origins: [URL] = []
 
     /// Whether a request for `origin` may go on to `target`. Ask before `target` is contacted.
     func mayFollow(from origin: URL?, to target: URL) -> Bool {
@@ -293,10 +305,12 @@ struct RequestFactory: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         request.httpShouldHandleCookies = false
         request.setValue(context.userAgent ?? userAgent, forHTTPHeaderField: "User-Agent")
-        if let referer = context.referer?.separatingUserInfo().url.absoluteString {
-            request.setValue(referer, forHTTPHeaderField: "Referer")
+        let isOwn = origins.contains { Self.sameOrigin(url, $0) }
+        if let referer = context.referer?.separatingUserInfo().url, let text = isOwn ? referer.absoluteString : referer.originOnly {
+            request.setValue(text, forHTTPHeaderField: "Referer")
         }
-        for header in context.headers where !header.isReserved && !header.isSecret && Self.isValid(header) {
+        // They may hold a key, whatever they are called.
+        for header in context.headers where isOwn && !header.isReserved && !header.isSecret && Self.isValid(header) {
             request.setValue(header.value, forHTTPHeaderField: header.name)
         }
         if let cookie = jar.header(for: url) { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
@@ -320,6 +334,7 @@ struct RequestFactory: Sendable {
     /// Existing secrets are not sent to a different host.
     func movingSecrets(from old: URL, to new: URL, authorization: String?) -> RequestFactory {
         var result = self
+        result.origins = origins.map { $0 == old ? new : $0 }
         if let authorization {
             result.credentials.removeAll { Self.sameOrigin(old, $0.origin) || Self.sameOrigin(new, $0.origin) }
             result.credentials.insert(Credential(origin: new, authorization: authorization), at: 0)

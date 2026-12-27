@@ -193,7 +193,7 @@ import Testing
                          origin: String = "https://files.example.test/a") -> RequestFactory {
         let origin = URL(string: origin)!
         return RequestFactory(jar: CookieJar(seed: cookie, origin: origin),
-                              credentials: authorization.map { [.init(origin: origin, authorization: $0)] } ?? [], context: context, userAgent: "UA")
+                              credentials: authorization.map { [.init(origin: origin, authorization: $0)] } ?? [], context: context, userAgent: "UA", origins: [origin])
     }
 
     @Test func secretsStayWithTheirHost() {
@@ -236,6 +236,13 @@ import Testing
         #expect(request.value(forHTTPHeaderField: "X-A") == "1")
         #expect(request.value(forHTTPHeaderField: "X-B") == nil)
         #expect(request.value(forHTTPHeaderField: "Host") == nil)
+
+        for elsewhere in ["https://cdn.example.test/a", "http://files.example.test/a", "https://files.example.test:8443/a"] {
+            let request = factory(context: context).request(URL(string: elsewhere)!, range: nil, ifRange: nil)
+            #expect(request.value(forHTTPHeaderField: "User-Agent") == "UA")
+            #expect(request.value(forHTTPHeaderField: "Referer") == "https://site.test/")
+            #expect(request.value(forHTTPHeaderField: "X-A") == nil)
+        }
     }
 
     @Test func weakTagIsNotUsedForIfRange() {
