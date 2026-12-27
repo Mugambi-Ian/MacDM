@@ -166,6 +166,21 @@ Additive unless it says otherwise.
 | App | `QueueFacade.setTrackers`, `trackerAddresses`, `setExtraction`, with defaults | |
 | App | `PathControl` is replaced by `FolderLabel`; `InspectorModel.copyInfoHash()` by `copyHash(_:)`; `Format.added(_:)` takes `now:` | |
 | App | Progress is shown with the summary that counts it, instead of at once and then every 250 ms | Rows and status bar agree |
+### Second pass
+
+Additive.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `TorrentActivity.availability: Double?` (nil until the pieces are known) | Column Availability |
+| MacDMModels | `BlocklistStatus.refusesEverybody` (false), set by the client | Settings says so once a damaged list keeps every peer out |
+| MacDMModels | `SeedPolicy` is `Hashable` | Menu of policies |
+| App | `TorrentFacade`, which `QueueFacade` inherits: the client's file, creation, watch folder, blocklist, ban and statistics calls, with defaults | |
+| App | `SystemActing.choose(_:)`, `chooseOutput(_:)` | Panels that tests can answer |
+| App | Removing a torrent with its data goes through `removeWithData`, not the Trash directly | Files of others in its folder stay |
+| App | "Choose Files…" is offered for finished torrents too | The queue takes it now |
+| MacDMQueue | Behaviour: a finished torrent that Check Files calls damaged, with nothing at its place, becomes `stopped(.filesMissing)` | "Locate" instead of a repair that cannot work |
+
 ## Review of the torrent client, follow-up
 
 All additive, with decoding defaults.
@@ -174,18 +189,9 @@ All additive, with decoding defaults.
 |---|---|---|
 | MacDMModels | `URL.isNearby` | On this Mac or the local network, by the same reading as `isNearer(than:)` |
 | MacDMModels | `TorrentState.ownTrackers`, kept by `setTrackers` | Trackers and web seeds nearby that came with a torrent from elsewhere are not contacted; those the owner entered are. A refused tracker is a row of its own with the status `failed` and the reason |
-
-### Second pass
-
-Additive.
-
-| Module | Change | Why |
-|---|---|---|
-| MacDMModels | `TorrentActivity.availability: Double?` (nil until the pieces are known) | Column Availability |
-| MacDMModels | `BlocklistStatus.refusesEverybody` (false). **The client does not set it yet** | Settings says so once a damaged list keeps every peer out |
-| MacDMModels | `SeedPolicy` is `Hashable` | Menu of policies |
-| App | `TorrentFacade`, which `QueueFacade` inherits: the client's file, creation, watch folder, blocklist, ban and statistics calls, with defaults | |
-| App | `SystemActing.choose(_:)`, `chooseOutput(_:)` | Panels that tests can answer |
-| App | Removing a torrent with its data goes through `removeWithData`, not the Trash directly | Files of others in its folder stay |
-| App | "Choose Files…" is offered for finished torrents too | The queue takes it now |
-| MacDMQueue | Behaviour: a finished torrent that Check Files calls damaged, with nothing at its place, becomes `stopped(.filesMissing)` | "Locate" instead of a repair that cannot work |
+| MacDMModels | `BlocklistError.storedListUnreadable`; the client sets `BlocklistStatus.refusesEverybody` | `lastError` says which failed: this one means the stored list, every other one a new list, and then the list before it stays in force. Exhaustive switches need the case |
+| MacDMModels | `PeerCommandError` with `message` | Add Peer and Ban Peer |
+| MacDMTorrent | `TorrentClient.addPeer(_:_:port:)`, `banPeer(_:port:)` | The same. An added peer has no `PeerRow.source` |
+| MacDMTorrent | Behaviour: a torrent whose files are missing ends with `stopped(.filesMissing)` after Check Files too, `damaged` means that they are there. A file of another size is damaged | "Locate" for missing files, a repair for the rest |
+| MacDMTorrent, MacDMQueue | Behaviour: check, rename, move and file selection wait while a torrent opens | They were dropped or refused |
+| MacDMQueue | Behaviour: `options.superSeeding` in the reports of the running client is taken over either way; the client reports after each change | Queue and client agree |

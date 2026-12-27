@@ -2,7 +2,7 @@
 
 Scope: `Packages/MacDMCore/Sources/MacDMTorrent` as of `05fd664`, read against hostile input. Every fix
 has a test in `ReviewTests.swift` that failed before it. The features of wp34 were merged at the end: the
-fixes were fitted to them and all tests run again, but of the new code only the proxy was looked at.
+fixes were fitted to them and all tests run again. The follow-up at the end covers what was open then.
 
 ## Confirmed and fixed
 
@@ -62,3 +62,72 @@ New tests with random input, seeded and limited by count: `ParserFuzz` (router a
 ## Not examined
 
 The rest of wp34 (blocklist, moving and renaming, creating, super-seeding, statistics, watch folder); the programs in `Tools/` line by line; the HTTP engine behind web seeds; real routers; behaviour in torrents of hundreds of thousands of pieces.
+
+# Follow-up
+
+The suspicions above, the parts of wp34 that were left, and four points from wp35b. Tests are in
+`ReviewFollowUpTests.swift` unless another file is named. Each failed before its fix, except where it says so.
+
+## Confirmed and fixed
+
+| # | Severity | Where | Trigger | Test |
+|---|---|---|---|---|
+| 14 | high | `TrackerSchedule`, `WebSeeds` | A torrent from the internet names trackers or web seeds in the home network or on this Mac, or a tracker redirects there: the client asked them | `trackersNearbyAreShownButNotAsked`, `aTorrentOfTheLocalNetworkUsesItsTrackers`, `webSeedsNearbyBelongToTorrentsNearby`, `aTrackerCannotRedirectToThisMac` |
+| 15 | high | `TorrentSession.open` | A crash between the final rename and the record: downloaded again beside the finished files | `filesThatGotTheirNamesBeforeACrashAreFound`, `filesNextToUnwantedOnesAreFoundToo`, `theRecordIsCompleteBeforeTheFilesGetTheirNames` |
+| 16 | high | `TorrentStorage.rename` | On a volume where case matters, renaming `a.bin` to `A.bin` replaced somebody's own `A.bin` | `aRenameThatChangesOnlyTheCaseReplacesNothing` |
+| 17 | high | `BlocklistKeeper` | The stored blocklist is damaged or gone: every peer was let in | `aListThatCannotBeReadLetsNobodyThrough` |
+| 18 | high | `IPBlocklist` | A list in the DAT format: the usual spelling with spaces and zeros was ignored, so nothing was blocked | `theDATFormatIsRead` |
+| 19 | medium | `TorrentSession.open` | A finished file is replaced by one of the same size while the app is closed: wrong bytes were offered | `aFileReplacedWhileMacDMWasClosedIsCheckedBeforeSeeding` |
+| 20 | medium | `PieceVerifier` | Version 1 padding that is not zero: no check ever completed | `paddingThatIsNotEmptyIsRefused` |
+| 21 | medium | `TrackerError` | A tracker repeats a passkey in its failure text | `whatATrackerSaysIsShownWithoutSecrets` |
+| 22 | medium | `SuperSeeder` | One peer that claims everything ended super-seeding for good | `superSeedingIsNotEndedByOneClaim` |
+| 23 | medium | `SessionPeers.shookHands` | A peer with the id of another keeps the honest one out | `aPeerIDIsNoProofOfIdentity` |
+| 24 | medium | `Choker` | One upload slot: a new peer never got a first piece | `oneUploadSlotGoesRound` |
+| 25 | medium | `Metainfo`, `BencodeDecoder` | Magnet metadata close to 10 MiB cannot be read after a restart | `aLargeInfoDictionaryIsReadAgain` |
+| 26 | medium | `EngineBlocklists` | The blocklist's server redirects to a nearer network: followed | `aBlocklistServerCannotEither` (`WebSeedRedirectTests`) |
+| 27 | medium | `TorrentClient` | A proxy is set that cannot be used: the blocklist was fetched without it | `theBlocklistIsNotFetchedAroundTheProxy` |
+| 28 | medium | `WatchFolder` | Another file takes the name while the first is added: deleted or put away unread | `aFileThatTakesThePlaceOfAnotherIsNotPutAwayUnseen` (`WatchFolderTests`) |
+| 29 | medium | `WatchFolder` | `Added` is a symbolic link: files were moved out of the folder | `filesAreNotPutAwayThroughALink` (`WatchFolderTests`) |
+| 30 | medium | `TorrentSession`, `QueueController` | Check Files, Rename or Set Location while a torrent opens: dropped or refused | `commandsWaitUntilTheTorrentIsOpen`, `commandsWaitUntilTheClientHasTheSeed` (`TorrentFileTests`) |
+| 31 | medium | `QueueController.takeTorrentState` | An older report undid super-seeding in the queue only | `anOldReportDoesNotUndoSuperSeeding` (`TorrentFileTests`), `superSeedingIsReportedWhenItWasChanged` |
+| 32 | medium | `TorrentSession.recheck`, `open` | Missing files counted as damaged, files of another size as missing, and those were downloaded whole | `filesThatAreGoneAreMissingNotDamaged`, `aFileOfTheWrongSizeIsDamagedNotMissing` |
+| 33 | low | `QueueController.workOnFiles` | Locate right after the files were missed: refused | `filesAreLocatedAsSoonAsTheyAreMissed` (`TorrentFileTests`); `filesAreLocatedWhileTheClientSaysGoodbye` also passed before |
+| 34 | low | `TorrentClient.record` | The times of finished files were dropped when a torrent that rests was moved or reopened. Found by reading | `aFileReplacedAfterAMoveIsNoticedToo`, written after the fix and **not shown failing without it** |
+
+Add Peer and Ban Peer are new: `thePeersOfTheOwner`, `whomTheOwnerCannotAdd`.
+
+## Decided
+
+- Padding: only hashes are in a torrent, so filled padding shows with the first piece that is right with it. The torrent then fails with a clear message.
+- A torrent whose trackers are all local may use them, and its web seeds. Somebody can make such a torrent; that is the rule as decided.
+- Tracker texts: parts of the address shorter than four characters and words like `announce` stay readable. A text with a whole address in it is not shown at all, as before.
+- Super-seeding ends when peers of two networks claim everything.
+- When a file is missing and another is damaged, "missing" is said. The damage is found by the check after Locate.
+- Bans last until MacDM quits, those of the owner too, like the list they are in.
+
+## Looked at and not changed
+
+- More than about 466,000 `have` at once end a connection. The peer is not blamed and gets a bit field when it comes back.
+- `HTTPReply.parse` is quadratic in at most 256 KiB, for one device in the own network, for 5 s.
+- A move to another volume deletes the old files after the copy was compared. A change somebody makes to them in between is lost.
+- A crash during a move to another volume can leave a second copy.
+- IPv4-mapped IPv6 ranges in a CIDR list are counted as lines that make no sense.
+
+## Read and found sound
+
+- Blocklist: limits of file, text and ranges are kept before memory is taken, also with many gzip members; a web page instead of a list leaves the old one in force.
+- Moving: one rename or a copy that is compared; names that exist are never replaced; a crash at any step is settled at the next start; names with `/`, `..` or nothing are refused.
+- Locate: sizes first, then every piece is checked before anybody gets it. Links are not followed.
+- Creating: links and special files are left out, a change of size or time while hashing is an error, piece sizes and counts are bounded. `CreationTests` compares all three versions with the programs in `Tools/`.
+- Statistics: sums stop at the largest number, a hostile file does no harm, reset and restart keep what they should.
+- Proxy: no way around it for peers, trackers and web seeds, no name is looked up here, the password is in no description or error.
+
+## Tests
+
+`T58_uploadLimitsOfOneTorrentAndExemption` stopped about once in 25 runs, before these changes too: the
+test's clock moved on while a pause was being set. It now allows one step of delay while it waits; what it
+measures at the end is unchanged.
+
+## Not examined
+
+Whether other clients refuse filled padding too (nothing was tried against one), real routers and proxies, and torrents of hundreds of thousands of pieces.
