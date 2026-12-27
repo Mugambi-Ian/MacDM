@@ -18,3 +18,13 @@ Mechanical edits in other modules:
 - `MacDMQueue/Commands.swift`: a torrent job gets no `MediaSelection`.
 - `MacDMQueueTests/BehaviourTests.swift`: one test of the above.
 - `MacDMModelsTests/CodingTests.swift`: the "every field changed" fixtures include the new fields.
+
+## WP29: encryption and port forwarding (spec/13 sections 3, 15, 16), granted in its brief
+
+All additive. Data written before still loads.
+
+- `Settings.torrentEncryption: TorrentEncryption` (`.prefer`) and `Settings.torrentPortForwarding: Bool` (`true`).
+- `enum TorrentEncryption { prefer, require, off }` with `helpText`, the sentence of section 15.6.
+- `TorrentProgress.PeerRow.isEncrypted`, last in its initialiser, default `false` (section 20.18 shows it).
+
+`MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new settings.
