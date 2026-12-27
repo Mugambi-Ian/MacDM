@@ -205,6 +205,42 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
         await seeder.client.shutDown()
     }
 
+    /// The lie is remembered with the address: a new connection to the liar does not clear it.
+    @Test func aLiarIsNotAskedAgainAfterItComesBack() async throws {
+        let fixture = TorrentFixture.single("back.bin", size: 2 * mebibyte, trackers: [["http://127.0.0.1:9/a"]])
+        let liar = try await ScriptedMetadataPeer.start(infoHash: fixture.infoHash, peerID: peerID(1), .serves(Data(fixture.info.map { $0 ^ 1 })))
+        let clock = ManualClock()
+        let leecher = try TestClient(clock: clock, environment: { $0.tracker = FakeTracker { _, _ in
+            AnnounceResponse(interval: 60, peers: [PeerAddress(host: "127.0.0.1", port: liar.port)].compactMap { $0 })
+        } })
+        let job = try await magnetJob(leecher, fixture.infoHashHex, trackers: ["http://127.0.0.1:9/a"])
+        let log = EventLog(leecher.client.start(job, resume: false))
+        func advance(until condition: () async -> Bool) async {
+            await eventually {
+                await clock.advance(by: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(5))
+                return await condition()
+            }
+        }
+        await advance { !liar.requests.isEmpty }
+        await eventually { await leecher.client.session(job.id)?.strikeCounts == [liar.port: 1] }
+        // It says nothing more, is left for its silence, and is called again.
+        await eventually {
+            await clock.advance(by: .seconds(5))
+            try? await Task.sleep(for: .milliseconds(5))
+            return liar.handshakes.count >= 2
+        }
+        var steps = 0
+        await advance {
+            steps += 1
+            return steps >= 40
+        }
+        #expect(liar.requests == [0], "A liar is not asked twice")
+        #expect(await leecher.client.session(job.id)?.strikeCounts == [liar.port: 1])
+        #expect(log.lastState == nil)
+        await leecher.client.shutDown()
+    }
+
     @Test func T13_metadataIsFoundAmongLiars() async throws {
         let metadata = Metadata(pieces: 4_000)  // 5 pieces of metadata.
         var peers: [ScriptedMetadataPeer] = []

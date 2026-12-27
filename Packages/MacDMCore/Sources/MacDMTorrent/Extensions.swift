@@ -165,6 +165,9 @@ final class ExtensionHost {
     /// The peer lied. Three strikes ban it.
     func strike(_ peer: SourceID) { session.assumeIsolated { $0.strike(peer) } }
 
+    /// What a strike against the peer is counted under: the same after it has connected again.
+    func banKey(of peer: SourceID) -> PeerAddress? { session.assumeIsolated { $0.peers[peer]?.identity.address.banKey } }
+
     /// Connected peers with the addresses others can reach them at.
     var connectedPeers: [(id: SourceID, address: PeerAddress?, isSeed: Bool, isOutgoing: Bool)] {
         session.assumeIsolated { $0.peers.values.filter(\.isReady).map { ($0.id, $0.listenAddress, $0.wantsNothing, !$0.isIncoming) } }

@@ -75,6 +75,9 @@ final class MetadataExchange: MetadataFetching {
     private var single: [SourceID: Assembly] = [:]
     /// Took part in the failure.
     private var suspects: Set<SourceID> = []
+    /// Caught lying, under what a ban would apply to: a new connection does not clear it.
+    private var liars: Set<PeerAddress> = []
+    private static let maximumLiars = 2_000
     private var now = Duration.zero
 
     static func pieceCount(_ size: Int) -> Int { (size + pieceSize - 1) / pieceSize }
@@ -98,6 +101,7 @@ final class MetadataExchange: MetadataFetching {
         let size = handshake.fields["metadata_size"]?.integerValue.flatMap { (1...Self.maximumSize).contains($0) ? Int($0) : nil }
         if let old = sources[peer]?.size, old != size { leave(peer) }
         sources[peer, default: Source()].size = size
+        if let key = host.banKey(of: peer), liars.contains(key) { sources[peer]?.isLiar = true }
         fetch(host)
     }
 
@@ -277,6 +281,7 @@ final class MetadataExchange: MetadataFetching {
         startSingly()
         if assembly.suppliers.count == 1, let liar = assembly.suppliers.first {
             sources[liar]?.isLiar = true
+            if liars.count < Self.maximumLiars, let key = host.banKey(of: liar) { liars.insert(key) }
         } else {
             suspects = assembly.suppliers
         }
