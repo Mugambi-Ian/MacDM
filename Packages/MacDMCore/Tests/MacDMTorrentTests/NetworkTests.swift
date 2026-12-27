@@ -540,13 +540,14 @@ private func footprint() -> Int64 {
     }
 
     /// Run by hand: MACDM_TORRENT_BENCH=<MiB> swift test -c release --filter throughput
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["MACDM_TORRENT_BENCH"] != nil)) func throughput() async throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MACDM_TORRENT_BENCH"] != nil), arguments: [TorrentEncryption.off, .require])
+    func throughput(encryption: TorrentEncryption) async throws {
         let size = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT_BENCH"] ?? "") ?? 256
         let fixture = TorrentFixture.single("bench.bin", size: size * mebibyte, pieceLength: 1 << 20, trackers: nowhere)
-        let seeder = try TestClient()
+        let seeder = try TestClient { $0.torrentEncryption = encryption }
         try await seeder.seed(fixture)
         let port = try #require(seeder.client.portStatus.listening)
-        let leecher = try TestClient { _ in } environment: { $0.tracker = FakeTracker.peers { [port] } }
+        let leecher = try TestClient { $0.torrentEncryption = encryption } environment: { $0.tracker = FakeTracker.peers { [port] } }
         let job = try await leecher.job(fixture)
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
@@ -556,7 +557,7 @@ private func footprint() -> Int64 {
         let seconds = (ContinuousClock.now - start).seconds
         getrusage(RUSAGE_SELF, &usage)
         let processor = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6 - before
-        print("BENCH \(size) MiB in \(seconds) s: \(Double(size) / seconds) MiB/s, \(processor) s of processor time, both ends")
+        print("BENCH \(encryption): \(size) MiB in \(seconds) s: \(Double(size) / seconds) MiB/s, \(processor) s of processor time, both ends")
         await leecher.client.shutDown()
         await seeder.client.shutDown()
     }

@@ -612,6 +612,15 @@ actor TorrentSession: QueueActor {
         for address in known.keys where known[address]?.connection == nil { known[address]?.nextAttempt = .zero }
     }
 
+    /// Trackers and other sources hear of the new one.
+    func announcedPortChanged() {
+        guard isNetworking else { return }
+        schedule.portChanged(now)
+        for source in activeSources { source.stop(infoHash) }
+        activeSources = []
+        startPeerSources()
+    }
+
     /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds.
     private func sayGoodbye() async {
         let farewells = schedule.stop().map { $0.map { ($0.address, announceRequest($0.event)) } }

@@ -375,6 +375,7 @@ private func feed(_ handshake: inout EncryptionHandshake, _ data: Data, _ random
         let bridge = try await EncryptionReference.bridge("wrap", to: port, torrent: fixture.infoHash,
                                                           ["--methods", String(methods)] + (padding.map { ["--pad", String($0)] } ?? []))
         try await download(fixture, .off, from: bridge.port)
+        await eventually { !bridge.handshakes.isEmpty }
         let handshake = try #require(bridge.handshakes.first)
         #expect(handshake.ok && handshake.select == 2 && bridge.handshakes.count == 1)
         await seeder.client.shutDown()
@@ -386,6 +387,7 @@ private func feed(_ handshake: inout EncryptionHandshake, _ data: Data, _ random
         let (seeder, _, port) = try await seeder(fixture, .off)
         let bridge = try await EncryptionReference.bridge("unwrap", to: port, torrent: fixture.infoHash, padding.map { ["--pad", String($0)] } ?? [])
         try await download(fixture, .require, from: bridge.port)
+        await eventually { !bridge.handshakes.isEmpty }
         let handshake = try #require(bridge.handshakes.first)
         #expect(handshake.ok && handshake.provide == 2 && handshake.select == 2 && bridge.handshakes.count == 1)
         // The handshake of the peer protocol travels as the initial payload.
@@ -400,12 +402,14 @@ private func feed(_ handshake: inout EncryptionHandshake, _ data: Data, _ random
         let (plain, _, plainPort) = try await seeder(fixture, .off)
         let acceptor = try await EncryptionReference.bridge("unwrap", to: plainPort, torrent: fixture.infoHash, ["--methods", "1"])
         try await download(fixture, .prefer, from: acceptor.port)
+        await eventually { !acceptor.handshakes.isEmpty }
         #expect(acceptor.handshakes.map(\.select) == [1] && acceptor.handshakes.first?.provide == 3)
         await plain.client.shutDown()
 
         let (prefers, _, port) = try await seeder(fixture, .prefer)
         let caller = try await EncryptionReference.bridge("wrap", to: port, torrent: fixture.infoHash, ["--methods", "1"])
         try await download(fixture, .off, from: caller.port)
+        await eventually { !caller.handshakes.isEmpty }
         #expect(caller.handshakes.map(\.select) == [1])
         await prefers.client.shutDown()
 
@@ -415,6 +419,7 @@ private func feed(_ handshake: inout EncryptionHandshake, _ data: Data, _ random
         let peer = ScriptedPeer.connect(toPort: refused.port)
         try await peer.send(ScriptedPeer.handshake(infoHash: fixture.infoHash, peerID: "-XX0001-hostilehosti"))
         #expect(await peer.waitForClose(within: .seconds(10)))
+        await eventually { !refused.handshakes.isEmpty }
         #expect(refused.handshakes.map(\.ok) == [false] && insists.client.connectionCount == 0)
         await insists.client.shutDown()
     }
