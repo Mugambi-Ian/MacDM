@@ -22,6 +22,7 @@ Options (any combination)
   noetag=1, nolastmodified=1   leave the header out
   badrange=1           Content-Range starts one byte too high
   full200=1            answer a range request with 200 and the whole body
+  after=N              badrange and full200 start after N requests for this name
   redirect=signed      302 to a tokenised URL that turns into 403 after ttl=SECONDS (default 5)
   corrupt=1            different bytes, same size
   disposition=V        Content-Disposition
@@ -324,8 +325,9 @@ class Handler(BaseHTTPRequestHandler):
         elif modified and self.headers.get("If-Modified-Since") == modified:
             return self.plain(304, headers=headers[1:])
 
+        misbehaves = count > int(options.get("after", 0))
         ranged = not (on("norange") or on("chunked"))
-        wanted = parse_range(self.headers.get("Range"), resource.size) if ranged and not on("full200") else None
+        wanted = parse_range(self.headers.get("Range"), resource.size) if ranged and not (on("full200") and misbehaves) else None
         if_range = self.headers.get("If-Range")
         if wanted and if_range and (if_range.startswith("W/") or if_range not in (etag, modified)):
             wanted = None
@@ -336,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             headers.append(("Accept-Ranges", "bytes"))
         first, last = wanted or (0, resource.size - 1)
         if wanted:
-            shown = first + 1 if on("badrange") else first
+            shown = first + 1 if on("badrange") and misbehaves else first
             headers.append(("Content-Range", "bytes %d-%d/%d" % (shown, last, resource.size)))
         length = last - first + 1
         if on("chunked"):

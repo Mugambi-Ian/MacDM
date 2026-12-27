@@ -1,0 +1,196 @@
+import Foundation
+import MacDMModels
+
+/// Why a job stopped.
+enum Ending: Sendable, Equatable {
+    case finished
+    /// The owner or the queue asked.
+    case paused
+    /// The engine decided (spec/01 section 8.1, "pausing").
+    case pausing(PauseReason)
+    case failed(EngineError)
+    case cancelled(deletePartFile: Bool)
+}
+
+/// One URL of a running job.
+struct SourceRuntime: Sendable {
+    enum Phase: Sendable, Equatable {
+        /// Being probed or compared with the primary.
+        case checking
+        case ready
+        case dead(reason: String)
+    }
+
+    let index: Int
+    let role: SourceRole
+    var original: URL
+    var final: URL?
+    var validators = Validators()
+    var phase = Phase.checking
+
+    /// No requests before this.
+    var restingUntil: Duration = .zero
+    /// After a rest: one connection until it delivers.
+    var isOnProbation = false
+    var consecutiveErrors = 0
+    var violations = 0
+    /// Set while the primary has a fatal error but mirrors carry on: it is tried again now and then.
+    var fatalError: EngineError?
+
+    var isResolving = false
+    var lastResolve: Duration?
+    /// Has delivered data since the last re-resolve.
+    var hasDelivered = false
+
+    var bytes: Int64 = 0
+    var sampledBytes: Int64 = 0
+    var meter = SpeedMeter()
+
+    var url: URL { final ?? original }
+    var host: String { url.hostKey }
+
+    func isUsable(_ now: Duration) -> Bool { phase == .ready && !isResolving && now >= restingUntil }
+
+    func state(_ now: Duration) -> SourceState {
+        switch phase {
+        case .checking: .unknown
+        case .ready: now < restingUntil || isOnProbation ? .quarantined : .ok
+        case .dead(let reason): .dead(reason: reason)
+        }
+    }
+
+    var resume: SourceResume {
+        var isDead = false
+        if case .dead = phase { isDead = true }
+        return SourceResume(originalURL: original, finalURL: final, etag: validators.etag, lastModified: validators.lastModified, isDead: isDead)
+    }
+}
+
+struct ConnectionRecord: Sendable {
+    enum Phase: Sendable { case idle, fetching, backingOff }
+
+    let connection: Connection
+    var task: Task<Void, Never>?
+    var source: Int
+    let openedAt: Duration
+    var requestedAt: Duration = .zero
+    var phase = Phase.idle
+    /// Position in the back-off sequence.
+    var failures = 0
+    var bytesSinceFailure: Int64 = 0
+    /// To be closed because there are more connections than wanted.
+    var isSurplus = false
+}
+
+/// Everything about a running job that more than one thread touches. Protected by the job lock.
+struct JobState: Sendable {
+    var ending: Ending?
+    var resumeOnStop: ResumeState?
+
+    // Set once by `prepare`.
+    var part: PartFile?
+    var map = SegmentMap(segments: [], total: 0)
+    var isRanged = false
+    var isAdoptedFrom: AdoptionOrigin?
+    var contentType: String?
+    /// The source the others are compared with: the primary, unless it was dead from the start.
+    var reference = 0
+    var isRunning = false
+
+    var requests: RequestFactory
+    var sources: [SourceRuntime] = []
+    var hosts: [String: HostLimit] = [:]
+    var connections: [SegmentMap.ConnectionID: ConnectionRecord] = [:]
+    var nextConnection = 0
+    var controller: AdaptiveController
+    var policy: ConnectionPolicy
+    /// Re-resolves and mirror checks in progress.
+    var helpers: [Int: Task<Void, Never>] = [:]
+    var nextHelper = 0
+    var pendingMirrors = 0
+    var brokenStreams = 0
+
+    var meter = SpeedMeter()
+    var startedAt: Duration = .zero
+    var written: Int64 = 0
+    var sampledWritten: Int64 = 0
+    var lastSample: Duration = .zero
+    var lastCheckpoint: Duration = .zero
+    var limiterWaited = false
+    var limiterActive = false
+    var lastActivity: Duration = .zero
+    var offlineSince: Duration?
+
+    /// The newest state known to be on the disk.
+    var durable: ResumeState?
+    var savedAtWritten: Int64 = -1
+    var isCheckpointing = false
+    /// `fsync` failed: what was written since `durable` may be lost, so no newer state may be saved.
+    var isDurabilityLost = false
+
+    var total: Int64? { map.total }
+    var aggregateSpeed: Double { meter.bytesPerSecond }
+
+    /// Section 5: 4 MiB, or 1 MiB on slow links.
+    var minSplit: Int64 {
+        let speed = aggregateSpeed
+        return speed > 0 && speed < 1_048_576 ? 1_048_576 : 4 * 1_048_576
+    }
+
+    /// The sum of what the usable hosts allow.
+    func hostCeiling(_ now: Duration) -> Int {
+        let usable = Set(sources.filter { $0.isUsable(now) }.map(\.host))
+        let sum = usable.reduce(0) { $0 + (hosts[$1]?.ceiling(at: now) ?? ConnectionPolicy.maximumConnections) }
+        return min(sum, ConnectionPolicy.maximumConnections)
+    }
+
+    func openConnections(source: Int) -> Int { connections.values.count { $0.source == source } }
+    func openConnections(host: String) -> Int { connections.values.count { sources[$0.source].host == host } }
+
+    /// Section 11 step 3. `current` is the source of a connection that already exists.
+    func chooseSource(for current: Int?, _ now: Duration) -> Int? {
+        func has(roomOn source: SourceRuntime) -> Bool {
+            guard source.isUsable(now), now >= (hosts[source.host]?.notBefore ?? .zero) else { return false }
+            if source.index == current { return true }
+            if source.isOnProbation, openConnections(source: source.index) > 0 { return false }
+            return openConnections(host: source.host) < (hosts[source.host]?.ceiling(at: now) ?? .max)
+        }
+        let candidates = sources.filter { has(roomOn: $0) }
+        guard !candidates.isEmpty else { return nil }
+        let counts = Dictionary(uniqueKeysWithValues: candidates.map { ($0.index, openConnections(source: $0.index)) })
+        if let current, let mine = counts[current] {
+            // Stay, unless another source would otherwise never be tried.
+            guard mine > 1, let unused = counts.filter({ $0.value == 0 }).keys.min() else { return current }
+            return unused
+        }
+        if let unused = candidates.first(where: { counts[$0.index] == 0 }) { return unused.index }
+        if candidates.contains(where: { $0.meter.bytesPerSecond == 0 }) {
+            return candidates.min { counts[$0.index, default: 0] < counts[$1.index, default: 0] }?.index
+        }
+        func speed(_ source: SourceRuntime) -> Double { source.meter.bytesPerSecond / Double(max(1, counts[source.index, default: 1])) }
+        return candidates.max { speed($0) < speed($1) }?.index
+    }
+
+    /// Sources that may still deliver something.
+    var hasLivingSource: Bool {
+        sources.contains { source in
+            if case .dead = source.phase { return false }
+            return source.fatalError == nil
+        }
+    }
+
+    func hasAlternative(to index: Int) -> Bool {
+        sources.contains { $0.index != index && $0.phase == .ready && $0.fatalError == nil }
+    }
+
+    func resumeState(jobID: Job.ID) -> ResumeState? {
+        guard let part else { return resumeOnStop }
+        var segments = map.snapshot
+        // Without ranges nothing can be continued, so the state never claims that it can.
+        if !isRanged, !map.isComplete { segments = segments.map { Segment(start: $0.start, end: $0.end) } }
+        let validators = sources.indices.contains(reference) ? sources[reference].validators : Validators()
+        return ResumeState(jobID: jobID, partPath: part.path, total: map.total, etag: validators.etag,
+                           lastModified: validators.lastModified, segments: segments, sources: sources.map(\.resume),
+                           adoptedFrom: isAdoptedFrom)
+    }
+}
