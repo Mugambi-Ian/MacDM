@@ -34,7 +34,9 @@ extension TorrentSession {
         defer { if isLate { nextCommand() } }
         guard phase == .seeding, let content, content.isFinished, relocation == nil, !isStopping else { throw .notAvailable }
         relocation = Relocation(cancel: cancel)
+        services.files.moveBegins(infoHash)
         defer {
+            services.files.moveEnds(infoHash)
             for waiter in relocation?.waiters ?? [] { waiter.resume() }
             relocation = nil
         }
@@ -49,37 +51,53 @@ extension TorrentSession {
             progress(fraction)
             self?.post { $0.relocation?.fraction = fraction }
         }
+        let before = (move: pendingMove, former: formerPlace)
         pendingMove = TorrentResume.Move(from: source.rootPath, to: target.rootPath)
         do throws(StorageError) {
             try await recordNow()
-            if try await mover.isOnOneVolume() {
-                try await storage.relocate(mover)
-            } else {
-                try await mover.transfer()
+            let isRenamed = try await mover.isOnOneVolume() ? try await storage.relocate(mover) : false
+            if !isRenamed {
+                try await mover.copy()
+                repeat {
+                    pendingMove?.copied = mover.copied
+                    try await recordNow()
+                } while try await !mover.publish()
                 try await adopt(target, storage, mover)
             }
         } catch {
-            pendingMove = nil
-            await saveQuietly()
+            // In this order, see `discard`. If nothing can be recorded, the next launch deletes the copy.
+            pendingMove?.copied = nil
+            let isKnown = (try? await recordNow()) != nil
+            if isKnown { await mover.discard() }
+            pendingMove = before.move
+            if (try? await recordNow()) != nil, !isKnown { await mover.discard() }
             throw error.filesError(directory)
         }
         // From here on the new place counts, once it is recorded.
         self.content?.path = target.rootPath
-        pendingMove = nil
+        formerPlace = source.rootPath
+        if !mover.isCopy { pendingMove = nil }
         do throws(StorageError) {
-            try mover.willRecord()
-            try await recordNow()
+            try await mover.willRecord()
+            try await recordNow(needsCheck: mover.hasNews)
         } catch {
             do throws(StorageError) { try await storage.undo(mover) } catch {
                 // They stay where they are now, which this session knows, and the next record will say.
                 return state()
             }
             self.content?.path = source.rootPath
+            (pendingMove, formerPlace) = before
             await saveQuietly()
             throw error.filesError(directory)
         }
-        // What cannot be deleted is only a second copy.
-        if await !mover.deleteSource() { emit(.warning(.media("Some of the old files could not be deleted from \u{201C}\(source.directory)\u{201D}."))) }
+        // What cannot be deleted is only a second copy. It is tried again when MacDM is opened next.
+        let isGone = await mover.deleteSource()
+        if mover.isCopy {
+            pendingMove = isGone ? nil : TorrentResume.Move(from: source.rootPath, to: target.rootPath, copied: mover.copied)
+            await saveQuietly(needsCheck: mover.hasNews)
+        }
+        if mover.hasNews { post { $0.requestCheck() } }
+        if !isGone { emit(.warning(.media("Some of the old files could not be deleted from \u{201C}\(source.directory)\u{201D}."))) }
         emit(.metadata(state()))
         return state()
     }
@@ -91,11 +109,11 @@ extension TorrentSession {
         }
     }
 
-    private func saveQuietly() async { try? await recordNow() }
+    private func saveQuietly(needsCheck: Bool = false) async { try? await recordNow(needsCheck: needsCheck) }
 
     /// Unlike `save`, this fails when the record cannot be written.
-    private func recordNow() async throws(StorageError) {
-        guard let record = record(), let content else { throw StorageError(code: ECANCELED, path: "") }
+    private func recordNow(needsCheck: Bool = false) async throws(StorageError) {
+        guard let record = record(needsCheck: needsCheck), let content else { throw StorageError(code: ECANCELED, path: "") }
         try await content.storage.commit(record, for: infoHash, in: services.files)
     }
 

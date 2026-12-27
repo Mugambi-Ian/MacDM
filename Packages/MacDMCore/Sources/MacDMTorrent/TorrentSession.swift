@@ -165,6 +165,8 @@ actor TorrentSession: QueueActor {
     var relocation: Relocation?
     /// Kept in every record until the move is over.
     var pendingMove: TorrentResume.Move?
+    /// See `TorrentResume.formerPlace`.
+    var formerPlace: String?
     /// Renames that are being made, by position in the list of files.
     var formerPaths: [Int: [String]] = [:]
     private var hasEnded = false
@@ -409,11 +411,13 @@ actor TorrentSession: QueueActor {
         let moveFault = services.moveFault
         let files = services.files
         let hash = infoHash
-        let resume = trustsResume ? await Self.offQueue { files.loadResume(hash)?.settled(metainfo, moveFault) } : nil
+        let resume = trustsResume ? await Self.offQueue { files.settledResume(hash, metainfo, moveFault) } : nil
         if let resume {
             uploaded = max(uploaded, resume.uploaded)
             downloaded = max(downloaded, resume.downloaded)
             seededSeconds = max(0, resume.seededSeconds)
+            pendingMove = resume.move
+            formerPlace = resume.formerPlace
             addPeers(resume.peers.prefix(TorrentResume.maximumPeers).compactMap { PeerAddress($0) }, .resume)
         }
         if !hasEditedTrackers { schedule.merge(metainfo.trackers, now: now) }
@@ -433,7 +437,7 @@ actor TorrentSession: QueueActor {
         if isInPlace {
             guard var final = unannounced ?? job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
             // They were moved, and the app stopped before the job knew.
-            if let path = resume?.path, resume?.isComplete == true, path != final, !Self.exists(final), Self.exists(path) { final = path }
+            if let resume { final = resume.place(insteadOf: final) }
             let url = URL(filePath: final, directoryHint: .notDirectory)
             directory = url.deletingLastPathComponent().path(percentEncoded: false)
             root = url.lastPathComponent
@@ -1409,7 +1413,7 @@ actor TorrentSession: QueueActor {
             infoHash: infoHash.hex, jobID: job.id, pieces: content.picker.verified.data, needsCheck: needsCheck, path: content.path,
             isComplete: content.isFinished, files: content.files.enumerated().map { TorrentResume.File(wanted: $1.wanted, priority: $1.priority, path: $1.path, formerPath: formerPaths[$0]) },
             uploaded: uploaded, downloaded: downloaded, seededSeconds: seededSeconds,
-            peers: addresses.prefix(TorrentResume.maximumPeers).map(\.description), move: pendingMove)
+            peers: addresses.prefix(TorrentResume.maximumPeers).map(\.description), move: pendingMove, formerPlace: formerPlace)
     }
 
     // MARK: Ending

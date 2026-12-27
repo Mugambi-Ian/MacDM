@@ -193,10 +193,12 @@ actor TorrentStorage: QueueActor {
 
     /// One rename of the whole torrent. Nothing is read or written here meanwhile, and files that are
     /// open stay open.
-    func relocate(_ mover: TorrentMover) throws(StorageError) {
+    /// False when a rename is not enough.
+    func relocate(_ mover: TorrentMover) throws(StorageError) -> Bool {
         for (index, file) in files where file.isDirty { try sync(file, index) }
-        try mover.transferNow()
+        guard try mover.renameNow() else { return false }
         try adopt(mover.target)
+        return true
     }
 
     func undo(_ mover: TorrentMover) throws(StorageError) {
@@ -270,8 +272,7 @@ actor TorrentStorage: QueueActor {
         }
         switch information.st_mode & S_IFMT {
         case S_IFREG:
-            let time = information.st_mtimespec
-            return .init(size: Int64(information.st_size), modified: Int64(time.tv_sec) &* 1_000_000_000 &+ Int64(time.tv_nsec))
+            return .init(information)
         case S_IFLNK: throw StorageError(code: ELOOP, path: path)
         default: throw StorageError(code: EFTYPE, path: path)
         }

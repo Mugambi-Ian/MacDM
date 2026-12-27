@@ -77,6 +77,20 @@ struct FileLayout: Sendable, Equatable {
         return names.flatMap { [[root] + $0, Self.suffixed([root] + $0)] } + [[root, Self.padDirectory, String(file)]]
     }
 
+    /// For files that nobody has open: those that have the suffix on disk have it here.
+    var asFound: FileLayout {
+        var layout = self
+        func exists(_ path: [String]) -> Bool {
+            var information = stat()
+            return lstat((directory as NSString).appendingPathComponent(path.joined(separator: "/")), &information) == 0
+        }
+        for index in suffixable where locations[index] == .payload {
+            let path = [root] + paths[index]
+            if !exists(path), exists(Self.suffixed(path)) { layout.suffixed.insert(index) }
+        }
+        return layout
+    }
+
     /// Files that may carry the suffix: another file of the torrent must not have that very name.
     var suffixable: Set<Int> {
         guard !isSingleFile else { return [] }

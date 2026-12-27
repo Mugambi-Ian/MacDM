@@ -113,6 +113,197 @@ private final class Death: Sendable {
         #expect(list().all.isEmpty && notes.withLock { $0.count } == 3)
     }
 
+    // MARK: Moving to another volume
+
+    /// The owner changes a file after it was copied and before it is deleted.
+    @Test(arguments: [TorrentMover.Step.verify(file: 0), .publish, .delete(file: 0)], [true, false])
+    func aChangeDuringAMoveIsNotLost(_ step: TorrentMover.Step, isActive: Bool) async throws {
+        let volume = try await TestVolume()
+        let faults = Faults()
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers }; $0.moveFault = faults.check }
+        let (job, log) = try await client.seed(album)
+        if !isActive { await client.client.pause(job.id) }
+        let old = try #require(job.finalPath)
+        let isDone = Atomic(false)
+        faults.onStep {
+            guard $0 == step, !isDone.exchange(true, ordering: .relaxed), let file = try? FileHandle(forUpdating: URL(filePath: old + "/one.bin")) else { return }
+            try? file.write(contentsOf: Data("changed".utf8))
+            try? file.close()
+        }
+        let new = try #require(try await client.client.moveFiles(job, to: volume.path, name: nil) { _ in }.path)
+        #expect(contents(new)["one.bin"]?.prefix(7) == Data("changed".utf8))
+        #expect(contents(new).count == 2 && !exists(old))
+        // What is no longer the torrent is not offered to anybody.
+        if isActive {
+            await eventually { log.isOver }
+            #expect(log.lastState?.seeding == .stopped(.damaged))
+        } else {
+            var job = job
+            job.finalPath = new
+            let log = EventLog(client.client.start(job, resume: true))
+            await eventually { log.isOver }
+            #expect(log.lastState?.seeding == .stopped(.damaged))
+        }
+        await client.client.shutDown()
+        await volume.detach()
+    }
+
+    static let steps: [TorrentMover.Step] = [.open, .create, .copy(file: 0), .copy(file: 1), .sync(file: 1), .verify(file: 1), .publish, .record, .delete(file: 0), .unlink(file: 1)]
+
+    /// Killed at any step of a move to another volume: there is one copy afterwards, and it is found.
+    @Test(arguments: [true, false]) func aCrashDuringAMoveLeavesOneCopy(isActive: Bool) async throws {
+        let volume = try await TestVolume()
+        for step in Self.steps {
+            let death = Death(step)
+            let first = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers }; $0.moveFault = death.check }
+            let (job, _) = try await first.seed(album)
+            if !isActive { await first.client.pause(job.id) }
+            let old = try #require(job.finalPath), new = volume.path + "/album"
+            // Something of the owner's keeps the old folder.
+            try Data("note".utf8).write(to: URL(filePath: old + "/note.txt"))
+            let move = Task { try? await first.client.moveFiles(job, to: volume.path, name: nil) { _ in } }
+            for await _ in death.reached { break }
+
+            let second = try TestClient(folder: first.folder) { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+            let log = EventLog(second.client.start(job, resume: true))
+            await eventually { await second.client.torrentSnapshot(job.id)?.phase == .seeding }
+            let copies = [old, new].filter { path in contents(path).count { $0.key.hasSuffix(".bin") } == 2 }
+            #expect(copies.count == 1 && log.lastState?.path == copies.first, "\(step) \(copies)")
+            #expect(copies.first.map { album.matches(URL(filePath: $0)) } == true, "\(step)")
+            #expect(!contents(volume.path).keys.contains { $0.hasPrefix("album" + TorrentMover.temporarySuffix) }, "\(step)")
+            #expect(contents(old)["note.txt"] != nil)
+            await second.client.shutDown()
+            death.letGo()
+            _ = await move.value
+            await first.client.shutDown()
+            for name in try FileManager.default.contentsOfDirectory(atPath: volume.path) where name.hasPrefix("album") { try FileManager.default.removeItem(atPath: volume.path + "/" + name) }
+        }
+        await volume.detach()
+    }
+
+    /// Killed before anything is started again: the copy at the new place counts once it has its name. A file
+    /// that the owner has changed since stays where it is.
+    @Test func whatACrashLeavesIsSettledAtLaunch() async throws {
+        let volume = try await TestVolume()
+        for (step, isMoved, isChanged) in [(TorrentMover.Step.publish, false, false), (.record, true, false), (.unlink(file: 1), true, false), (.unlink(file: 0), true, true)] {
+            let death = Death(step)
+            let first = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers }; $0.moveFault = death.check }
+            let (job, _) = try await first.seed(album)
+            await first.client.pause(job.id)
+            let old = try #require(job.finalPath), new = volume.path + "/album"
+            let move = Task { try? await first.client.moveFiles(job, to: volume.path, name: nil) { _ in } }
+            for await _ in death.reached { break }
+            if isChanged { try Data("mine".utf8).write(to: URL(filePath: old + "/one.bin")) }
+
+            let second = try TestClient(folder: first.folder)
+            #expect(await second.client.settleMoves([job]) == (isMoved ? [job.id: new] : [:]), "\(step)")
+            #expect(album.matches(URL(filePath: isMoved ? new : old)), "\(step)")
+            #expect(contents(isMoved ? old : volume.path + "/album.macdmmove") == (isChanged ? ["one.bin": Data("mine".utf8)] : [:]), "\(step)")
+            #expect(TorrentFiles(paths: first.folder.paths).loadResume(hash)?.move == nil)
+            // Once the job knows, there is nothing more to say.
+            var told = job
+            if isMoved { told.finalPath = new }
+            #expect(await second.client.settleMoves([told]).isEmpty)
+            await second.client.shutDown()
+            death.letGo()
+            _ = await move.value
+            await first.client.shutDown()
+            for name in try FileManager.default.contentsOfDirectory(atPath: volume.path) where name.hasPrefix("album") { try FileManager.default.removeItem(atPath: volume.path + "/" + name) }
+        }
+        await volume.detach()
+    }
+
+    /// Changed at both places: neither is lost.
+    @Test func filesChangedAtBothPlacesStay() async throws {
+        let volume = try await TestVolume()
+        let faults = Faults()
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers }; $0.moveFault = faults.check }
+        let (job, _) = try await client.seed(album)
+        await client.client.pause(job.id)
+        let old = try #require(job.finalPath), new = volume.path + "/album"
+        faults.onStep {
+            guard $0 == .delete(file: 0) else { return }
+            for (place, text) in [(old, "here"), (new, "there")] { try? Data(text.utf8).write(to: URL(filePath: place + "/one.bin")) }
+        }
+        #expect(try await client.client.moveFiles(job, to: volume.path, name: nil) { _ in }.path == new)
+        #expect(contents(old) == ["one.bin": Data("here".utf8)] && contents(new)["one.bin"] == Data("there".utf8))
+        await client.client.shutDown()
+        await volume.detach()
+    }
+
+    /// Somebody else's folder took the name during the copy, and MacDM was killed after the copy was
+    /// thrown away. That folder is not the copy, though its files have the same sizes.
+    @Test(arguments: [true, false]) func aFolderOfSomebodyElseIsNotTakenForTheCopy(isActive: Bool) async throws {
+        let volume = try await TestVolume()
+        let new = volume.path + "/album", death = Death(.discarded)
+        let first = try TestClient { _ in } environment: {
+            $0.tracker = FakeTracker { _, _ in noPeers }
+            $0.moveFault = { (step) throws(StorageError) in
+                if step == .publish {
+                    try? FileManager.default.createDirectory(atPath: new + "/disc", withIntermediateDirectories: true)
+                    for (name, size) in [("one.bin", 300_001), ("disc/two.bin", 200_003)] { try? Data(count: size).write(to: URL(filePath: new + "/" + name)) }
+                }
+                try death.check(step)
+            }
+        }
+        let (job, _) = try await first.seed(album)
+        if !isActive { await first.client.pause(job.id) }
+        let old = try #require(job.finalPath)
+        let move = Task { try? await first.client.moveFiles(job, to: volume.path, name: nil) { _ in } }
+        for await _ in death.reached { break }
+
+        let second = try TestClient(folder: first.folder)
+        #expect(await second.client.settleMoves([job]).isEmpty)
+        #expect(album.matches(URL(filePath: old)) && contents(new).values.allSatisfy { $0.allSatisfy { $0 == 0 } })
+        await second.client.shutDown()
+        death.letGo()
+        _ = await move.value
+        await first.client.shutDown()
+        await volume.detach()
+    }
+
+    /// The files are asked for while they are being moved: that is no crash.
+    @Test func aMoveIsNotDisturbedByQuestions() async throws {
+        let volume = try await TestVolume()
+        let faults = Faults(), reached = AsyncStream<Void>.makeStream(), gate = DispatchSemaphore(value: 0)
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers }; $0.moveFault = faults.check }
+        let (job, _) = try await client.seed(album)
+        await client.client.pause(job.id)
+        faults.onStep {
+            guard $0 == .publish else { return }
+            reached.continuation.yield()
+            gate.wait()
+        }
+        let move = Task { try await client.client.moveFiles(job, to: volume.path, name: nil) { _ in } }
+        for await _ in reached.stream { break }
+        #expect(await client.client.filesOnDisk(job).count == 1)
+        #expect(await client.client.settleMoves([job]).isEmpty)
+        gate.signal()
+        #expect(try await move.value.path == volume.path + "/album" && album.matches(URL(filePath: volume.path + "/album")))
+        await client.client.shutDown()
+        await volume.detach()
+    }
+
+    /// Unfinished files called `.part` stayed behind.
+    @Test func filesWithTheSuffixMoveToo() async throws {
+        let volume = try await TestVolume()
+        let big = TorrentFixture.multiple("big", [.init(["a.bin"], size: 6 * mebibyte, seed: 1), .init(["b.bin"], size: 1, seed: 2)], pieceLength: 65_536, trackers: nowhere)
+        let seeder = try TestClient()
+        try await seeder.seed(big)
+        let port = try #require(seeder.client.portStatus.listening)
+        let client = try TestClient { $0.torrentPartSuffix = true } environment: { $0.tracker = FakeTracker.peers { [port] } }
+        let job = try await client.job(big) { $0.speedLimit = 1 << 20 }
+        let log = EventLog(client.client.start(job, resume: false))
+        await eventually { (log.progress.last?.received ?? 0) > mebibyte }
+        await client.client.pause(job.id)
+        let state = try await client.client.moveFiles(job, to: volume.path, name: nil) { _ in }
+        #expect(try exists(#require(state.path) + "/a.bin.part"))
+        #expect(!exists(client.downloads.path(percentEncoded: false) + "/big.macdmpart"))
+        await client.client.shutDown()
+        await seeder.client.shutDown()
+        await volume.detach()
+    }
+
     // MARK: IPv4 in IPv6
 
     @Test func mappedNetworksBlockTheirIPv4Addresses() throws {
