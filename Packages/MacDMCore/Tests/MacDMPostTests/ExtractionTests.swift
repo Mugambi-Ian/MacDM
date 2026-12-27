@@ -446,6 +446,26 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
                          "com.example.tag", nil, 0, 0, 0) == 1)
     }
 
+    /// ditto gives back the access list that the archive carries. One that forbids attributes would
+    /// keep the quarantine mark off the file, and one that forbids deleting would outlive clean-up.
+    @Test func anAccessListInAMacZipDoesNotKeepTheQuarantineMarkOff() async throws {
+        let world = try ArchiveWorld()
+        try world.write("src/run.command", Data("#!/bin/sh\n".utf8))
+        let rule = "everyone deny writeextattr,writeattr,delete"
+        try await world.tool("/bin/chmod", ["+a", rule, "src/run.command"])
+        try await world.tool("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "src", "mac.zip"])
+        try await world.tool("/bin/chmod", ["-N", "src/run.command"])
+        let mark = Data("0083;00000000;MacDM;".utf8)
+        let job = try world.place(world.work.appending(path: "mac.zip"))
+        #expect(Quarantine.write(mark, to: world.downloads.appending(path: "mac.zip").path(percentEncoded: false)))
+
+        #expect(await Outcome(world.processor().run(job, partPath: "")).warnings.isEmpty)
+        let file = world.downloads.appending(path: "mac/run.command")
+        #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+        #expect(Quarantine.read(file) == mark)
+        try FileManager.default.removeItem(at: file)
+    }
+
     @Test(arguments: ["p.tar.gz", "p.tar.xz"])
     func compressedTarIsUnpackedAllTheWay(_ name: String) async throws {
         let world = try ArchiveWorld()
