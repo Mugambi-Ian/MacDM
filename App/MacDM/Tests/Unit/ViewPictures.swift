@@ -48,6 +48,7 @@ struct ViewPictures {
         minute(of: film, stage, at: 0.6, 6_300_000)
         try await details("details-torrentDownloading", film, stage)
         try await details("details-torrentSeeding", stage.job("Open Course Library"), stage)
+        try await details("details-notExtracted", stage.job("Photo Set.rar"), stage)
     }
 
     private func minute(of job: Job, _ stage: PictureStage, at fraction: Double, _ speed: Double) {
@@ -95,6 +96,24 @@ struct ViewPictures {
             try await Camera.take("inspector-\(tab.rawValue)", width: 760, height: .fixed(520)) {
                 InspectorContent(inspector: inspector, tab: .constant(tab))
             }
+        }
+        inspector.peerSelection = Set(inspector.peers.rows.prefix(1).map(\.id))
+        try await Camera.take("inspector-peersSelected", width: 760, height: .fixed(520)) {
+            InspectorContent(inspector: inspector, tab: .constant(.peers))
+        }
+        try await Camera.takeSheet("alert-banPeer", then: { inspector.askToBan(inspector.peerSelection) }) {
+            InspectorContent(inspector: inspector, tab: .constant(.peers))
+        }
+        inspector.peerBan = nil
+        inspector.trackerSelection = Set(inspector.trackers.rows.filter { $0.value.state == .refused }.map(\.id))
+        try await Camera.take("inspector-trackersNotAsked", width: 760, height: .fixed(520)) {
+            InspectorContent(inspector: inspector, tab: .constant(.trackers))
+        }
+        inspector.trackerSelection = []
+        for (name, address, port) in [("empty", "", ""), ("filled", "203.0.113.7", "6881"), ("invalid", "peer.example.com", "6881")] {
+            var entry = PeerEntry()
+            (entry.address, entry.port) = (address, port)
+            try await Camera.take("addPeer-\(name)", width: 400) { AddPeerSheet(inspector: inspector, entry: entry) }
         }
         inspector.fileSearch = "film"
         try await Camera.take("inspector-filesSearch", width: 760, height: .fixed(520)) {
@@ -181,6 +200,8 @@ struct ViewPictures {
             $0.bandwidthWindows = [BandwidthWindow(days: [.monday, .tuesday, .wednesday, .thursday, .friday],
                                                    start: TimeOfDay(hour: 9, minute: 0)!, end: TimeOfDay(hour: 17, minute: 0)!, limit: 2_000_000)]
             $0.torrentWatchFolder = "/Users/sample/Torrents"
+            $0.proxy = "socks5://proxy.example.com:1080"
+            $0.torrentUseProxy = true
             $0.torrentBlocklistEnabled = true
             $0.torrentBlocklistURL = "https://lists.example.com/ranges.gz"
             $0.captureBlockedSites = ["intranet.example.com"]
@@ -337,8 +358,9 @@ struct ViewPictures {
         try await Camera.takeSheet("alert-trash", then: { model.fileRemoval = Removal(ids: [done.id], affected: [done]) }) { window(model) }
         model.fileRemoval = nil
         try await Camera.takeSheet("alert-message", then: {
-            model.alertMessage = "The action for after all downloads could not be carried out."
+            model.alert = AppAlert(title: "The action after all downloads failed",
+                                   detail: "Your downloads are finished. Put your Mac to sleep or shut it down from the Apple menu.")
         }) { window(model) }
-        model.alertMessage = nil
+        model.alert = nil
     }
 }

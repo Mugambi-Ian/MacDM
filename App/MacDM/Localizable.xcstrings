@@ -17,6 +17,9 @@
     "%@ ago" : {
 
     },
+    "%@ bytes" : {
+
+    },
     "%@ complete in %lld segments" : {
       "localizations" : {
         "en" : {
@@ -26,6 +29,9 @@
           }
         }
       }
+    },
+    "%@ could not be banned" : {
+
     },
     "%@ downloaded" : {
 
@@ -134,7 +140,7 @@
     "%lld downloads are in progress." : {
 
     },
-    "%lld downloads could not be moved to the Trash. They are still in your list." : {
+    "%lld downloads could not be moved to the Trash" : {
 
     },
     "%lld Downloads Selected" : {
@@ -330,9 +336,6 @@
     "A limit for all downloads, hours for downloading, and pausing on hotspots and Low Data Mode networks are in Settings > Speed & Schedule. The limit for one download is in the Download menu." : {
 
     },
-    "A peer that sends wrong data three times is kept out of all torrents until MacDM quits." : {
-
-    },
     "A SHA-256 has 64 characters, 0 to 9 and a to f." : {
 
     },
@@ -360,6 +363,12 @@
     "Active torrents in all" : {
 
     },
+    "Add Peer" : {
+
+    },
+    "Add Peer…" : {
+
+    },
     "Add to the top of the queue" : {
 
     },
@@ -370,6 +379,9 @@
 
     },
     "Add “.part” to the names of unfinished files" : {
+
+    },
+    "Added by you" : {
 
     },
     "Adding Downloads" : {
@@ -391,6 +403,12 @@
 
     },
     "All Torrents; Seeding, Downloading and Paused torrents" : {
+
+    },
+    "Allow it in System Settings > Privacy & Security > Automation, under MacDM, then choose the action again." : {
+
+    },
+    "Announced" : {
 
     },
     "API key" : {
@@ -597,6 +615,24 @@
     "Availability" : {
 
     },
+    "Ban" : {
+
+    },
+    "Ban %@?" : {
+
+    },
+    "Ban %lld peers?" : {
+
+    },
+    "Ban Peer" : {
+
+    },
+    "Ban Peers" : {
+
+    },
+    "Banned addresses" : {
+
+    },
     "Banned Peers" : {
 
     },
@@ -669,10 +705,25 @@
     "Check every" : {
 
     },
+    "Check the disk, then try again." : {
+
+    },
+    "Check the extracted files." : {
+
+    },
+    "Check the link, then copy it again." : {
+
+    },
+    "Check the new link, then try again." : {
+
+    },
     "Check this feed now" : {
 
     },
     "Checked %@" : {
+
+    },
+    "Checking %@" : {
 
     },
     "Checking files…" : {
@@ -690,10 +741,25 @@
     "Choose" : {
 
     },
+    "Choose another folder, or change its permissions in Finder." : {
+
+    },
+    "Choose another folder." : {
+
+    },
+    "Choose another name or another folder." : {
+
+    },
+    "Choose another name." : {
+
+    },
     "Choose Files" : {
 
     },
     "Choose Files…" : {
+
+    },
+    "Choose the folder that holds them, or download them again." : {
 
     },
     "Choose Torrent File…" : {
@@ -748,6 +814,9 @@
 
     },
     "Completed On" : {
+
+    },
+    "Connect to a peer whose address you know" : {
 
     },
     "Connected (last seen %@)" : {
@@ -825,6 +894,9 @@
 
     },
     "Copy Info Hash" : {
+
+    },
+    "Copy it below, and paste it into the options page of the MacDM extension." : {
 
     },
     "Copy Link" : {
@@ -1058,6 +1130,9 @@
     "Enter a limit above 0." : {
 
     },
+    "Enter a port from 1 to 65535." : {
+
+    },
     "Enter a port from 1024 to 65535." : {
 
     },
@@ -1070,10 +1145,13 @@
     "Enter an address such as http://proxy.example.com:8080 or socks5://127.0.0.1:1080." : {
 
     },
+    "Enter an IP address, such as 203.0.113.7 or 2001:db8::7. Names are not looked up." : {
+
+    },
     "Enter at least one tracker address." : {
 
     },
-    "Errored" : {
+    "Enter it to extract the archive. MacDM hands the password to 7-Zip privately. If only unar is installed, other programs on this Mac can see it while unar runs." : {
 
     },
     "Every app can read it, and newer ones use version 2. The torrent file is a little larger." : {
@@ -1218,6 +1296,9 @@
     "Fraction Done" : {
 
     },
+    "Free some space, or choose another folder." : {
+
+    },
     "From" : {
 
     },
@@ -1302,6 +1383,9 @@
     "If this list is not empty, browsers capture only from these sites. Copied links from them are offered whatever their type." : {
 
     },
+    "If you trust it, remove it and add it again yourself." : {
+
+    },
     "Ignore" : {
 
     },
@@ -1384,10 +1468,28 @@
     "Integrity" : {
 
     },
+    "IP address" : {
+
+    },
+    "IP address:" : {
+
+    },
     "It connected here" : {
 
     },
+    "It is still in your list. Show it in Finder to delete it there." : {
+
+    },
+    "It may have been moved or deleted. Look for it in the Trash, or download it again." : {
+
+    },
     "It runs with your own rights. Only allow a command you understand." : {
+
+    },
+    "It was damaged, so the list starts empty. Add your downloads again. The damaged file was kept as “%@” in the MacDM data folder." : {
+
+    },
+    "It was restored from the copy made at the last launch. Check it: the newest changes may be missing." : {
 
     },
     "It will resume when you open MacDM again." : {
@@ -1405,6 +1507,9 @@
     "Keep Both" : {
 
     },
+    "Keep both files, or only one of them. The replaced or skipped file goes to the Trash." : {
+
+    },
     "Keep partial files" : {
 
     },
@@ -1418,9 +1523,6 @@
 
     },
     "Large torrents show several pieces in one square." : {
-
-    },
-    "Last Announce" : {
 
     },
     "Last Error" : {
@@ -1510,6 +1612,12 @@
     "MacDM does not change Hyper Download Manager’s files. Imported downloads arrive paused." : {
 
     },
+    "MacDM may not shut down your Mac" : {
+
+    },
+    "MacDM starts with the default settings. Check them before you download. The damaged file was kept as “%@” in the MacDM data folder." : {
+
+    },
     "MacDM’s own copy of 7-Zip is missing or damaged. Install MacDM again to restore it: RAR archives need it." : {
 
     },
@@ -1517,6 +1625,9 @@
 
     },
     "Made with" : {
+
+    },
+    "Make sure the disk has free space, then make the change again." : {
 
     },
     "MB/s" : {
@@ -1535,12 +1646,6 @@
 
     },
     "MacDM did not finish starting." : {
-
-    },
-    "MacDM hands the password to 7-Zip privately. If only unar is installed, other programs on this Mac can see it while unar runs." : {
-
-    },
-    "MacDM may not shut down your Mac. Allow it in System Settings > Privacy & Security > Automation, under MacDM, then choose the action again." : {
 
     },
     "MacDM searches only the sources you add. Add a Torznab-compatible address in Settings > Search." : {
@@ -1618,6 +1723,9 @@
     "Move “%@” to the Trash and remove it from the list?" : {
 
     },
+    "Moving %@" : {
+
+    },
     "Moving files…" : {
 
     },
@@ -1654,7 +1762,7 @@
     "Newest %lld" : {
 
     },
-    "Next Announce" : {
+    "Next" : {
 
     },
     "Next Section" : {
@@ -1726,13 +1834,13 @@
     "No sources" : {
 
     },
-    "Nobody is banned." : {
-
-    },
     "None" : {
 
     },
     "Normal" : {
+
+    },
+    "Not asked" : {
 
     },
     "Not needed now" : {
@@ -1907,16 +2015,10 @@
     "Password" : {
 
     },
-    "Password for “%@”" : {
-
-    },
     "Paste a link, drag one here, or click +" : {
 
     },
     "Paste a magnet link or drag a torrent file here" : {
-
-    },
-    "Paste it into the options page of the MacDM extension." : {
 
     },
     "Paste or type links in New Download, one in each line, or drag them to the MacDM window or its Dock icon. Several links can be separate downloads or mirrors of one file. MacDM can also offer links you copy: turn that on in Settings > Capture." : {
@@ -1970,6 +2072,9 @@
     "Peers from other peers" : {
 
     },
+    "Peers you ban, and peers that send wrong data three times, are kept out of all torrents until MacDM quits." : {
+
+    },
     "Piece" : {
 
     },
@@ -2005,6 +2110,9 @@
 
     },
     "Port forwarding" : {
+
+    },
+    "Port:" : {
 
     },
     "Power and Network" : {
@@ -2101,6 +2209,9 @@
 
     },
     "Quit MacDM" : {
+
+    },
+    "Quit MacDM, then open it again." : {
 
     },
     "Randomize" : {
@@ -2218,6 +2329,9 @@
 
     },
     "Replace the file" : {
+
+    },
+    "Replaces the default limit in Settings > Speed & Schedule." : {
 
     },
     "Require" : {
@@ -2478,6 +2592,9 @@
     "Smallest file to capture (MiB)" : {
 
     },
+    "Some of MacDM’s data was damaged" : {
+
+    },
     "Some of the files are damaged. Download the damaged parts again, or show MacDM a good copy." : {
 
     },
@@ -2601,7 +2718,10 @@
     "That is not a download link MacDM accepts." : {
 
     },
-    "That password was not right." : {
+    "That password was not right. Try again." : {
+
+    },
+    "The action after all downloads failed" : {
 
     },
     "The API key could not be read or saved." : {
@@ -2610,16 +2730,31 @@
     "The API key was not accepted." : {
 
     },
+    "The ban applies to all torrents and lasts until MacDM quits. To undo it, go to Settings > Torrents > Banned Peers." : {
+
+    },
     "The blocklist is off, so nobody is blocked." : {
+
+    },
+    "The copied link could not be added" : {
 
     },
     "The disk is full. Free some space, then try again. If you quit now, the latest changes to your downloads are lost." : {
 
     },
-    "The Files Are Not Known Yet" : {
+    "The download list could not be loaded" : {
 
     },
-    "The action for after all downloads could not be carried out." : {
+    "The download list could not be restored" : {
+
+    },
+    "The download list was damaged" : {
+
+    },
+    "The file could not be renamed" : {
+
+    },
+    "The Files Are Not Known Yet" : {
 
     },
     "The address could not be saved. Try again." : {
@@ -2655,15 +2790,6 @@
     "The download is not a torrent file." : {
 
     },
-    "The download list could not be loaded. %@" : {
-
-    },
-    "The download list was damaged and could not be restored, so it starts empty. The damaged file was kept as “%@” in the MacDM data folder." : {
-
-    },
-    "The download list was damaged. It was restored from the copy made at the last launch, so the newest changes may be missing." : {
-
-    },
     "The extension folder could not be prepared. Reinstall MacDM." : {
 
     },
@@ -2682,6 +2808,12 @@
     "The file matches." : {
 
     },
+    "The files could not be moved" : {
+
+    },
+    "The files could not be used" : {
+
+    },
     "The files were moved or deleted. Show MacDM where they are, or download them again." : {
 
     },
@@ -2694,16 +2826,13 @@
     "The last 30 minutes, since MacDM was opened." : {
 
     },
+    "The link could not be updated" : {
+
+    },
     "The lower limit applies while both do." : {
 
     },
     "The map is shown while the torrent is downloading and when it is complete." : {
-
-    },
-    "The pairing token is not available." : {
-
-    },
-    "The pairing token was copied." : {
 
     },
     "The partial file will be deleted." : {
@@ -2722,9 +2851,6 @@
 
     },
     "The positions of missing pieces are approximate." : {
-
-    },
-    "The replaced or skipped file goes to the Trash." : {
 
     },
     "The reply could not be read." : {
@@ -2748,10 +2874,10 @@
     "The server redirects to an address on your network or this Mac. Enter that address instead." : {
 
     },
-    "The settings could not be saved. %@" : {
+    "The settings could not be saved" : {
 
     },
-    "The settings were damaged, so MacDM starts with the default settings. The damaged file was kept as “%@” in the MacDM data folder." : {
+    "The settings were damaged" : {
 
     },
     "The source answered with status %lld." : {
@@ -2781,6 +2907,9 @@
     "The token could not be read." : {
 
     },
+    "The torrent could not be renamed" : {
+
+    },
     "The torrent file could not be saved." : {
 
     },
@@ -2794,6 +2923,9 @@
 
     },
     "The trackers of a private torrent can’t be changed." : {
+
+    },
+    "The upload limit in Settings > Torrents still applies." : {
 
     },
     "The watch folder cannot be read" : {
@@ -2817,16 +2949,19 @@
     "They are recorded while the torrent downloads or seeds" : {
 
     },
+    "They are still in your list. Show them in Finder to delete them there." : {
+
+    },
     "They will resume when you open MacDM again." : {
+
+    },
+    "This data is from a newer MacDM" : {
 
     },
     "This Mac lets the peer download" : {
 
     },
     "This address is not a Torznab source." : {
-
-    },
-    "This data was written by a newer MacDM. You can look at your downloads, but changes will not be saved." : {
 
     },
     "This disk cannot clone files. Turn on Copy to continue." : {
@@ -2928,6 +3063,12 @@
     "Try Again" : {
 
     },
+    "Try again in a moment." : {
+
+    },
+    "Try Extract again, or download the archive again." : {
+
+    },
     "Turn Off" : {
 
     },
@@ -2935,6 +3076,9 @@
 
     },
     "Unban" : {
+
+    },
+    "Unban it in Settings > Torrents > Banned Peers first." : {
 
     },
     "Until the ratio is %@" : {
@@ -3168,10 +3312,16 @@
     "You can get files back from the Trash." : {
 
     },
+    "You can look at your downloads, but changes will not be saved. Install the newest MacDM to change them." : {
+
+    },
     "You downloaded this before, so MacDM left it to your browser. “Download Again” gets another copy with MacDM; cancel it in the browser if you don’t need both." : {
 
     },
     "Your download list could not be saved" : {
+
+    },
+    "Your downloads are finished. Put your Mac to sleep or shut it down from the Apple menu." : {
 
     },
     "Your Mac will shut down in 60 seconds." : {
@@ -3220,10 +3370,19 @@
     "“%@” and its saved key are deleted." : {
 
     },
-    "“%@” can’t be found. It may have been moved or deleted." : {
+    "“%@” can’t be found" : {
 
     },
-    "“%@” could not be moved to the Trash. It is still in your list." : {
+    "“%@” could not be moved to the Trash" : {
+
+    },
+    "“%@” needs a password" : {
+
+    },
+    "“%@” was extracted with warnings" : {
+
+    },
+    "“%@” was not extracted" : {
 
     }
   },

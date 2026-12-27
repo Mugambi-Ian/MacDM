@@ -78,6 +78,39 @@ struct ListAppearanceTests {
         draw(GeneralSettingsView(model: fixture.model))
     }
 
+    /// What a proxy means is told below its address, and only when one is set.
+    @Test func theProxyOfOrdinaryDownloadsIsExplained() async throws {
+        func height(_ proxy: String, above low: Double = 0) async throws -> Double {
+            let fixture = Fixture()
+            fixture.model.settings.proxy = proxy
+            let host = NSHostingView(rootView: DownloadsSettingsView(model: fixture.model).frame(width: 760, height: 500))
+            host.frame = NSRect(x: 0, y: 0, width: 760, height: 500)
+            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.close() }
+            func find(_ view: NSView) -> NSScrollView? { view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first }
+            // The form takes a few turns to find its height.
+            var height = 0.0, steady = 0
+            for _ in 0..<500 where steady < 10 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+                let new = find(host)?.documentView?.frame.height ?? 0
+                steady = new == height && new > low ? steady + 1 : 0
+                height = new
+            }
+            return height
+        }
+        let without = try await height("")
+        for proxy in ["http://proxy.example.com:8080", "socks5://proxy.example.com:1080", "socks5://me@proxy.example.com:1080", "not a proxy"] {
+            var settings = Settings()
+            settings.proxy = proxy
+            #expect(settings.downloadProxyNote != nil)
+            #expect(try await height(proxy, above: without + 8) > without + 8, "\(proxy)")
+        }
+        #expect(Settings().downloadProxyNote == nil)
+    }
+
     private func table(_ fixture: Fixture) throws -> NSTableView {
         let host = NSHostingView(rootView: JobTable(model: fixture.model).frame(width: 800, height: 500))
         host.frame = NSRect(x: 0, y: 0, width: 800, height: 500)

@@ -4,7 +4,7 @@ import MacDMModels
 /// A row of the trackers table, as shown: a row is written only when what it says changes.
 struct TrackerValue: Equatable, Sendable {
     enum Kind: Equatable, Sendable { case tracker, dht, exchange, local }
-    enum State: Equatable, Sendable { case inactive, off, notContacted, announcing, working, failed }
+    enum State: Equatable, Sendable { case inactive, off, notContacted, announcing, working, failed, refused }
 
     var kind = Kind.tracker
     /// From 1; nil for what is not a tracker.
@@ -30,18 +30,22 @@ struct TrackerValue: Equatable, Sendable {
         case .announcing: String(localized: "Asking…")
         case .working: String(localized: "Working")
         case .failed: String(localized: "Failed")
+        case .refused: String(localized: "Not asked")
         }
     }
 
     var symbol: String {
         switch state {
-        case .inactive, .off: "minus.circle"
+        case .inactive, .off, .refused: "minus.circle"
         case .notContacted: "circle"
         case .announcing: "arrow.triangle.2.circlepath"
         case .working: "checkmark.circle.fill"
         case .failed: "exclamationmark.circle.fill"
         }
     }
+
+    /// What the client says of a tracker that it never contacts. Its status is the same as that of a failure.
+    static let refusal = "Not contacted: it is on this Mac or the local network, and the torrent came from elsewhere."
 
     /// Never more than the host, which is all the snapshot carries either.
     static func rows(job: Job, snapshot: TorrentProgress?, settings: Settings)
@@ -63,11 +67,11 @@ struct TrackerValue: Equatable, Sendable {
                 case .announcing: value.state = .announcing
                 case .working: value.state = .working
                 case .failed(let reason):
-                    value.state = .failed
+                    value.state = reason == refusal ? .refused : .failed
                     value.error = reason
                 }
-                value.lastAnnounce = tracker.lastAnnounce.map { String(localized: "\(Format.timeLeft($0)) ago") } ?? Format.none
-                value.nextAnnounce = tracker.nextAnnounce.map(Format.timeLeft) ?? Format.none
+                value.lastAnnounce = tracker.lastAnnounce.map { String(localized: "\(Format.compact($0)) ago") } ?? Format.none
+                value.nextAnnounce = tracker.nextAnnounce.map(Format.compact) ?? Format.none
                 value.seeds = tracker.seeds
                 value.leechers = tracker.leechers
                 value.completed = tracker.completed

@@ -58,7 +58,8 @@ struct DownloadsSettingsView: View {
 
     private var proxy: some View {
         Section("Proxy") {
-            CommittedField(title: "Proxy", value: model.settings.proxy, prompt: Text("System proxy")) { text in
+            CommittedField(title: "Proxy", value: model.settings.proxy, prompt: Text("System proxy"),
+                           note: model.settings.downloadProxyNote.map { Text($0) }) { text in
                 let message = model.setProxy(text)
                 password = model.proxyPassword ?? ""
                 return message

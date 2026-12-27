@@ -106,7 +106,7 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.name), sortUsing: ColumnSort(column: .name)) { box in
                 NameCell(box: box, model: model)
             }
-            .width(min: 140, ideal: 200)
+            .width(min: 140, ideal: 180)
             .customizationID(SortColumn.name.rawValue)
             .disabledCustomizationBehavior(.visibility)
 
@@ -119,7 +119,7 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { box in
                 ProgressCell(box: box)
             }
-            .width(min: 100, ideal: 104)
+            .width(min: 124, ideal: 124)
             .customizationID(SortColumn.progress.rawValue)
 
             TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { box in

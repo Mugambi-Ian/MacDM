@@ -9,7 +9,7 @@ Branch `worktree-agent-a04bbe9a34190d6e2`. The first pass is described first, th
 - **Inspector.** Comment, creator, date, both hashes, format; where peers come from; the exact piece map, pieces under way, availability; web seeds; a Speed tab with 30 minutes both ways; Open and a search field for files.
 - **Settings > Torrents.** Switches for uTP and local discovery. Local discovery stays on by default.
 - **Archives.** A failed extraction is notified (with "failed downloads" in the notification settings) and marked on the row, also in compact rows, with "Extract Again". A set's other parts say where it went. Settings asks to install MacDM again when its own 7-Zip is missing, and offers Homebrew's for other archives than RAR only.
-- **Main window.** Sidebar group Torrents (All, Seeding, Downloading, Paused, Errored; Command-6 to 9), columns Download Limit, Tracker and Completed On.
+- **Main window.** Sidebar group Torrents (All, Seeding, Downloading, Paused, Failed; Command-6 to 9), columns Download Limit, Tracker and Completed On.
 
 ## Defects seen on screen
 
@@ -51,7 +51,15 @@ Files are named `<view>-<state>-<light|dark>.png`; `Lower` in a name is the same
 - Not drawn: the tab bar of the Settings window, glass, popover arrows, and the colours of an active window (tints and sidebar text look grey).
 - The pictures led to corrections in the list, details, inspector, Add, Create Torrent, menu bar, search, feeds, Settings and quit warning. One was a layout loop in the legend of the peer flags that ended the app.
 
+## Third pass
+
+- One word for one state ("Failed", "Paused", "Moving 35%"), alerts with a title and a next step (`AppAlert`), piece sizes in binary units through `Format.pieceLength`, a tracker table that fits 760 points, captions inside their rows, and notes that say what the proxy covers.
+- Peers tab: "Add Peer…" and "Ban Peer" (button and row menu, asked first), through `TorrentFacade.addPeer` and `banPeer`. A peer added by hand has the source "Added by you".
+- Trackers tab and details: a tracker that is not asked because it is on this Mac or the local network says so ("Not asked", with the whole reason under the table). The client reports it as `failed` with a fixed sentence, which `TrackerValue.refusal` repeats; a test fails when the two differ.
+
 ## For the torrent reviewer
+
+Written before the follow-up of the review, which has dealt with these points.
 
 A stored blocklist that cannot be read **leaves the filter off** (`BlocklistKeeper.load`), so every peer is let in. The integrator decided the opposite. Settings tells the truth today ("may not be blocked"). When the client refuses everybody, set `BlocklistStatus.refusesEverybody`; the wording for it is there and tested. Also, `lastError` does not say whether the stored list or a later download failed, so Settings cannot be exact about "damaged".
 
@@ -63,8 +71,6 @@ Check Files on a seeding torrent whose folder is gone ends as "damaged", not "fi
 
 ## Left out
 
-- Ban Peer and Add Peer: the client has no public call for either.
-- Unban is tested only as far as an empty list: no peer can be banned from outside the client.
 - Create Torrent: cancelling is not tested in the app (the queue's own tests do).
 - A torrent's peers and slots are not in the menus.
 
@@ -84,6 +90,11 @@ Pictures, with `build/integration` merged:
 
 - `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,137 package tests in 89 suites and 316 app unit tests; the 11 tests of `ViewPictures` were skipped, as they should be.
 - `ViewPictures` with a folder: passed, 208 pictures.
+
+Third pass, with `build/integration` merged:
+
+- `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,178 package tests in 91 suites and 322 app unit tests; the 11 tests of `ViewPictures` were skipped, as they should be. Earlier runs failed in package tests this work does not touch: `updateLinkKeepsOldSecretsFromTheNewSite`, `T35_renewalFailsAndTheMappingRunsOut`, `withoutAListingTheFreeSpaceIsTheLimit`. Each passed by itself. The causes were not looked for.
+- `scripts/build.sh --release`: passed.
 
 ## Not verified
 

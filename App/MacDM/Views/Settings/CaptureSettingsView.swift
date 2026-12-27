@@ -20,7 +20,7 @@ struct CaptureSettingsView: View {
             integration
             pairing
             browsers
-            CaptureBrowserSetupSlot(model: model)
+            BrowserIntegrationView(model: model, capture: capture)
             clipboard
             files
             SiteListSection(title: "Allowed Sites", list: \.captureAllowedSites, model: model, capture: capture,
@@ -86,10 +86,7 @@ struct CaptureSettingsView: View {
                         .disabled(capture.token == nil)
                 }
             }
-            HStack {
-                Button("Copy Pairing Token") { Task { await capture.copyToken() } }
-                Button("Regenerate Token…") { confirmingRegenerate = true }
-            }
+            Button("Regenerate Token…") { confirmingRegenerate = true }
             .disabled(capture.token == nil)
             .confirmationDialog("Make a new pairing token?", isPresented: $confirmingRegenerate) {
                 Button("Regenerate Token", role: .destructive) { Task { await capture.regenerate() } }
@@ -98,7 +95,7 @@ struct CaptureSettingsView: View {
                 Text("Every paired browser stops working until you paste the new token into its extension.")
             }
         } footer: {
-            Text(capture.tokenMessage ?? String(localized: "Paste it into the options page of the MacDM extension."))
+            Text(capture.tokenMessage ?? String(localized: "Copy it below, and paste it into the options page of the MacDM extension."))
         }
     }
 

@@ -195,3 +195,4 @@ All additive, with decoding defaults.
 | MacDMTorrent | Behaviour: a torrent whose files are missing ends with `stopped(.filesMissing)` after Check Files too, `damaged` means that they are there. A file of another size is damaged | "Locate" for missing files, a repair for the rest |
 | MacDMTorrent, MacDMQueue | Behaviour: check, rename, move and file selection wait while a torrent opens | They were dropped or refused |
 | MacDMQueue | Behaviour: `options.superSeeding` in the reports of the running client is taken over either way; the client reports after each change | Queue and client agree |
+| App | `TorrentFacade.addPeer`, `banPeer`, with defaults; `AppModel.alert: AppAlert?` replaces `alertMessage` | Peers tab; alerts with a title and advice |

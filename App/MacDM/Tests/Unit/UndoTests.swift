@@ -51,7 +51,7 @@ struct UndoTests {
         await fixture.model.confirmRemoveAndDelete(removal)
         await fixture.eventually { fixture.names == ["b.zip"] }
         #expect(fixture.system.recycled == [URL(filePath: jobs[0].finalPath!)])
-        #expect(fixture.model.alertMessage != nil)
+        #expect(fixture.model.alert != nil)
     }
 
     @Test func priorityAndCategoryChangesUndo() async {

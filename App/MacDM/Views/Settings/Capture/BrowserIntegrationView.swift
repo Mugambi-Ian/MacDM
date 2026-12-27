@@ -6,8 +6,7 @@ import SwiftUI
 /// grouped `Form`.
 struct BrowserIntegrationView: View {
     let model: AppModel
-    /// Nil until the capture server runs; "Copy Pairing Token" is then unavailable.
-    var tokens: (any PairingTokenProviding)?
+    let capture: CaptureSettingsModel
     var browsers: [ChromiumBrowser] = ChromiumBrowser.installed()
     @State private var notice: String?
 
@@ -30,8 +29,13 @@ struct BrowserIntegrationView: View {
                 }
             }
             Button("Show Extension Folder") { showFolder() }
-            Button("Copy Pairing Token") { copyToken() }
-                .disabled(tokens == nil)
+            HStack {
+                Button("Copy Pairing Token") { Task { await capture.copyToken() } }
+                    .disabled(capture.token == nil)
+                if let message = capture.copyMessage {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             Text("Chromium browsers may remind you to disable developer mode extensions when they start.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -77,19 +81,6 @@ struct BrowserIntegrationView: View {
             notice = nil
         } catch {
             notice = String(localized: "The extension folder could not be prepared. Reinstall MacDM.")
-        }
-    }
-
-    private func copyToken() {
-        guard let tokens else { return }
-        Task {
-            do {
-                CaptureSettingsModel.copyConcealed(try await tokens.token())
-                model.desktop?.didWritePasteboard()
-                notice = String(localized: "The pairing token was copied.")
-            } catch {
-                notice = String(localized: "The pairing token is not available.")
-            }
         }
     }
 

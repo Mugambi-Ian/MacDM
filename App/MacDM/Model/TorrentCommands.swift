@@ -65,14 +65,14 @@ extension AppModel {
 
     /// Runs what throws a `TorrentFilesError`, and says so when it fails. Returns whether it was done.
     @discardableResult
-    func changeFiles(_ work: @Sendable (any QueueFacade) async throws -> Void) async -> Bool {
+    func changeFiles(orSay title: String, _ work: @Sendable (any QueueFacade) async throws -> Void) async -> Bool {
         do {
             try await work(queue)
             return true
         } catch TorrentFilesError.cancelled {
             return false
         } catch {
-            alertMessage = (error as? TorrentFilesError)?.message ?? error.localizedDescription
+            alert = AppAlert(title: title, detail: (error as? TorrentFilesError)?.advice ?? error.localizedDescription)
             return false
         }
     }
@@ -82,7 +82,7 @@ extension AppModel {
         guard let first = jobs(ids).first,
               let folder = await system.choose(FileChoice(
                 kind: .folder, prompt: String(localized: "Move Here"), directory: first.folder)) else { return }
-        for id in ids where !(await changeFiles { try await $0.moveTorrent(id, to: folder.plainPath) }) { return }
+        for id in ids where !(await changeFiles(orSay: String(localized: "The files could not be moved")) { try await $0.moveTorrent(id, to: folder.plainPath) }) { return }
     }
 
     /// "Locate…"
@@ -91,7 +91,7 @@ extension AppModel {
               let place = await system.choose(FileChoice(
                 kind: .any, prompt: String(localized: "Locate"),
                 message: String(localized: "Choose “\(job.name)”, or the folder it is in."), directory: job.folder)) else { return }
-        await changeFiles { try await $0.locateTorrent(id, at: place) }
+        await changeFiles(orSay: String(localized: "The files could not be used")) { try await $0.locateTorrent(id, at: place) }
     }
 
     /// Checking and moving both.

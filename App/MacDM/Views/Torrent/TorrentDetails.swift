@@ -116,6 +116,7 @@ struct TorrentDetails: View {
         case .notContacted: String(localized: "Not contacted yet")
         case .announcing: String(localized: "Asking…")
         case .working: String(localized: "Working")
+        case .failed(TrackerValue.refusal): TrackerValue.refusal
         case .failed(let reason): String(localized: "Failed: \(reason)")
         }
         guard let next = tracker.nextAnnounce, next > .zero else { return status }
@@ -127,6 +128,7 @@ struct TorrentDetails: View {
         case .notContacted: "circle"
         case .announcing: "arrow.triangle.2.circlepath"
         case .working: "checkmark.circle.fill"
+        case .failed(TrackerValue.refusal): "minus.circle"
         case .failed: "exclamationmark.circle.fill"
         }
     }
@@ -135,6 +137,7 @@ struct TorrentDetails: View {
         switch status {
         case .notContacted, .announcing: .secondary
         case .working: .green
+        case .failed(TrackerValue.refusal): .secondary
         case .failed: .orange
         }
     }

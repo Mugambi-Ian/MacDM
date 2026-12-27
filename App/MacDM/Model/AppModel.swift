@@ -81,7 +81,7 @@ final class AppModel {
     var watchFolderProblems: [WatchFolderNotice] = []
     @ObservationIgnored var optionChanges: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
-    var alertMessage: String?
+    var alert: AppAlert?
     var isChoosingTorrent = false
     /// Opens or fronts the torrent inspector window.
     @ObservationIgnored var openInspector: (() -> Void)?
@@ -192,7 +192,8 @@ final class AppModel {
         do {
             try await queue.start()
         } catch {
-            alertMessage = String(localized: "The download list could not be loaded. \(error.localizedDescription)")
+            alert = AppAlert(title: String(localized: "The download list could not be loaded"),
+                             detail: error.localizedDescription + " " + String(localized: "Quit MacDM, then open it again."))
             return
         }
         // Damaged settings were replaced while the queue started.
@@ -201,7 +202,7 @@ final class AppModel {
             desktop?.settingsChanged()
         }
         let notices = await queue.takeLaunchNotices()
-        if !notices.isEmpty { alertMessage = notices.map(\.message).joined(separator: "\n\n") }
+        if let told = AppAlert(notices) { alert = told }
         isReady = true
     }
 

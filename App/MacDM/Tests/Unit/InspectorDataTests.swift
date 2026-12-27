@@ -150,7 +150,7 @@ struct InspectorDataTests {
 
     @Test func everySourceOfPeersHasAName() {
         var peer = PeerValue(address: "10.0.0.1:1", client: "C", progress: 0, downloadBytesPerSecond: 0, uploadBytesPerSecond: 0, flags: [])
-        #expect(PeerColumn.sourceText(peer) == Format.none)
+        #expect(PeerColumn.sourceText(peer) == "Added by you")
         let names = PeerValue.Source.allCases.map { source in
             peer.source = source
             return PeerColumn.sourceText(peer)

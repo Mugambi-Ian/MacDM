@@ -153,7 +153,7 @@ struct MenuBarContent: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
-                Button { activate(.recent(id)) } label: { Image(systemName: "magnifyingglass") }
+                Button { activate(.recent(id)) } label: { Image(systemName: "folder") }
                     .accessibilityLabel("Show \(job.name) in Finder")
                     .help("Show in Finder")
             }
@@ -166,8 +166,8 @@ struct MenuBarContent: View {
             button("New Download…", .newDownload)
             button("Add from Clipboard", .addFromClipboard)
             HStack {
-                button("Pause All", .pauseAll)
-                button("Resume All", .resumeAll)
+                button("Pause All", .pauseAll, symbol: "pause.fill")
+                button("Resume All", .resumeAll, symbol: "play.fill")
             }
             Toggle(isOn: Binding(get: { model.settings.limitEnabled }, set: { _ in model.toggleLimit() })) {
                 Group {
@@ -193,9 +193,12 @@ struct MenuBarContent: View {
         }
     }
 
-    private func button(_ title: LocalizedStringKey, _ row: PanelRow) -> some View {
+    private func button(_ title: LocalizedStringKey, _ row: PanelRow, symbol: String? = nil) -> some View {
         Button { activate(row) } label: {
-            Text(title)
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                Text(title)
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }

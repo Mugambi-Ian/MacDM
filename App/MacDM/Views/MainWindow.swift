@@ -33,11 +33,12 @@ struct MainWindow: View {
         }
         .modifier(RemovalAlerts(model: model))
         .modifier(OptionalFeedPresentations(model: model.feeds))
-        .alert("MacDM", isPresented: Binding(get: { model.alertMessage != nil },
-                                             set: { if !$0 { model.alertMessage = nil } })) {
+        .alert(Text(verbatim: model.alert?.title ?? ""),
+               isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } }),
+               presenting: model.alert) { _ in
             Button("OK") {}
-        } message: {
-            Text(model.alertMessage ?? "")
+        } message: { alert in
+            Text(verbatim: alert.detail)
         }
     }
 

@@ -111,7 +111,8 @@ enum PictureSamples {
                     TorrentFile(path: ["Extras", "Interview.mp4"], length: 512 * mega),
                     TorrentFile(path: ["Read Me.txt"], length: 4_096)],
             trackers: [["https://tracker.example.com/announce", "udp://backup.example.com:6969/announce"],
-                       ["https://open.example.org/announce"], ["udp://slow.example.net:1337/announce"]],
+                       ["https://open.example.org/announce"], ["udp://slow.example.net:1337/announce"],
+                       ["http://192.168.1.20:8080/announce"]],
             webSeeds: ["https://mirror.example.com/films/"], uploadedBytes: 911_000_000, downloadedBytes: 3_100_000_000,
             comment: "Scans of films whose copyright has ended.", creator: "Sample Maker 2.1",
             creationDate: Date.now.addingTimeInterval(-86_400 * 12))
@@ -202,7 +203,7 @@ enum PictureSamples {
         var bits = Data(count: 160)
         for piece in 0..<1_280 where piece < 420 || piece % 3 == 0 && piece < 1_000 { bits[piece / 8] |= 0x80 >> UInt8(piece % 8) }
         let clients = ["Transmission 4.0.6", "qBittorrent 5.1.0", "MacDM 1.0", "Deluge 2.1.1", "libtorrent 2.0.11", "µTorrent 3.6"]
-        let sources: [TorrentProgress.PeerRow.Source] = [.tracker, .dht, .exchange, .incoming]
+        let sources: [TorrentProgress.PeerRow.Source?] = [.tracker, .dht, nil, .incoming]
         let flags: [Set<TorrentProgress.PeerRow.Flag>] = [[.interested, .unchoked, .seed], [.incoming, .unchoked], [.choking, .snubbed], [.incoming, .unchoked]]
         let peers = (0..<24).map { index -> TorrentProgress.PeerRow in
             let kind = index % 4
@@ -226,6 +227,7 @@ enum PictureSamples {
                 .init(host: "open.example.org", tier: 1, status: .failed("The tracker refused: this torrent is not registered here"),
                       nextAnnounce: .seconds(1_700), lastAnnounce: .seconds(100), peersReturned: 0),
                 .init(host: "slow.example.net:1337", tier: 2, status: .announcing, nextAnnounce: nil, peersReturned: 0),
+                .init(host: "192.168.1.20:8080", tier: 3, status: .failed(TrackerValue.refusal), nextAnnounce: nil, peersReturned: 0),
             ],
             peersFromDHT: 38, peersFromExchange: 17, peers: peers, peersFromLocalDiscovery: 1,
             pieces: TorrentProgress.PieceMap(
