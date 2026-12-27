@@ -18,6 +18,8 @@ final class JobRunner: @unchecked Sendable {
     }
 
     static let sampleInterval: Duration = .milliseconds(250)
+    /// So long between two samples means that the process did not run.
+    static let suspensionInterval: Duration = .seconds(10)
     static let checkpointInterval: Duration = .seconds(2)
     static let restInterval: Duration = .seconds(60)
     static let offlineLimit: Duration = .seconds(30)
@@ -478,6 +480,12 @@ final class JobRunner: @unchecked Sendable {
         let (progress, isCheckpointDue) = state.withLock { state -> (JobProgress, Bool) in
             let interval = now - state.lastSample
             state.lastSample = now
+            if interval >= Self.suspensionInterval {
+                // The Mac was asleep, which says nothing about the server. This can run before the
+                // queue hears that the Mac woke, and it may never hear of a brief wake.
+                state.lastActivity = min(now, state.lastActivity + interval)
+                state.offlineSince = state.offlineSince.map { min(now, $0 + interval) }
+            }
             let bytes = state.written - state.sampledWritten
             state.sampledWritten = state.written
             state.meter.add(bytes: bytes, over: interval)
