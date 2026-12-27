@@ -44,3 +44,29 @@ Contract changes: `docs/contract-changes.md`. Symbols: `docs/contracts.md`.
 - Changing the files of a completed torrent; moving a torrent that is partly downloaded.
 - Commands, webhooks and extraction for torrents with several files.
 - `TorrentLink` is the name of an enum in `MacDMModels` and of a struct in `MacDMSearch`. One should be renamed.
+
+## Ran
+
+- `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed. 829 package tests. The app's unit tests print no count there;
+  a separate run just before showed 243.
+- Two earlier package runs failed or hung on a very busy Mac (load average 40 to 110). See below.
+- `scripts/build.sh --release`: builds, so the branch that names the live policy compiles. It was never run.
+- `scripts/run.sh` with a temporary data folder: started, listened only on the capture port on loopback, and was gone
+  about 2 seconds after it was asked to quit. No torrent was active in that run.
+
+The proof tests are `App/MacDM/Tests/Unit/TorrentAppTests.swift` and `TorrentModelTests.swift`. T22 and T23 pass.
+
+## Tests that depend on how busy the Mac is
+
+- `P6_aSetBeingAddedIsGivenTenSeconds` (MacDMPostTests) loops for ever when ten real seconds pass before the stage
+  looks at the job's age, because the stage then never sleeps on the manual clock. It blocked one whole run.
+- `T5`, `T16`, `T30`, `T32` and `T35` (MacDMTorrentTests) each ran out of time once.
+- Three torrent tests of MacDMQueueTests did too. Their helper now waits two minutes instead of ten seconds.
+
+## Not verified
+
+- Nothing was looked at or clicked. The new views were only laid out without a window.
+- No real peer, tracker, router, DHT node, browser, or search source.
+- Opening a magnet link or a `.torrent` file through the system; only the code it leads to.
+- The archive password prompt, the after-all countdown, and the forwarding status with a real router, in the app.
+- Sleep and wake with a real torrent; quitting while a real tracker does not answer.
