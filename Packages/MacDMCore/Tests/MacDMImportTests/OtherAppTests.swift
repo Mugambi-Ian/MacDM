@@ -549,4 +549,15 @@ private let piece = 256 * 1024
         #expect(try await h.importAll().imported == [.unfinishedTorrent: 2])
         #expect(await h.inserter.jobs.allSatisfy { $0.finalPath == nil })
     }
+
+    @Test func aTorrentBehindASymbolicLinkIsCloned() async throws {
+        try folder.write(to: fixture.media.appending(path: "real"))
+        try FileManager.default.createSymbolicLink(atPath: path(fixture.media) + "/Album", withDestinationPath: path(fixture.media) + "/real/Album")
+        try fixture.addTransmission(folder, ["destination": .string(path(fixture.media)), "progress": .object(["blocks": .string("all")])])
+        let before = try fixture.fingerprints()
+        let h = Harness(fixture)
+        #expect(try await h.importAll() == OtherAppImportSummary(imported: [.unfinishedTorrent: 1], continued: 1))
+        #expect(try await h.check(try await h.job()) == folder.totalLength)
+        try fixture.expectUnchanged(before)
+    }
 }

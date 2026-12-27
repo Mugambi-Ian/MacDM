@@ -211,8 +211,17 @@ struct OtherAppResolver {
         guard let first = wanted.first.flatMap({ present[$0] }) else { return nil }
         if torrent.isSingleFile { return (first.full, []) }
         guard let root = first.path.first else { return nil }
+        var folders: Set<String> = []
         for index in wanted {
             guard let file = present[index], file.directory == first.directory, file.path.count > 1, file.path[0] == root else { return nil }
+            // MacDM follows no symbolic links below the folder of a download.
+            var folder = file.directory
+            for name in file.path.dropLast() {
+                folder += "/" + name
+                guard folders.insert(folder).inserted else { continue }
+                var info = stat()
+                guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            }
         }
         let names = torrent.files.indices.map { index -> [String] in
             // One that is not complete, which nobody wants here, is called what it will be called.
