@@ -52,6 +52,8 @@ final class AddForm {
     init(request: AddRequest, defaultDirectory: String) {
         linkText = request.urls.map(\.absoluteString).joined(separator: "\n")
         category = request.category
+        name = request.name ?? ""
+        referer = request.referrer?.absoluteString ?? ""
         origin = request.origin
         directory = defaultDirectory
         self.defaultDirectory = defaultDirectory

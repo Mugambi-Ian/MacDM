@@ -10,8 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let model = Self.model else { return }
+        NSApp.servicesProvider = ServiceProvider.shared
         Task {
             await model.start()
+            CaptureHub.shared.modelDidStart(model)
             #if DEBUG
             await Self.loadLaunchSample(model)
             #endif
@@ -32,8 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
 
-    /// Dock drops and "Open With": links and link files. `macdm:` links are handled by WP15.
+    /// Dock drops and "Open With": links and link files. `macdm:` links go to the capture hub.
     func application(_ application: NSApplication, open urls: [URL]) {
+        CaptureHub.shared.open(urls)
         Self.model?.receive(LinkInput.urls(opened: urls), origin: .dragDrop)
     }
 

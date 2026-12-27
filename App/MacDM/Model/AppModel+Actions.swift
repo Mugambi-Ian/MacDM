@@ -23,6 +23,9 @@ struct AddRequest: Identifiable, Equatable {
     var urls: [URL] = []
     var origin: JobOrigin = .manual
     var category: Category?
+    /// Suggested by a `macdm://` link.
+    var name: String?
+    var referrer: URL?
 }
 
 extension AppModel {

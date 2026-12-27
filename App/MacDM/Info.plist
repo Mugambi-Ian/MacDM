@@ -68,6 +68,8 @@
 			<string>downloadWithMacDM</string>
 			<key>NSPortName</key>
 			<string>MacDM</string>
+			<key>NSRequiredContext</key>
+			<dict/>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.url</string>
