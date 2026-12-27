@@ -33,7 +33,11 @@ package enum FetchFailure: Error, Sendable, Equatable {
     case resourceChanged
     /// The body is longer than the caller allows.
     case tooLarge
+    /// An address on a nearer network than the one it comes from. It was not contacted.
+    case addressNotAllowed
     case disk(errno: Int32)
+
+    static let nearerAddress = "it points to an address on the local network or this Mac"
 
     /// What spec/01 section 8.1 says to do about it.
     package enum Verdict: Sendable, Equatable {
@@ -59,7 +63,7 @@ package enum FetchFailure: Error, Sendable, Equatable {
         case .transport(let code): Transport.isOffline(code) ? .offline : Transport.isTransient(code) ? .retry : .fatal
         // Worth another try; the caller counts them.
         case .endedEarly, .protocolViolation: .retry
-        case .tooManyRedirects, .resourceChanged, .tooLarge: .fatal
+        case .tooManyRedirects, .resourceChanged, .tooLarge, .addressNotAllowed: .fatal
         case .disk(let code): .disk(errno: code)
         }
     }
@@ -75,6 +79,7 @@ package enum FetchFailure: Error, Sendable, Equatable {
         case .protocolViolation(let detail): .protocolViolation(detail)
         case .resourceChanged: .resourceChanged
         case .tooLarge: .protocolViolation("the response is too long")
+        case .addressNotAllowed: .protocolViolation(Self.nearerAddress)
         case .disk(let code): .diskError(errno: code)
         }
     }
@@ -84,6 +89,8 @@ package enum FetchFailure: Error, Sendable, Equatable {
 /// by `DownloadEngine.makeFetchSession`.
 package final class FetchSession: Sendable {
     fileprivate let requests: RequestFactory
+    /// The address the job was added for.
+    fileprivate let origin: URL?
     fileprivate let sessions: SessionMaker
     fileprivate let clock: EngineClock
     private let jitter: @Sendable () -> Double
@@ -98,6 +105,7 @@ package final class FetchSession: Sendable {
         self.latestLimit = latestLimit
         let setup = RequestSetup(request, environment: environment, settings: environment.settings())
         requests = setup.requests
+        origin = setup.sources.first?.url
         sessions = setup.sessions
         jitter = environment.jitter
         space = environment.freeSpace
@@ -235,6 +243,7 @@ package final class FetchConnection: NSObject, URLSessionDataDelegate, @unchecke
                        _ onBytes: @escaping @Sendable (Int) -> Void) async throws(FetchFailure) -> (reply: FetchReply, body: Data) {
         let (url, authorization) = address.separatingUserInfo()
         guard url.isWebURL else { throw .protocolViolation("an address that is not http or https") }
+        guard shared.requests.mayFollow(from: shared.origin, to: url) else { throw .addressNotAllowed }
         if let range {
             guard !range.isEmpty, range.lowerBound >= 0 else { throw .protocolViolation("an empty range") }
             guard range.upperBound - range.lowerBound <= limit else { throw .tooLarge }
@@ -296,11 +305,12 @@ package final class FetchConnection: NSObject, URLSessionDataDelegate, @unchecke
             current?.failure = .protocolViolation("redirect to an address that is not http or https")
             return completionHandler(nil)
         }
-        guard let origin = task.originalRequest?.url, mayRedirect(origin, url) else {
-            current?.failure = .protocolViolation("redirect to an address that is not allowed")
+        guard let origin = task.originalRequest?.url, mayRedirect(origin, url), shared.requests.mayFollow(from: shared.origin, to: url),
+              shared.requests.mayFollow(from: origin, to: url) else {
+            current?.failure = .addressNotAllowed
             return completionHandler(nil)
         }
-        completionHandler(shared.requests.request(url.separatingUserInfo().url, range: fetch.range, ifRange: fetch.ifRange))
+        completionHandler(shared.requests.redirected(to: url, range: fetch.range, ifRange: fetch.ifRange))
     }
 
     package func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

@@ -120,6 +120,12 @@ struct FeedFetcher: Sendable {
                 completionHandler(nil)
                 return task.cancel()
             }
+            // The feed's server must not make MacDM ask something on the owner's network or this Mac.
+            guard !target.isNearer(than: origin) else {
+                state.withLock { $0.failure = .nearerAddress }
+                completionHandler(nil)
+                return task.cancel()
+            }
             let allowed = state.withLock { state in
                 state.redirects += 1
                 if state.redirects > FeedFetcher.maximumRedirects {

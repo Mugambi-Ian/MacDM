@@ -54,7 +54,7 @@ enum ResultParser {
         }
         guard feed.format == .rss else { throw .notASource }
         return feed.entries.prefix(maximumItems).enumerated().compactMap { index, entry in
-            result(entry, index: index, source: source)
+            result(entry, index: index, source: source, baseURL: baseURL)
         }
     }
 
@@ -84,7 +84,7 @@ enum ResultParser {
 
     // MARK: Items
 
-    private static func result(_ entry: SyndicationFeed.Entry, index: Int, source: SourceRef) -> SearchResult? {
+    private static func result(_ entry: SyndicationFeed.Entry, index: Int, source: SourceRef, baseURL: URL) -> SearchResult? {
         let item = entry.element
         var attributes: [String: [String]] = [:]
         for element in item.children.lazy.filter({ $0.name == "attr" }).prefix(maximumAttributes) {
@@ -104,7 +104,8 @@ enum ResultParser {
 
         let torrent = entry.enclosures.first { enclosure in
             let type = enclosure.type ?? ""
-            return (try? SourceAddress.checkDownload(enclosure.url)) != nil
+            // The list does not show where a file is, so a source may not point to the owner's own network.
+            return (try? SourceAddress.checkDownload(enclosure.url)) != nil && !enclosure.url.isNearer(than: baseURL)
                 && (type.isEmpty || type.contains("bittorrent") || enclosure.url.path().lowercased().hasSuffix(".torrent"))
         }.map { TorrentLink(url: $0.url, sourceID: source.id) }
 

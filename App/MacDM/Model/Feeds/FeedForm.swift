@@ -123,6 +123,7 @@ final class FeedForm: Identifiable {
         case .tooLarge: String(localized: "The feed is larger than 10 MB.")
         case .malformed(let why): String(localized: "The feed could not be read: \(why).")
         case .httpStatus(let status): String(localized: "The server answered with status \(status).")
+        case .nearerAddress: String(localized: "The server redirects to an address on your network or this Mac. Enter that address instead.")
         case .network, nil: String(localized: "The server could not be reached.")
         }
     }

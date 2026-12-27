@@ -117,6 +117,16 @@ All additive: new values come last in their initialisers and have defaults. Data
 
 `MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new fields.
 
+## Security review, follow-up
+
+All additive.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `JobOrigin.isUnattended` | A feed's job is added without the owner looking: it never overwrites a file |
+| MacDMModels | `URL.isNearer(than:)`, `JobRequest.refusesNearerAddresses` (false; `init(job:)` sets it for unattended jobs) | A redirect or playlist of a feed's download may not lead to the local network or this Mac from farther away |
+| MacDMFeeds | `FeedError.nearerAddress` | The same for the feed itself. Exhaustive switches need the case |
+| MacDMTestSupport | `RemoteStandIn` | Plays servers on the internet, without a network |
 ## WP35b: the interface of the later torrent packages, archive results, list fixes
 
 Additive unless it says otherwise.

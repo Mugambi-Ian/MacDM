@@ -10,6 +10,15 @@ private func parse(_ text: String) throws -> [SearchResult] {
     try ResultParser.results(Data(text.utf8), baseURL: base, source: source)
 }
 
+@Test func torrentFilesNearerThanTheSourceAreLeftOut() throws {
+    let text = Data(rss([item("One", hash: nil, link: "http://127.0.0.1:9/a.torrent"), item("Two", link: "http://192.168.1.1/b.torrent"),
+                         item("Three", hash: nil, link: "http://files.invalid/c.torrent")]).utf8)
+    let far = try ResultParser.results(text, baseURL: try #require(URL(string: "https://source.invalid/api")), source: source)
+    #expect(far.map(\.title) == ["Two", "Three"])
+    #expect(far.first?.torrent == nil && far.first?.magnet != nil)
+    #expect(try ResultParser.results(text, baseURL: base, source: source).count == 3)
+}
+
 @Test func hostileTitlesAndValues() throws {
     let long = String(repeating: "x", count: 100_000)
     let marks = "a" + String(repeating: "\u{0301}", count: 50_000)
