@@ -17,6 +17,8 @@ public actor FileJobStore: JobStoring {
     private var indexByID: [Job.ID: Int] = [:]
     /// Each job's bytes; missing for jobs changed since they were last encoded.
     private var encoded: [Job.ID: Data] = [:]
+    /// For the tests: how many jobs were encoded so far.
+    private(set) var encodings = 0
     private var loaded = false
     private var readOnly = false
     private var dirty = false
@@ -206,6 +208,7 @@ public actor FileJobStore: JobStoring {
             } else {
                 let bytes = try JobsFile.encode(Self.persistable(job))
                 encoded[job.id] = bytes
+                encodings += 1
                 elements.append(bytes)
             }
         }
