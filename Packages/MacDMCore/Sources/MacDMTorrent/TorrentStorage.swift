@@ -176,6 +176,19 @@ actor TorrentStorage: QueueActor {
     /// One rename of the whole torrent. Nothing is read or written here meanwhile, and files that are
     /// open stay open.
     func relocate(_ mover: TorrentMover) throws(StorageError) {
+    /// Like `renameExclusively`, but the file itself is not in its own way. A name that differs only in
+    /// case is taken by it on most volumes; on others it can be somebody else's.
+    static func renameKeepingOthers(_ from: Int32, _ old: String, _ to: Int32, _ new: String) -> Bool {
+        if renameExclusively(from, old, to, new) { return true }
+        guard errno == EEXIST, old != new, FileLayout.key([old]) == FileLayout.key([new]) else { return false }
+        var (a, b) = (stat(), stat())
+        guard fstatat(from, old, &a, AT_SYMLINK_NOFOLLOW) == 0, fstatat(to, new, &b, AT_SYMLINK_NOFOLLOW) == 0, a.st_dev == b.st_dev, a.st_ino == b.st_ino else {
+            errno = EEXIST
+            return false
+        }
+        return renameat(from, old, to, new) == 0
+    }
+
         for (index, file) in files where file.isDirty { try sync(file, index) }
         try mover.transferNow()
         try adopt(mover.target)
@@ -207,9 +220,7 @@ actor TorrentStorage: QueueActor {
         guard let target = layout.components(index), target != source, try existsAt(source) else { return }
         do throws(StorageError) {
             let folder = try folder(Array(source.dropLast()), create: false)
-            guard Self.renameExclusively(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1])
-                || Self.isSameName(source, target) && renameat(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1]) == 0
-            else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
+            guard Self.renameKeepingOthers(folder.descriptor, source[source.count - 1], folder.descriptor, target[target.count - 1]) else { throw StorageError(code: errno, path: target.joined(separator: "/")) }
         } catch {
             layout = before
             throw error
@@ -226,9 +237,6 @@ actor TorrentStorage: QueueActor {
         layout.locations[index] = .payload
         try rename(index, to: path)
     }
-
-    /// Only upper and lower case differ, so the file in the way is the file itself.
-    static func isSameName(_ a: [String], _ b: [String]) -> Bool { a != b && FileLayout.key(a) == FileLayout.key(b) }
 
     private func existsAt(_ components: [String]) throws(StorageError) -> Bool { try size(of: components) != nil }
 

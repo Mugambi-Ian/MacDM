@@ -389,6 +389,24 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
     // MARK: Files of others, and the proxy
 
+    /// Where upper and lower case are different names, "A.bin" can be somebody's own file.
+    @Test func aRenameThatChangesOnlyTheCaseReplacesNothing() async throws {
+        let volume = try await TestVolume("Case-sensitive APFS")
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        var (job, _) = try await client.seed(pair)
+        job.torrent = try await client.client.moveFiles(job, to: volume.path, name: nil) { _ in }
+        job.finalPath = job.torrent?.path
+        let folder = try #require(job.finalPath), mine = URL(filePath: folder + "/A.bin")
+        try Data("mine".utf8).write(to: mine)
+        await #expect(throws: TorrentFilesError.nameTaken("A.bin")) { try await client.client.renameFile(job, 0, to: "A.bin") }
+        #expect(try Data(contentsOf: mine) == Data("mine".utf8) && FileManager.default.fileExists(atPath: folder + "/a.bin"))
+        try FileManager.default.removeItem(at: mine)
+        job.torrent = try await client.client.renameFile(job, 0, to: "A.bin")
+        #expect(FileManager.default.fileExists(atPath: folder + "/A.bin") && !FileManager.default.fileExists(atPath: folder + "/a.bin"))
+        await client.client.shutDown()
+        await volume.detach()
+    }
+
     /// With a proxy that cannot be used, torrents contact nothing. The server of the blocklist was asked directly.
     @Test func theBlocklistIsNotFetchedAroundTheProxy() async throws {
         let fetches = Mutex(0)
