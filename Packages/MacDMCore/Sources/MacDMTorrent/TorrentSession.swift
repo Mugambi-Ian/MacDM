@@ -52,7 +52,7 @@ actor TorrentSession: QueueActor {
     let strategy: any PieceSelecting
     private let trustsResume: Bool
     /// Everything is saved and closed, and the trackers know.
-    private let onEnd: @Sendable () -> Void
+    private let onEnd: @Sendable (TorrentSession) -> Void
     /// The last event has been sent; only the trackers are still to be told.
     private let onStop: @Sendable () -> Void
 
@@ -119,7 +119,7 @@ actor TorrentSession: QueueActor {
 
     init(job: Job, infoHash: InfoHash, resume: Bool, services: TorrentServices, limits: SessionLimits, seedPolicy: SeedPolicy,
          capabilities: PeerCapabilities, strategy: any PieceSelecting, output: AsyncStream<JobEvent>.Continuation,
-         onEnd: @escaping @Sendable () -> Void, onStop: @escaping @Sendable () -> Void) {
+         onEnd: @escaping @Sendable (TorrentSession) -> Void, onStop: @escaping @Sendable () -> Void) {
         self.job = job
         self.infoHash = infoHash
         self.services = services
@@ -852,6 +852,8 @@ actor TorrentSession: QueueActor {
                 await content.storage.deletePartial()
                 services.files.deleteResume(infoHash)
             } else if !isCheckUnfinished {
+                // Pieces being written now count too; their results arrive before this returns.
+                await content.storage.settle()
                 await save()
             }
             await content.storage.closeFiles()
@@ -888,7 +890,7 @@ actor TorrentSession: QueueActor {
 
         await sayGoodbye()
         hasEnded = true
-        onEnd()
+        onEnd(self)
         for waiter in endWaiters { waiter.resume() }
         endWaiters = []
     }
@@ -919,7 +921,7 @@ actor TorrentSession: QueueActor {
         output?.finish()
         output = nil
         hasEnded = true
-        onEnd()
+        onEnd(self)
         for waiter in endWaiters { waiter.resume() }
         endWaiters = []
     }

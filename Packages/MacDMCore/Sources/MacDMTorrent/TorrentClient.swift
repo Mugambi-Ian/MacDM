@@ -257,8 +257,9 @@ public final class TorrentClient: TorrentDownloading {
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,
                               seedPolicy: settings.torrentSeedPolicy, capabilities: environment.capabilities,
-                              strategy: environment.strategy(job), output: output) { [weak self] in
-            self?.state.withLock { $0.ending[id] = nil }
+                              strategy: environment.strategy(job), output: output) { [weak self] session in
+            // A later session of the same job may have taken the place already.
+            self?.state.withLock { if $0.ending[id] === session { $0.ending[id] = nil } }
         } onStop: { [weak self] in
             self?.state.withLock { state in
                 guard let entry = state.entries.removeValue(forKey: id) else { return }

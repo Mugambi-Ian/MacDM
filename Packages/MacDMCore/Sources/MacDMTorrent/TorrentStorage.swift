@@ -271,6 +271,9 @@ actor TorrentStorage: QueueActor {
         for (index, file) in files where file.isDirty { try sync(file, index) }
     }
 
+    /// Returns when everything posted before has been done.
+    func settle() {}
+
     func closeFiles() {
         files = [:]
         cache = [:]
@@ -354,6 +357,8 @@ actor TorrentStorage: QueueActor {
     /// Anything else the owner put there stays.
     func deletePartial() {
         guard isWritable, layout.root.hasSuffix(FileName.partSuffix) else { return }
+        // A piece still on its way from the hash check must not bring a file back.
+        isWritable = false
         files = [:]
         cache = [:]
         if directory == nil {

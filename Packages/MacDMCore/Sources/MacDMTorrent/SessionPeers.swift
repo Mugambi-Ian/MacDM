@@ -409,9 +409,10 @@ extension TorrentSession {
     }
 
     private func pieceStored(_ piece: Int, _ digests: [Data], _ epoch: Int) {
-        guard epoch == self.epoch, phase == .downloading, let content else { return }
+        guard epoch == self.epoch, phase == .downloading || phase == .stopping, let content else { return }
         self.content?.pieceVerified(piece)
         downloaded += Int64(content.geometry.size(of: piece))
+        guard phase == .downloading else { return }
         if let accused = suspects.removeValue(forKey: piece), !digests.isEmpty {
             // Now it is known which blocks were wrong. One strike for each failed piece and sender.
             let guilty = Set(accused.filter { $0.block < digests.count && $0.digest != digests[$0.block] }.map(\.source))

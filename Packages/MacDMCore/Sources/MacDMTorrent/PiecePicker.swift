@@ -99,7 +99,7 @@ struct PiecePicker {
     /// Wanted, not verified, not started.
     private var waiting: Set<Int> = []
     private var exclusive: Set<Int> = []
-    /// Never ask these sources for the piece again.
+    /// These sources sent the piece wrong; others come first.
     private var excluded: [Int: Set<SourceID>] = [:]
     private var cachedBytes = 0
     private var counter = 0
@@ -192,8 +192,14 @@ struct PiecePicker {
         return result
     }
 
+    /// When everybody who has the piece failed at it, any of them may try again.
+    private func isExcluded(_ piece: Int, _ source: SourceID) -> Bool {
+        guard let failed = excluded[piece], failed.contains(source) else { return false }
+        return failed.count < completeSources + availability[piece]
+    }
+
     private func mayUse(_ piece: Int, _ source: SourceID) -> Bool {
-        if excluded[piece]?.contains(source) == true { return false }
+        if isExcluded(piece, source) { return false }
         guard let partial = partials[piece], partial.isExclusive, let owner = partial.owner else { return true }
         return owner == source
     }
@@ -201,7 +207,7 @@ struct PiecePicker {
     private mutating func startPiece(for source: SourceID, _ have: Bitfield) -> Int? {
         guard !waiting.isEmpty else { return nil }
         var candidates: [PieceCandidate] = []
-        for piece in waiting where have[piece] && excluded[piece]?.contains(source) != true {
+        for piece in waiting where have[piece] && !isExcluded(piece, source) {
             guard cachedBytes == 0 || cachedBytes + geometry.size(of: piece) <= cacheLimit else { return nil }
             candidates.append(PieceCandidate(piece: piece, priority: priorities[piece] ?? 0, availability: availability[piece]))
         }

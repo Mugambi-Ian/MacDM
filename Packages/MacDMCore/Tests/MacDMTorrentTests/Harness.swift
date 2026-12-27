@@ -153,3 +153,18 @@ final class FakeTracker: TrackerAnnouncing {
         }
     }
 }
+
+extension TorrentSession {
+    /// Runs on the session's own queue, so that a fast check cannot end before the pause.
+    func pauseDuringCheck() async {
+        async let check: Void = recheck()
+        while phase != .checking { await Task.yield() }
+        await end(.pause)
+        await check
+    }
+
+    /// The upload side of the only peer.
+    var firstUpload: (isUnchoked: Bool, waiting: Int, inFlight: Int)? {
+        peers.values.first.map { (!$0.amChoking, $0.uploads.count, $0.uploading) }
+    }
+}
