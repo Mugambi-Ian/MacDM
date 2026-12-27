@@ -36,6 +36,8 @@ struct MacDMApp: App {
         }
         .defaultSize(width: 760, height: 520)
         .defaultLaunchBehavior(.suppressed)
+        // Without a selection it would come back empty at the next launch.
+        .restorationBehavior(.disabled)
         .commandsRemoved()
 
         Window("Welcome to MacDM", id: WelcomeView.id) {

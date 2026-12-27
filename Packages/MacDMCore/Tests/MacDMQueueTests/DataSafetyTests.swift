@@ -133,13 +133,16 @@ private func pausedWithProgress(_ h: Harness, etag: String?, lastModified: Strin
     let size: Int64 = 16 * 1_048_576
     let first = try await queue()
     let id = await first.add([JobDraft(
-        url: old.url("a.bin", size: size, ["throttle": "1048576"]), origin: .manual, name: "a.bin", destinationDirectory: directory.url.path(percentEncoded: false),
+        url: old.url("a.bin", size: size, ["throttle": "16384"]), origin: .manual, name: "a.bin", destinationDirectory: directory.url.path(percentEncoded: false),
         request: RequestContext(headers: [HTTPHeader(name: "X-Own", value: "typed")]),
         secrets: JobSecrets(cookie: "session=old", authorization: "Basic b2xk"))])[0]
     await eventually { try! old.requests().contains { $0.range != "bytes=0-0" } }
     #expect(try old.requests().allSatisfy { $0.headers["cookie"] == "session=old" && $0.headers["authorization"] == "Basic b2xk" })
     if !isRunning { await first.pause([id]) }
-    try await first.updateLink(id, newURL: new.url("a.bin", size: size, ["throttle": "1048576"]))
+    // Both links are slow enough that the job is not finished before its link is changed or the
+    // first queue is shut down, however busy the Mac: with every connection it gets it was done
+    // in a second or two, and then there was no job to change or nothing left to ask for.
+    try await first.updateLink(id, newURL: new.url("a.bin", size: size, ["throttle": "16384"]))
     await first.shutDown()
 
     // Counted before the queue starts: a job that was running goes on by itself.
