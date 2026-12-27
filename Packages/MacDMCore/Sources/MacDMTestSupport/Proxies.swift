@@ -83,10 +83,19 @@ public final class TestProxy: Sendable {
     public var outgoingPorts: Set<UInt16> { relay.state.withLock { $0.outgoing } }
 }
 
+/// Callers that went away before they had said what they wanted. Such a one was not refused: a
+/// client that gives up a connection it no longer needs is no mistake of the proxy's or its own.
+private let departed = Mutex<Set<ObjectIdentifier>>([])
+
 private extension NWConnection {
     func read(_ minimum: Int, _ maximum: Int) async -> Data? {
         await withCheckedContinuation { continuation in
-            receive(minimumIncompleteLength: minimum, maximumLength: maximum) { data, _, _, _ in continuation.resume(returning: data) }
+            receive(minimumIncompleteLength: minimum, maximumLength: maximum) { [weak self] data, _, isComplete, error in
+                if let self, error != nil || (isComplete && (data?.count ?? 0) < minimum) {
+                    departed.withLock { _ = $0.insert(ObjectIdentifier(self)) }
+                }
+                continuation.resume(returning: data)
+            }
         }
     }
 
@@ -105,8 +114,9 @@ private extension NWConnection {
 private extension TestProxy.Relay {
     func serve(_ client: NWConnection) async {
         let isServed = kind == .socks5 ? await socks(client) : await http(client)
+        let hasLeft = departed.withLock { $0.remove(ObjectIdentifier(client)) != nil }
         if !isServed {
-            state.withLock { $0.refusals += 1 }
+            if !hasLeft { state.withLock { $0.refusals += 1 } }
             client.cancel()
         }
     }
