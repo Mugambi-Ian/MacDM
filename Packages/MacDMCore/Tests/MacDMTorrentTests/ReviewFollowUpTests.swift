@@ -350,4 +350,22 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         #expect(!third.client.blocklist.blocks(other))
         await third.client.shutDown()
     }
+
+    /// Lines of the DAT format were left out, which is a list that blocks nothing.
+    @Test func theDATFormatIsRead() throws {
+        let text = """
+        # comment
+        001.002.003.000 - 001.002.003.255 , 000 , Some name, with-dashes 1.1.1.1
+        004.000.000.000 - 004.000.000.009 , 127 , b
+        005.000.000.000 - 005.000.000.009 , 128 , allowed by its level
+        6.0.0.0-6.0.0.1,100,c
+        7.0.0.0 - 7.0.0.1
+        Bar, Inc:8.0.0.0-8.0.0.1
+        """
+        let list = try IPBlocklist(Data(text.utf8))
+        func blocks(_ host: String) -> Bool { list.contains(PeerAddress(host: host, port: 1)!) }
+        for host in ["1.2.3.0", "1.2.3.255", "4.0.0.9", "6.0.0.1", "7.0.0.0", "8.0.0.1"] { #expect(blocks(host), "\(host)") }
+        for host in ["1.1.1.1", "5.0.0.1", "1.2.4.0"] { #expect(!blocks(host), "\(host)") }
+        #expect(list.rangeCount == 5 && list.ignoredLines == 0)
+    }
 }
