@@ -1,8 +1,8 @@
 # Review of the torrent client
 
-Scope: `Packages/MacDMCore/Sources/MacDMTorrent` as of `05fd664`, merged with `15ddb42` later, read against hostile input. Every fix
-has a test in `ReviewTests.swift` that failed before it. What wp34 adds (proxy, blocklist, super-seeding,
-moving, creating, global write cache) was not merged at that point and is **not** covered.
+Scope: `Packages/MacDMCore/Sources/MacDMTorrent` as of `05fd664`, read against hostile input. Every fix
+has a test in `ReviewTests.swift` that failed before it. The features of wp34 were merged at the end: the
+fixes were fitted to them and all tests run again, but of the new code only the proxy was looked at.
 
 ## Confirmed and fixed
 
@@ -35,6 +35,7 @@ moving, creating, global write cache) was not merged at that point and is **not*
 - Metadata of a magnet link close to 10 MiB might exceed the limit once saved as a torrent file, and be unreadable after a restart.
 - `HTTPReply.parse` starts over with each part received: quadratic, local network only, ended by the 5 s limit.
 - Cost per message grows with the number of waiting pieces (`requestMore`, `needsAny`) in very large torrents. Not measured.
+- A peer that claims to have everything turns super-seeding off for that torrent for good (`seedAppeared`), whether or not it is true.
 
 ## Read and found sound
 
@@ -46,6 +47,7 @@ moving, creating, global write cache) was not merged at that point and is **not*
 - Trackers: size after decompression, transaction ids, intervals, errors without the address.
 - PCP, NAT-PMP, UPnP, local discovery: lengths, same host only, own network only.
 - uTP: windows, numbers around the wrap, acknowledgements of any kind; counts stay right in the new test with random input.
+- Proxy (wp34): every place that opens a connection asks the gate, everything over UDP is off with SOCKS, and our IPv6 address is not told to trackers. `ProxyTests` checks this at the sockets.
 - Encryption `require` never opens a plain connection. BEP 27 in exchange, hole punching, local discovery and metadata.
 - `nonisolated(unsafe)`: two, `UTPStream.id` and `isClosed`, both touched on the service queue only. `@unchecked Sendable`: none.
 
@@ -59,4 +61,4 @@ New tests with random input, seeded and limited by count: `ParserFuzz` (router a
 
 ## Not examined
 
-The code of wp34; the programs in `Tools/` line by line; the HTTP engine behind web seeds; real routers; behaviour in torrents of hundreds of thousands of pieces.
+The rest of wp34 (blocklist, moving and renaming, creating, super-seeding, statistics, watch folder); the programs in `Tools/` line by line; the HTTP engine behind web seeds; real routers; behaviour in torrents of hundreds of thousands of pieces.
