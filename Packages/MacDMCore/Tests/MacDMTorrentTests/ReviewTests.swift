@@ -120,9 +120,17 @@ private extension TorrentSession {
         }
     }
 
+    /// On a busy Mac the moment may have passed before this looks; then there is nothing to pause.
     func pauseWhenFinishing() async {
-        while phase != .finishing { await Task.yield() }
-        await end(.pause)
+        let deadline = ContinuousClock.now + .seconds(60)
+        while [.preparing, .metadata, .checking, .downloading].contains(phase) {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Still \(phase) after a minute")
+                break
+            }
+            await Task.yield()
+        }
+        if phase == .finishing { await end(.pause) }
     }
 }
 

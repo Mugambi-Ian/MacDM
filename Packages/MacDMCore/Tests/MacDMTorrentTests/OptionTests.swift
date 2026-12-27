@@ -138,17 +138,28 @@ private let nowhere = [["http://127.0.0.1:9/a"]]
     // MARK: T58
 
     /// Moves a clock on in small steps, shorter than the burst of a limiter, and waits each time until
-    /// what the limits allow has arrived. How fast this Mac is has no influence on the outcome.
+    /// what the limits allow has arrived, but for three blocks. A wait that began only after the clock had
+    /// moved ends a step later, so when nothing moves any more the clock goes on: the limiter makes up for
+    /// it. How fast this Mac is has no influence on the outcome.
     private func measure(_ clock: ManualClock, _ rates: [Double], _ moved: @Sendable () async -> [Int64]) async {
         let start = await moved()
-        var passed = 0.0
+        var (passed, stops) = (0.0, 0)
         while passed < 10 {
-            await clock.advance(by: .milliseconds(200))
-            passed += 0.2
-            let reached = await eventually(within: .seconds(60)) {
-                zip(zip(await moved(), start), rates).allSatisfy { Double($0.0 - $0.1) >= passed * $1 * 0.95 - 32_768 }
+            await clock.advance(by: .milliseconds(50))
+            passed += 0.05
+            var (last, since) = (await moved(), ContinuousClock.now)
+            while !zip(zip(last, start), rates).allSatisfy({ Double($0.0 - $0.1) >= passed * $1 - 49_152 }) {
+                try? await Task.sleep(for: .milliseconds(5))
+                let new = await moved()
+                if new != last { (last, since) = (new, .now) }
+                guard ContinuousClock.now - since > .seconds(3) else { continue }
+                stops += 1
+                break
             }
-            guard reached else { return }
+            guard stops <= 20 else {
+                Issue.record("after \(passed) s: \(zip(last, start).map { $0 - $1 }) of \(rates.map { $0 * passed })")
+                return
+            }
         }
         let end = await moved()
         for (index, rate) in rates.enumerated() {
