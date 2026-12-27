@@ -387,6 +387,12 @@ public enum JobOrigin: Codable, Sendable, Equatable {
         }
     }
 
+    /// Added without the owner looking at the address or the name. Such a job never overwrites an
+    /// existing file either.
+    public var isUnattended: Bool {
+        if case .feed = self { true } else { false }
+    }
+
     private enum CodingKeys: String, CodingKey { case type, name, adopted, id, itemGUID }
 
     public init(from decoder: any Decoder) throws {

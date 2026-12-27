@@ -32,7 +32,12 @@ struct DuplicateCase: CustomTestStringConvertible, Sendable {
     ] + [JobOrigin.browser(name: "x"), .clipboard, .urlScheme, .service, .shortcut].map { origin in
         DuplicateCase(testDescription: "captured (\(origin)) never overwrites", policy: .overwrite, origin: origin,
                       saved: "a (1).bin", folder: kept, trash: [:])
-    }
+    } + [
+        DuplicateCase(testDescription: "a feed never overwrites", policy: .overwrite, origin: .feed(id: UUID(), itemGUID: "g"),
+                      saved: "a (1).bin", folder: kept, trash: [:]),
+        DuplicateCase(testDescription: "a feed's file, ask, replace", policy: .ask, choice: .replace, origin: .feed(id: UUID(), itemGUID: "g"),
+                      saved: "a.bin", folder: ["a.bin": "new"], trash: ["a.bin": "old"]),
+    ]
 }
 
 @Suite struct FinaliseTests {

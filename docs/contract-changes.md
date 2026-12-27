@@ -116,3 +116,11 @@ All additive: new values come last in their initialisers and have defaults. Data
 | Package.swift | `MacDMTorrentTests` also depends on `MacDMEngine` and `MacDMQueue` | Web seeds are tested with the real engine. No product depends on more than before |
 
 `MacDMModelsTests/CodingTests.swift`: the "every field changed" and defaults tests include the new fields.
+
+## Security review, follow-up
+
+All additive.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `JobOrigin.isUnattended` | A feed's job is added without the owner looking: it never overwrites a file |
