@@ -103,6 +103,10 @@ struct IPBlocklist: Sendable {
             case .four(let a) where length <= 32:
                 let rest = length == 0 ? UInt32.max : (1 << (32 - UInt32(length))) - 1
                 return .four(a & ~rest, a | rest)
+            // Of a network inside ::ffff:0:0/96 the last 32 bits are IPv4.
+            case .four(let a) where (96...128).contains(length) && isMapped(bytes, start, slash):
+                let rest = length == 96 ? UInt32.max : (1 << (128 - UInt32(length))) - 1
+                return .four(a & ~rest, a | rest)
             case .six(let a) where length <= 128:
                 let rest = length == 0 ? UInt128.max : (1 << (128 - UInt128(length))) - 1
                 return .six(a & ~rest, a | rest)
@@ -166,13 +170,22 @@ struct IPBlocklist: Sendable {
         } else {
             return four(bytes, start, end).map(Address.four)
         }
-        // The longest text that is an IPv6 address. None is longer than this.
+        return longestSix(bytes, start, end)
+    }
+
+    /// The longest text that is an IPv6 address. None is longer than this.
+    private static func longestSix(_ bytes: UnsafeRawBufferPointer, _ start: Int, _ end: Int) -> Address? {
         var from = max(start, end - 48)
         while from < end {
             if from == start || bytes[from - 1] == UInt8(ascii: ":"), let six = six(bytes, from, end) { return six }
             from += 1
         }
         return nil
+    }
+
+    /// An IPv4 address that is written as an IPv6 address.
+    private static func isMapped(_ bytes: UnsafeRawBufferPointer, _ start: Int, _ end: Int) -> Bool {
+        if case .four? = longestSix(bytes, start, end) { true } else { false }
     }
 
     private static func address(_ bytes: UnsafeRawBufferPointer, _ start: Int, _ end: Int) -> Address? {
