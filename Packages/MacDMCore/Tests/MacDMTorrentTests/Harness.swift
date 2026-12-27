@@ -20,6 +20,8 @@ final class TestClient: Sendable {
         value.torrentPort = 0
         // Tests of the DHT turn it on.
         value.torrentDHTEnabled = false
+        // So do tests of uTP; the others count TCP connections.
+        value.torrentUTPEnabled = false
         configure(&value)
         let box = SettingsBox(value)
         self.box = box

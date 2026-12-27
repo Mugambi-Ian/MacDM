@@ -1,6 +1,6 @@
 import Foundation
 
-/// Takes packets that arrive on the torrent port. The DHT is one, uTP will be another.
+/// Takes packets that arrive on the torrent port: the DHT and uTP.
 protocol DatagramHandler: AnyObject, Sendable {
     /// Whether this packet belongs to the handler, judged by its first bytes. Called on the socket's queue.
     func accepts(_ packet: Data) -> Bool
@@ -33,6 +33,8 @@ actor UDPPort: QueueActor {
     /// and `register` opens it again.
     @discardableResult
     func rebind(_ wanted: UInt16) throws -> UInt16 {
+        // Both users of the port move it when the setting changes; the second finds it done.
+        if let port, wanted == port || wanted == 0 { return port }
         close()
         return try open(wanted)
     }

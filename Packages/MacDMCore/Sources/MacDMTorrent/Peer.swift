@@ -18,6 +18,8 @@ final class Peer {
     let id: SourceID
     let stream: any ByteStream
     let isIncoming: Bool
+    /// Connected, or being connected, by hole punching.
+    var isPunched = false
     var state: State
     /// When it reached its state, until it is ready.
     var since: Duration
@@ -124,6 +126,9 @@ struct KnownPeer: Sendable {
     var hasConnected = false
     /// What peer exchange said about it. Unconfirmed.
     var hints: PeerExchangeFlags = []
+    /// Connected peers that told us of it, for hole punching. The latest last.
+    var sharedBy: [SourceID] = []
+    static let maximumSharers = 8
 
     mutating func failed(_ now: Duration) {
         connection = nil
