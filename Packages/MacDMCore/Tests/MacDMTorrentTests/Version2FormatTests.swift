@@ -7,6 +7,9 @@ import Testing
 
 private let kib: Int64 = 1024
 
+/// What takes long: one after another, because tests in other modules measure real time.
+@Suite(.serialized) struct Version2FormatTests {}
+
 /// Layouts that are built three times: by the Python reference, by the test support, and parsed.
 struct Layout: Sendable, CustomTestStringConvertible {
     var testDescription: String
@@ -33,44 +36,46 @@ struct Layout: Sendable, CustomTestStringConvertible {
 /// Bencode by hand, for damaged torrents.
 private func text(_ value: String) -> Data { Data("\(value.utf8.count):\(value)".utf8) }
 
-@Test(arguments: Layout.all, [TorrentFixture.Version.v2, .hybrid])
-func T37_theReferenceTheBuilderAndTheParserAgree(_ layout: Layout, _ version: TorrentFixture.Version) async throws {
-    let fixture = TorrentFixture.version2("t", layout.files, version, pieceLength: layout.pieceLength)
-    let folder = try TemporaryDirectory()
-    let reference = try await Version2Reference.build(try writeExactly(fixture, to: folder.url), version, pieceLength: layout.pieceLength)
-    // Only the outcome, not megabytes of digits, when they differ.
-    let (sameInfo, sameTorrent) = (hex(fixture.info) == reference.info, hex(fixture.metainfo) == reference.torrent)
-    #expect(sameInfo && sameTorrent)
-    #expect(fixture.infoHashV2Hex == reference.v2)
+extension Version2FormatTests {
+    @Test(arguments: Layout.all, [TorrentFixture.Version.v2, .hybrid])
+    func T37_theReferenceTheBuilderAndTheParserAgree(_ layout: Layout, _ version: TorrentFixture.Version) async throws {
+        let fixture = TorrentFixture.version2("t", layout.files, version, pieceLength: layout.pieceLength)
+        let folder = try TemporaryDirectory()
+        let reference = try await Version2Reference.build(try writeExactly(fixture, to: folder.url), version, pieceLength: layout.pieceLength)
+        // Only the outcome, not megabytes of digits, when they differ.
+        let (sameInfo, sameTorrent) = (hex(fixture.info) == reference.info, hex(fixture.metainfo) == reference.torrent)
+        #expect(sameInfo && sameTorrent)
+        #expect(fixture.infoHashV2Hex == reference.v2)
 
-    let parsed = try Metainfo(torrentFile: fixture.metainfo)
-    #expect(parsed.infoHash.v2Hex == reference.v2 && parsed.infoHash.v1?.hex == reference.v1)
-    #expect(parsed.isHybrid == (version == .hybrid) && parsed.filesWithoutLayer.isEmpty)
-    let visible = parsed.visibleFiles
-    #expect(visible.map { parsed.files[$0].path } == reference.files.map(\.path))
-    #expect(visible.map { parsed.files[$0].length } == reference.files.map(\.length))
-    #expect(visible.map { parsed.v2?.roots[$0]?.hex ?? "" } == reference.files.map(\.root))
-    let layers = try #require(parsed.v2?.layers)
-    #expect(Dictionary(uniqueKeysWithValues: layers.map { ($0.key.hex, hex(Hash32.joined($0.value))) }) == reference.layers)
-    let sameAgain = hex(parsed.torrentFile()) == reference.torrent
-    #expect(sameAgain)
-    #expect(parsed.state().infoHashV2 == reference.v2 && parsed.state().metaVersion == (version == .hybrid ? .hybrid : .v2))
+        let parsed = try Metainfo(torrentFile: fixture.metainfo)
+        #expect(parsed.infoHash.v2Hex == reference.v2 && parsed.infoHash.v1?.hex == reference.v1)
+        #expect(parsed.isHybrid == (version == .hybrid) && parsed.filesWithoutLayer.isEmpty)
+        let visible = parsed.visibleFiles
+        #expect(visible.map { parsed.files[$0].path } == reference.files.map(\.path))
+        #expect(visible.map { parsed.files[$0].length } == reference.files.map(\.length))
+        #expect(visible.map { parsed.v2?.roots[$0]?.hex ?? "" } == reference.files.map(\.root))
+        let layers = try #require(parsed.v2?.layers)
+        #expect(Dictionary(uniqueKeysWithValues: layers.map { ($0.key.hex, hex(Hash32.joined($0.value))) }) == reference.layers)
+        let sameAgain = hex(parsed.torrentFile()) == reference.torrent
+        #expect(sameAgain)
+        #expect(parsed.state().infoHashV2 == reference.v2 && parsed.state().metaVersion == (version == .hybrid ? .hybrid : .v2))
 
-    // Every piece of the real content is right, and wrong with one bit changed.
-    let geometry = PieceGeometry(parsed)
-    let map = try #require(parsed.version2Map)
-    let verifier = MerklePieceVerifier(parsed, try #require(parsed.v2), map, geometry)
-    #expect(map.files.reduce(0) { $0 + $1.pieceCount } == geometry.pieceCount)
-    for piece in 0..<geometry.pieceCount {
-        var data = fixture.data(offset: geometry.offset(of: piece), length: geometry.size(of: piece))
-        #expect(verifier.check(piece: piece, [data]) == .valid(node: nil))
-        #expect(verifier.check(piece: piece, [data.prefix(5), data.dropFirst(5)]) == .valid(node: nil))
-        data[data.count / 2] ^= 1
-        guard case .wrong(let leaves?) = verifier.check(piece: piece, [data]) else {
-            Issue.record("a changed piece was not recognised")
-            continue
+        // Every piece of the real content is right, and wrong with one bit changed.
+        let geometry = PieceGeometry(parsed)
+        let map = try #require(parsed.version2Map)
+        let verifier = MerklePieceVerifier(parsed, try #require(parsed.v2), map, geometry)
+        #expect(map.files.reduce(0) { $0 + $1.pieceCount } == geometry.pieceCount)
+        for piece in 0..<geometry.pieceCount {
+            var data = fixture.data(offset: geometry.offset(of: piece), length: geometry.size(of: piece))
+            #expect(verifier.check(piece: piece, [data]) == .valid(node: nil))
+            #expect(verifier.check(piece: piece, [data.prefix(5), data.dropFirst(5)]) == .valid(node: nil))
+            data[data.count / 2] ^= 1
+            guard case .wrong(let leaves?) = verifier.check(piece: piece, [data]) else {
+                Issue.record("a changed piece was not recognised")
+                continue
+            }
+            #expect(leaves.count == geometry.blockCount(of: piece))
         }
-        #expect(leaves.count == geometry.blockCount(of: piece))
     }
 }
 
@@ -209,35 +214,37 @@ private extension Data {
     }
 }
 
-@Test func fileTreeFuzz() throws {
-    var random = SeededGenerator(state: 52)
-    let layout = Layout.all[6]
-    let seeds = [TorrentFixture.Version.v2, .hybrid].map { TorrentFixture.version2("t", layout.files, $0, pieceLength: layout.pieceLength).metainfo }
-        + [version2("d1:ad1:bd1:c\(file())ee1:d\(file("i0e", root: nil))e")]
-    var accepted = 0
-    for round in 0..<20_000 {
-        var bytes = [UInt8](seeds[round % seeds.count])
-        for _ in 0...Int.random(in: 0..<3, using: &random) {
-            let position = Int.random(in: 0..<bytes.count, using: &random)
-            switch Int.random(in: 0..<5, using: &random) {
-            case 0: bytes[position] = .random(in: .min ... .max, using: &random)
-            case 1: bytes.remove(at: position)
-            case 2: bytes.insert(contentsOf: ["0:d", "de", "i9e", "2:..", "e", "9"].randomElement(using: &random)!.utf8, at: position)
-            case 3: bytes[position] = "0123456789".utf8.randomElement(using: &random)!
-            default: bytes.insert(contentsOf: bytes[position...].prefix(40), at: position)
+extension Version2FormatTests {
+    @Test func fileTreeFuzz() throws {
+        var random = SeededGenerator(state: 52)
+        let layout = Layout.all[6]
+        let seeds = [TorrentFixture.Version.v2, .hybrid].map { TorrentFixture.version2("t", layout.files, $0, pieceLength: layout.pieceLength).metainfo }
+            + [version2("d1:ad1:bd1:c\(file())ee1:d\(file("i0e", root: nil))e")]
+        var accepted = 0
+        for round in 0..<20_000 {
+            var bytes = [UInt8](seeds[round % seeds.count])
+            for _ in 0...Int.random(in: 0..<3, using: &random) {
+                let position = Int.random(in: 0..<bytes.count, using: &random)
+                switch Int.random(in: 0..<5, using: &random) {
+                case 0: bytes[position] = .random(in: .min ... .max, using: &random)
+                case 1: bytes.remove(at: position)
+                case 2: bytes.insert(contentsOf: ["0:d", "de", "i9e", "2:..", "e", "9"].randomElement(using: &random)!.utf8, at: position)
+                case 3: bytes[position] = "0123456789".utf8.randomElement(using: &random)!
+                default: bytes.insert(contentsOf: bytes[position...].prefix(40), at: position)
+                }
+            }
+            for isStored in [false, true] {
+                guard let parsed = try? Metainfo(torrentFile: Data(bytes), isStored: isStored) else { continue }
+                accepted += 1
+                // Whatever is accepted holds together.
+                let geometry = PieceGeometry(parsed)
+                #expect((0..<geometry.pieceCount).allSatisfy { geometry.size(of: $0) > 0 && geometry.size(of: $0) <= geometry.fullSize(of: $0) })
+                #expect(parsed.files.allSatisfy { $0.isPadding || !$0.path.isEmpty && !$0.path.contains("..") })
+                if let map = parsed.version2Map { #expect(map.files.reduce(0) { $0 + $1.pieceCount } == parsed.pieceCount) }
             }
         }
-        for isStored in [false, true] {
-            guard let parsed = try? Metainfo(torrentFile: Data(bytes), isStored: isStored) else { continue }
-            accepted += 1
-            // Whatever is accepted holds together.
-            let geometry = PieceGeometry(parsed)
-            #expect((0..<geometry.pieceCount).allSatisfy { geometry.size(of: $0) > 0 && geometry.size(of: $0) <= geometry.fullSize(of: $0) })
-            #expect(parsed.files.allSatisfy { $0.isPadding || !$0.path.isEmpty && !$0.path.contains("..") })
-            if let map = parsed.version2Map { #expect(map.files.reduce(0) { $0 + $1.pieceCount } == parsed.pieceCount) }
-        }
+        #expect(accepted > 100)
     }
-    #expect(accepted > 100)
 }
 
 // MARK: Proofs and messages
@@ -273,39 +280,41 @@ private func question(_ request: HashRequest) -> (layer: Int, index: Int, length
     }
 }
 
-@Test func T42_proofFuzz() throws {
-    var random = SeededGenerator(state: 42)
-    let trees = [2, 3, 7, 64, 700, 1_500].map { tree($0) }
-    for _ in 0..<20_000 {
-        let tree = trees.randomElement(using: &random)!
-        let height = tree.layers.count - 1
-        let base = Int.random(in: 0..<height, using: &random)
-        let bits = Int.random(in: 1...min(9, height - base), using: &random)
-        let index = Int.random(in: 0..<(1 << (height - base - bits)), using: &random) << bits
-        var request = HashRequest(root: Hash32(tree.root)!, baseLayer: base, index: index, length: 1 << bits, proofLayers: height - base - 1)
-        var hashes = Hash32.list(tree.answer(layer: base, index: index, length: 1 << bits, proofLayers: height - base - 1))!
-        #expect(request.climb(hashes) == request.root)
-        // One change of the hashes: never accepted.
-        let place = Int.random(in: 0..<hashes.count, using: &random)
-        let before = hashes
-        switch Int.random(in: 0..<4, using: &random) {
-        case 0:
-            var data = hashes[place].data
-            data[Int.random(in: 0..<32, using: &random)] ^= 1 << UInt8.random(in: 0..<8, using: &random)
-            hashes[place] = Hash32(data)!
-        case 1: hashes.remove(at: place)
-        case 2: hashes.insert(hashes[place], at: place)
-        default: hashes.swapAt(place, Int.random(in: 0..<hashes.count, using: &random))
+extension Version2FormatTests {
+    @Test func T42_proofFuzz() throws {
+        var random = SeededGenerator(state: 42)
+        let trees = [2, 3, 7, 64, 700, 1_500].map { tree($0) }
+        for _ in 0..<20_000 {
+            let tree = trees.randomElement(using: &random)!
+            let height = tree.layers.count - 1
+            let base = Int.random(in: 0..<height, using: &random)
+            let bits = Int.random(in: 1...min(9, height - base), using: &random)
+            let index = Int.random(in: 0..<(1 << (height - base - bits)), using: &random) << bits
+            var request = HashRequest(root: Hash32(tree.root)!, baseLayer: base, index: index, length: 1 << bits, proofLayers: height - base - 1)
+            var hashes = Hash32.list(tree.answer(layer: base, index: index, length: 1 << bits, proofLayers: height - base - 1))!
+            #expect(request.climb(hashes) == request.root)
+            // One change of the hashes: never accepted.
+            let place = Int.random(in: 0..<hashes.count, using: &random)
+            let before = hashes
+            switch Int.random(in: 0..<4, using: &random) {
+            case 0:
+                var data = hashes[place].data
+                data[Int.random(in: 0..<32, using: &random)] ^= 1 << UInt8.random(in: 0..<8, using: &random)
+                hashes[place] = Hash32(data)!
+            case 1: hashes.remove(at: place)
+            case 2: hashes.insert(hashes[place], at: place)
+            default: hashes.swapAt(place, Int.random(in: 0..<hashes.count, using: &random))
+            }
+            if hashes != before { #expect(request.climb(hashes) != request.root) }
+            // Numbers of any size in the request: no crash.
+            request.baseLayer = [0, 1, 48, 49, 63, 64, 1 << 31, 0xFFFF_FFFF].randomElement(using: &random)!
+            request.index = Int(UInt32.random(in: .min ... .max, using: &random))
+            request.length = [0, 1, 2, 3, 512, 1_024, 1 << 31, 0xFFFF_FFFF].randomElement(using: &random)!
+            request.proofLayers = [0, 1, 47, 48, 49, 0xFFFF_FFFF].randomElement(using: &random)!
+            _ = request.climb(hashes)
+            _ = request.fits(height: height)
+            #expect(request.hashCount >= 0)
         }
-        if hashes != before { #expect(request.climb(hashes) != request.root) }
-        // Numbers of any size in the request: no crash.
-        request.baseLayer = [0, 1, 48, 49, 63, 64, 1 << 31, 0xFFFF_FFFF].randomElement(using: &random)!
-        request.index = Int(UInt32.random(in: .min ... .max, using: &random))
-        request.length = [0, 1, 2, 3, 512, 1_024, 1 << 31, 0xFFFF_FFFF].randomElement(using: &random)!
-        request.proofLayers = [0, 1, 47, 48, 49, 0xFFFF_FFFF].randomElement(using: &random)!
-        _ = request.climb(hashes)
-        _ = request.fits(height: height)
-        #expect(request.hashCount >= 0)
     }
 }
 
@@ -334,16 +343,18 @@ private func question(_ request: HashRequest) -> (layer: Int, index: Int, length
     }
 }
 
-@Test func hashMessageFuzz() {
-    var random = SeededGenerator(state: 21)
-    for _ in 0..<20_000 {
-        var body = Data([UInt8.random(in: 21...23, using: &random)]) + Data((0..<48).map { _ in UInt8.random(in: .min ... .max, using: &random) })
-        if Bool.random(using: &random) { body += Data(count: Int.random(in: 0..<200, using: &random)) }
-        if Bool.random(using: &random) { body = body.prefix(Int.random(in: 1...body.count, using: &random)) }
-        var parser = PeerMessageParser()
-        parser.append(ScriptedPeer.word(UInt32(body.count)) + body)
-        guard let messages = try? parser.messages() else { continue }
-        for case .hashes(let request, let data) in messages { _ = request.climb(Hash32.list(data) ?? []) }
+extension Version2FormatTests {
+    @Test func hashMessageFuzz() {
+        var random = SeededGenerator(state: 21)
+        for _ in 0..<20_000 {
+            var body = Data([UInt8.random(in: 21...23, using: &random)]) + Data((0..<48).map { _ in UInt8.random(in: .min ... .max, using: &random) })
+            if Bool.random(using: &random) { body += Data(count: Int.random(in: 0..<200, using: &random)) }
+            if Bool.random(using: &random) { body = body.prefix(Int.random(in: 1...body.count, using: &random)) }
+            var parser = PeerMessageParser()
+            parser.append(ScriptedPeer.word(UInt32(body.count)) + body)
+            guard let messages = try? parser.messages() else { continue }
+            for case .hashes(let request, let data) in messages { _ = request.climb(Hash32.list(data) ?? []) }
+        }
     }
 }
 
