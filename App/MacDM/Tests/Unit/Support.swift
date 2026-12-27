@@ -16,6 +16,17 @@ final class FakeSystem: SystemActing {
     var recycled: [URL] = []
     var refusesToRecycle: Set<URL> = []
 
+    /// What the owner picks in the next panels.
+    var choices: [URL] = []
+    var asked: [FileChoice] = []
+    var output: URL?
+
+    func choose(_ choice: FileChoice) async -> URL? {
+        asked.append(choice)
+        return choices.isEmpty ? nil : choices.removeFirst()
+    }
+    func chooseOutput(_ name: String) async -> URL? { output }
+
     func open(_ url: URL) { opened.append(url) }
     func reveal(_ urls: [URL]) { revealed += urls }
     func copy(_ text: String) { copied = text }

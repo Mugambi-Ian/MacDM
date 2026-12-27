@@ -75,6 +75,12 @@ final class AppModel {
     var removal: Removal?
     var fileRemoval: Removal?
     var prompt: Prompt?
+    /// The "Create Torrent…" sheet.
+    var creation: CreateTorrentForm?
+    /// Torrent files that could not be added from the watch folder, the newest first.
+    var watchFolderProblems: [WatchFolderNotice] = []
+    @ObservationIgnored var optionChanges: Task<Void, Never>?
+    @ObservationIgnored private var watching: Task<Void, Never>?
     var alertMessage: String?
     var isChoosingTorrent = false
     /// Opens or fronts the torrent inspector window.
@@ -180,6 +186,9 @@ final class AppModel {
                 self.handle(event)
             }
         }
+        // Before the queue starts: a folder that is missing is reported once.
+        let problems = await queue.watchFolderProblems()
+        watching = Task { [weak self] in for await problem in problems { self?.watchFolderFailed(problem) } }
         do {
             try await queue.start()
         } catch {
@@ -206,6 +215,7 @@ final class AppModel {
         await queue.shutDown()
         // The queue ends the stream, after its last changes.
         await eventTask?.value
+        watching?.cancel()
         desktop?.notifications.flush()
         await desktop?.notifications.settle()
     }

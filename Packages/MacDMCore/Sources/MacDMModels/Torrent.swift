@@ -143,7 +143,7 @@ public struct TorrentFile: Codable, Sendable, Equatable {
     }
 }
 
-public enum SeedPolicy: Codable, Sendable, Equatable {
+public enum SeedPolicy: Codable, Sendable, Hashable {
     case stopWhenComplete
     /// Uploaded bytes divided by the size of the wanted files.
     case untilRatio(Double)
@@ -524,11 +524,14 @@ public struct TorrentActivity: Sendable, Equatable {
     public var peersConnected: Int
     public var seedsConnected: Int
     public var peersKnown: Int
+    /// Complete copies among this Mac and the connected peers. nil: not known.
+    public var availability: Double?
 
     public init(phase: TorrentProgress.Phase, isQueuedForSeeding: Bool = false, uploadBytesPerSecond: Double = 0,
                 uploadedBytes: Int64 = 0, ratio: Double = 0, peersConnected: Int = 0, seedsConnected: Int = 0,
-                peersKnown: Int = 0) {
+                peersKnown: Int = 0, availability: Double? = nil) {
         self.phase = phase
+        self.availability = availability
         self.isQueuedForSeeding = isQueuedForSeeding
         self.uploadBytesPerSecond = uploadBytesPerSecond
         self.uploadedBytes = uploadedBytes
@@ -541,7 +544,8 @@ public struct TorrentActivity: Sendable, Equatable {
     public init(_ progress: TorrentProgress) {
         self.init(phase: progress.phase, uploadBytesPerSecond: progress.uploadBytesPerSecond,
                   uploadedBytes: progress.uploadedBytes, ratio: progress.ratio, peersConnected: progress.peersConnected,
-                  seedsConnected: progress.seedsConnected, peersKnown: progress.peersKnown)
+                  seedsConnected: progress.seedsConnected, peersKnown: progress.peersKnown,
+                  availability: progress.pieces == nil ? nil : progress.availability)
     }
 }
 

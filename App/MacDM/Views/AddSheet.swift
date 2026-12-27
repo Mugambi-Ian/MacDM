@@ -227,6 +227,10 @@ struct AddSheet: View {
             }
             Toggle("Start immediately", isOn: $form.startImmediately)
                 .toggleStyle(.checkbox)
+            if form.torrentURL != nil {
+                Toggle("Add to the top of the queue", isOn: $form.addToTop)
+                    .toggleStyle(.checkbox)
+            }
         }
     }
 
@@ -244,6 +248,13 @@ struct AddSheet: View {
                 } else {
                     SeedingPicker(title: "Seeding", choice: Binding(
                         get: { form.torrent.seeding }, set: { form.torrent.seeding = $0 }))
+                    Toggle("Skip the hash check", isOn: Binding(
+                        get: { form.torrent.skipsCheck }, set: { form.torrent.skipsCheck = $0 }))
+                        .toggleStyle(.checkbox)
+                    Label("Files that are there already are taken as they are. If they are damaged or incomplete, you may share bad data.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 LabeledContent("Speed limit") {
                     HStack {

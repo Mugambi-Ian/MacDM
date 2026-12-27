@@ -4,7 +4,7 @@ import MacDMTorrent
 
 /// The queue as the app sees it: the public interface of `QueueController`, plus `probe`, which the
 /// Add sheet needs and which the adapter forwards to the engine.
-protocol QueueFacade: Sendable {
+protocol QueueFacade: TorrentFacade {
     /// Each call returns an independent stream that begins with every loaded job and a summary.
     func events() async -> AsyncStream<QueueEvent>
     func start() async throws

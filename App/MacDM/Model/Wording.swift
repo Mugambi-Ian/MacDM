@@ -23,6 +23,6 @@ enum RemovalWording {
     static func deleteTitle(_ jobs: [Job]) -> String {
         jobs.count == 1
             ? String(localized: "Move “\(jobs[0].name)” to the Trash and remove it from the list?")
-            : String(localized: "Move \(jobs.count) files to the Trash and remove them from the list?")
+            : String(localized: "Move the files of \(jobs.count) downloads to the Trash and remove them from the list?")
     }
 }

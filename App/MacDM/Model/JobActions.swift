@@ -17,6 +17,9 @@ struct ActionItem: Equatable, Sendable {
     var hasTorrentFiles: Bool
     var isArchive: Bool
     var isChecksumMismatch: Bool
+    var options: TorrentOptions?
+    var seedPolicy: SeedPolicy?
+    var filesProblem: TorrentFilesProblem?
 
     enum Seeding: Equatable, Sendable { case on, off }
 
@@ -37,6 +40,9 @@ struct ActionItem: Equatable, Sendable {
         let path = job.status == .completed ? job.finalPath : nil
         isArchive = job.kind == .http && path.map { Category.classify(fileName: ($0 as NSString).lastPathComponent) == .archives } == true
         isChecksumMismatch = job.isChecksumMismatch
+        options = job.torrent?.options
+        seedPolicy = job.torrent?.seedPolicy
+        filesProblem = job.torrentFilesProblem
     }
 }
 
@@ -55,6 +61,7 @@ enum JobAction: CaseIterable, Sendable {
     case category
     case verify, extract, keepAnyway
     case startSeeding, stopSeeding, copyMagnet, copyInfoHash, chooseFiles, recheck, reannounce
+    case forceStart, torrentOptions, uploadLimit, superSeeding, setLocation, rename, locate, stopFileWork
     case downloadAgain, remove, removeAndDelete
 
     func isEnabled(for items: [ActionItem]) -> Bool {
@@ -63,7 +70,8 @@ enum JobAction: CaseIterable, Sendable {
         let single = items.count == 1 ? items[0] : nil
         let unfinished: Set<JobStatus> = [.queued, .running, .paused, .waiting, .failed]
         switch self {
-        case .open, .quickLook, .copyPath, .removeAndDelete: return items.contains { $0.finalPath != nil }
+        case .open, .quickLook, .copyPath: return items.contains { $0.finalPath != nil }
+        case .removeAndDelete: return items.contains { $0.finalPath != nil || $0.hasTorrentFiles }
         case .showInFinder, .copyLink, .priority, .moveTop, .moveBottom, .category, .remove: return true
         case .resume: return any([.paused, .failed])
         case .pause: return any([.queued, .running, .waiting])
@@ -81,9 +89,16 @@ enum JobAction: CaseIterable, Sendable {
         case .startSeeding: return items.contains { $0.seeding == .off && ($0.status != .completed || $0.finalPath != nil) }
         case .stopSeeding: return items.contains { $0.seeding == .on }
         case .copyMagnet, .copyInfoHash: return items.contains { $0.seeding != nil }
-        case .chooseFiles: return single.map { $0.hasTorrentFiles && $0.status != .completed && $0.status != .processing } ?? false
+        case .chooseFiles: return single.map { $0.hasTorrentFiles && $0.status != .processing } ?? false
         case .recheck: return items.contains { $0.hasTorrentFiles }
         case .reannounce: return items.contains { $0.seeding != nil && ($0.status == .running || $0.status == .completed && $0.seeding == .on) }
+        case .forceStart, .torrentOptions, .uploadLimit: return items.contains { $0.options != nil }
+        // Only a torrent that has everything can hide some of it.
+        case .superSeeding: return items.contains { $0.status == .completed && $0.seeding == .on }
+        case .setLocation: return items.contains { $0.options != nil && $0.status != .processing && $0.filesProblem != .missing }
+        case .rename: return single?.options != nil && single?.status != .processing && single?.filesProblem != .missing
+        case .locate: return single?.filesProblem != nil
+        case .stopFileWork: return items.contains { $0.hasTorrentFiles }
         case .downloadAgain: return any([.completed, .failed])
         }
     }

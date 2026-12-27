@@ -18,7 +18,7 @@ enum TableColumnID {
 
     static func isDefaultVisible(_ column: SortColumn) -> Bool {
         ![.connections, .category, .host, .priority, .seeds, .peers, .ratio, .uploaded, .uploadSpeed,
-          .downloadLimit, .tracker, .completedOn].contains(column)
+          .downloadLimit, .tracker, .completedOn, .availability, .uploadLimit].contains(column)
     }
 
     static func title(_ column: SortColumn) -> String {
@@ -39,6 +39,8 @@ enum TableColumnID {
         case .uploaded: String(localized: "Uploaded")
         case .uploadSpeed: String(localized: "Upload Speed")
         case .downloadLimit: String(localized: "Download Limit")
+        case .availability: String(localized: "Availability")
+        case .uploadLimit: String(localized: "Upload Limit")
         case .tracker: String(localized: "Tracker")
         case .completedOn: String(localized: "Completed On")
         }
@@ -226,6 +228,20 @@ struct JobTable: View {
                 }
                 .width(min: 80, ideal: 150)
                 .customizationID(SortColumn.completedOn.rawValue)
+                .defaultVisibility(.hidden)
+
+                TableColumn(TableColumnID.title(.availability), sortUsing: ColumnSort(column: .availability)) { box in
+                    TextCell(box: box) { Format.ratio($0.availability) }
+                }
+                .width(min: 50, ideal: 80)
+                .customizationID(SortColumn.availability.rawValue)
+                .defaultVisibility(.hidden)
+
+                TableColumn(TableColumnID.title(.uploadLimit), sortUsing: ColumnSort(column: .uploadLimit)) { box in
+                    TextCell(box: box) { $0.uploadLimit.map { Format.speed(Double($0)) } ?? Format.none }
+                }
+                .width(min: 60, ideal: 90)
+                .customizationID(SortColumn.uploadLimit.rawValue)
                 .defaultVisibility(.hidden)
             }
         } rows: {
