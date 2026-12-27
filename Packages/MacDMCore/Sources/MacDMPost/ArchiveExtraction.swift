@@ -115,7 +115,7 @@ struct ArchiveExtraction: Sendable {
                 return try outcome(for: error, source)
             }
         }
-        return try await extract(source, volumes: volumes, with: extractor, password: password, listed: listed ?? [],
+        return try await extract(source, volumes: volumes, with: extractor, password: password, listed: listed,
                                  usesBsdtarForRar: usesBsdtarForRar, progress: progress)
     }
 
@@ -164,7 +164,7 @@ struct ArchiveExtraction: Sendable {
     }
 
     private func extract(
-        _ source: ArchiveSource, volumes: [URL], with extractor: Extractor, password: String, listed: [ArchiveEntry],
+        _ source: ArchiveSource, volumes: [URL], with extractor: Extractor, password: String, listed: [ArchiveEntry]?,
         usesBsdtarForRar: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Outcome {
         let folder = source.first.deletingLastPathComponent()
@@ -177,6 +177,9 @@ struct ArchiveExtraction: Sendable {
         let content = staging + "/content"
         guard mkdir(content, 0o755) == 0 else { return .failed("The folder to extract into could not be made.") }
 
+        // Two tools can read one file differently, so what was listed is no promise.
+        let limit = listed.map(Extractor.writeLimit) ?? .max
+        let listed = listed ?? []
         var warnings: [String] = []
         var verified = true
         do {
@@ -187,7 +190,7 @@ struct ArchiveExtraction: Sendable {
                 if !clean { warnings.append("The unpacker reported problems; check the extracted files.") }
             } else {
                 let clean = try await extractor.extract(
-                    source, password: password, into: content, staging: staging, progress: progress)
+                    source, password: password, into: content, staging: staging, limit: limit, progress: progress)
                 if !clean { warnings.append("7-Zip reported problems; check the extracted files.") }
             }
         } catch let failure as ExtractorFailure {
@@ -199,6 +202,7 @@ struct ArchiveExtraction: Sendable {
         let mark = Quarantine.read(source.first)
         guard around == ["content"], ExtractedTree.secure(URL(filePath: content, directoryHint: .isDirectory), quarantine: mark)
         else { return .hostile }
+        guard ExtractedTree.size(content) <= limit else { return .failed("It holds more than it says.") }
         if usesBsdtarForRar {
             switch try RarVerification.check(content, listed, progress: { progress(0.9 + $0 * 0.1) }) {
             case .correct(let unchecked):

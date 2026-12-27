@@ -388,7 +388,7 @@ public actor FeedController {
             failures = state.failures
             commit(state, for: id)
             disable = error == .httpStatus(410)
-            Self.log.notice("Feed check failed for \(feed.url.host() ?? "?", privacy: .public)")
+            Self.log.notice("Feed check failed for \(feed.url.host() ?? "?", privacy: .private)")
         }
 
         let checked = current

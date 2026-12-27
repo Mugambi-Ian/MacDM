@@ -446,6 +446,51 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
                          "com.example.tag", nil, 0, 0, 0) == 1)
     }
 
+    /// ditto gives back the access list that the archive carries. One that forbids attributes would
+    /// keep the quarantine mark off the file, and one that forbids deleting would outlive clean-up.
+    @Test func anAccessListInAMacZipDoesNotKeepTheQuarantineMarkOff() async throws {
+        let world = try ArchiveWorld()
+        try world.write("src/run.command", Data("#!/bin/sh\n".utf8))
+        let rule = "everyone deny writeextattr,writeattr,delete"
+        try await world.tool("/bin/chmod", ["+a", rule, "src/run.command"])
+        try await world.tool("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "src", "mac.zip"])
+        try await world.tool("/bin/chmod", ["-N", "src/run.command"])
+        let mark = Data("0083;00000000;MacDM;".utf8)
+        let job = try world.place(world.work.appending(path: "mac.zip"))
+        #expect(Quarantine.write(mark, to: world.downloads.appending(path: "mac.zip").path(percentEncoded: false)))
+
+        #expect(await Outcome(world.processor().run(job, partPath: "")).warnings.isEmpty)
+        let file = world.downloads.appending(path: "mac/run.command")
+        #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+        #expect(Quarantine.read(file) == mark)
+        try FileManager.default.removeItem(at: file)
+    }
+
+    /// ditto reads a zip from front to back and unpacks entries that its directory, which is what
+    /// gets listed and measured, does not mention.
+    @Test func aMacZipThatHoldsMoreThanItListsIsRefused() async throws {
+        let world = try ArchiveWorld()
+        let script = """
+        import struct, sys, zlib
+        body, directory, count = b'', b'', 0
+        for name, data, listed in [(b'hidden.bin', bytes(100 << 20), False), (b'a.txt', b'hi', True), (b'__MACOSX/', b'', True)]:
+            deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
+            packed = deflate.compress(data) + deflate.flush()
+            fields = (20, 0, 8, 0, 0x5a21, zlib.crc32(data), len(packed), len(data), len(name), 0)
+            if listed:
+                count += 1
+                directory += struct.pack('<IHHHHHHIIIHHHHHII', 0x02014b50, 0x314, *fields, 0, 0, 0, 0o100644 << 16, len(body)) + name
+            body += struct.pack('<IHHHHHIIIHH', 0x04034b50, *fields) + name + packed
+        end = struct.pack('<IHHHHIIH', 0x06054b50, 0, 0, count, count, len(directory), len(body), 0)
+        open(sys.argv[1], 'wb').write(body + directory + end)
+        """
+        let archive = world.work.appending(path: "bomb.zip")
+        try await world.tool("/usr/bin/python3", ["-I", "-c", script, archive.path(percentEncoded: false)])
+        let outcome = await Outcome(world.processor().run(try world.place(archive), partPath: ""))
+        #expect(outcome.warnings == ["“bomb.zip” was not extracted. It holds more than it says."])
+        #expect(world.listing() == ["bomb.zip"])
+    }
+
     @Test(arguments: ["p.tar.gz", "p.tar.xz"])
     func compressedTarIsUnpackedAllTheWay(_ name: String) async throws {
         let world = try ArchiveWorld()
