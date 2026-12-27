@@ -54,14 +54,26 @@ Transfer tests are in `Version2TransferTests`, the others in `Version2FormatTest
 | `Extensions.swift` | Metadata is also served while piece hashes are missing |
 | `Torrents.swift` (test support) | `ScriptedSeeder` answers for the hash it is asked for, can refuse others and answer hash requests |
 | `FormatTests.swift`, `CodingTests.swift` | Version 2 is accepted now; the new model fields |
+| `Harness.swift`, `TransferTests.swift` | Waits give up after 2 minutes instead of 30 s; T9 no longer counts blocks still on their way to the killed leecher |
 | Models | See `docs/contract-changes.md` |
+
+## Left for the integrator, outside this package's files
+
+WP28 was written for version 1 hashes only. For a job with a pure version 2 torrent, `infoHash` holds the
+shortened SHA-256 hash, so:
+
+- `JobRow.magnetLink` and `TorrentLink.plainMagnet` make a `urn:btih:` link that finds nothing. With
+  `infoHashV2` set, the link needs `xt=urn:btmh:1220<infoHashV2>`; a hybrid can have both.
+- `QueueController.job(withHash:)` and `AppModel.torrentJob` look only at `infoHash`, so the same hybrid
+  added by its other hash is not found; the second job then fails with `jobAlreadyRunning`.
+- `ClipboardRules` recognises only `urn:btih:` links as the same torrent.
 
 ## Not verified
 
 - No other BitTorrent client and no torrent made by other software has been tried.
 - The metadata that a peer sends (at most 10 MiB) is hashed on the session's queue, as before this package:
   the answer decides at once whether the peer is struck. Everything else is hashed on the hash queue.
-- The app does not use the torrent client yet (WP28), so nothing was checked by running it.
+- The app was not started. It uses the torrent client since WP28, which was merged at the end.
 
 ## Test run
 
