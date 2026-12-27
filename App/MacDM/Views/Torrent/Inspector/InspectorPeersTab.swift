@@ -54,7 +54,7 @@ struct InspectorPeersTab: View {
             Button("Ban", role: .destructive) { Task { await inspector.confirmBan(ban) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("The ban applies to all torrents and lasts until MacDM quits. To undo it, go to Settings > Torrents > Banned Peers.")
+            Text("The ban applies to all torrents and lasts until you undo it in Settings > Torrents > Banned Peers.")
         }
         .onChange(of: inspector.peerSort) {
             AccessibilityNotification.Announcement(inspector.peerSort.announcement).post()

@@ -2072,7 +2072,7 @@
     "Peers from other peers" : {
 
     },
-    "Peers you ban, and peers that send wrong data three times, are kept out of all torrents until MacDM quits." : {
+    "Peers you ban are kept out of all torrents until you remove them here. Peers that send wrong data three times are kept out until MacDM quits." : {
 
     },
     "Piece" : {
@@ -2730,7 +2730,7 @@
     "The API key was not accepted." : {
 
     },
-    "The ban applies to all torrents and lasts until MacDM quits. To undo it, go to Settings > Torrents > Banned Peers." : {
+    "The ban applies to all torrents and lasts until you undo it in Settings > Torrents > Banned Peers." : {
 
     },
     "The blocklist is off, so nobody is blocked." : {

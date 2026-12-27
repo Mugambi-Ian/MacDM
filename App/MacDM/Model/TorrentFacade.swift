@@ -33,7 +33,7 @@ protocol TorrentFacade: Sendable {
     func unban(_ address: String) async
     /// Returns before it is known whether anybody answers there.
     func addPeer(_ id: Job.ID, _ address: String, port: Int) async throws(PeerCommandError)
-    /// In all torrents, until `unban` or until MacDM quits.
+    /// In all torrents, until `unban`; the owner's bans survive a restart.
     func banPeer(_ address: String, port: Int) async throws(PeerCommandError)
     /// nil without a torrent client.
     func torrentStatistics() async -> TorrentStatistics?
