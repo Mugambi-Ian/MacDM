@@ -388,7 +388,7 @@ public enum JobOrigin: Codable, Sendable, Equatable {
     }
 
     /// Added without the owner looking at the address or the name. Such a job never overwrites an
-    /// existing file either.
+    /// existing file either, and is not sent to a nearer network than its address is on.
     public var isUnattended: Bool {
         if case .feed = self { true } else { false }
     }

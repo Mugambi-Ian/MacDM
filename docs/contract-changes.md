@@ -124,3 +124,6 @@ All additive.
 | Module | Change | Why |
 |---|---|---|
 | MacDMModels | `JobOrigin.isUnattended` | A feed's job is added without the owner looking: it never overwrites a file |
+| MacDMModels | `URL.isNearer(than:)`, `JobRequest.refusesNearerAddresses` (false; `init(job:)` sets it for unattended jobs) | A redirect or playlist of a feed's download may not lead to the local network or this Mac from farther away |
+| MacDMFeeds | `FeedError.nearerAddress` | The same for the feed itself. Exhaustive switches need the case |
+| MacDMTestSupport | `RemoteStandIn` | Plays servers on the internet, without a network |

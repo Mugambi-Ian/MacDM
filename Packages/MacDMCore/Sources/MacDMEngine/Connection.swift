@@ -158,6 +158,10 @@ final class Connection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             fetch.outcome = .protocolViolation("redirect to an address that is not http or https")
             return completionHandler(nil)
         }
+        guard requests().mayFollow(from: task.originalRequest?.url, to: url) else {
+            fetch.outcome = .protocolViolation(FetchFailure.nearerAddress)
+            return completionHandler(nil)
+        }
         completionHandler(requests().request(url, range: fetch.plan.range, ifRange: fetch.plan.validators.ifRange))
     }
 

@@ -17,10 +17,14 @@ public struct JobRequest: Sendable, Equatable {
     public var request: RequestContext
     /// nil: read the job's secrets from the secret store. Set when probing a draft that has no job yet.
     public var inlineSecrets: JobSecrets?
+    /// Redirects, and addresses found in a playlist, may not be nearer than the source they come from
+    /// (`URL.isNearer`). Set for jobs that were added without the owner looking.
+    public var refusesNearerAddresses: Bool
 
     public init(jobID: Job.ID = UUID(), name: String = "", explicitName: Bool = false, sources: [Source],
                 destinationDirectory: String, expectedTotal: Int64? = nil, connectionPolicy: ConnectionPolicy = .default,
-                speedLimit: Int64? = nil, request: RequestContext = RequestContext(), inlineSecrets: JobSecrets? = nil) {
+                speedLimit: Int64? = nil, request: RequestContext = RequestContext(), inlineSecrets: JobSecrets? = nil,
+                refusesNearerAddresses: Bool = false) {
         self.jobID = jobID
         self.name = name
         self.explicitName = explicitName
@@ -31,12 +35,14 @@ public struct JobRequest: Sendable, Equatable {
         self.speedLimit = speedLimit
         self.request = request
         self.inlineSecrets = inlineSecrets
+        self.refusesNearerAddresses = refusesNearerAddresses
     }
 
     public init(job: Job) {
         self.init(jobID: job.id, name: job.name, explicitName: job.explicitName, sources: job.sources,
                   destinationDirectory: job.destinationDirectory, expectedTotal: job.totalBytes,
-                  connectionPolicy: job.connectionPolicy, speedLimit: job.speedLimit, request: job.request)
+                  connectionPolicy: job.connectionPolicy, speedLimit: job.speedLimit, request: job.request,
+                  refusesNearerAddresses: job.origin.isUnattended)
     }
 }
 

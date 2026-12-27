@@ -281,6 +281,13 @@ struct RequestFactory: Sendable {
     var userAgent: String
     /// nil: no proxy, or none that needs a password.
     var proxyLogin: ProxyLogin?
+    var refusesNearerAddresses = false
+
+    /// Whether a request for `origin` may go on to `target`. Ask before `target` is contacted.
+    func mayFollow(from origin: URL?, to target: URL) -> Bool {
+        guard refusesNearerAddresses else { return true }
+        return origin.map { !target.isNearer(than: $0) } ?? false
+    }
 
     func request(_ url: URL, range: Range<Int64>?, ifRange: String?) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
