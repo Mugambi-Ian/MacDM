@@ -64,5 +64,11 @@ final class ManagerImportSession: Identifiable {
         apps.cancel()
     }
 
+    /// When quitting: nothing begins any more, and what was made for an import is gone.
+    func stop() async {
+        isClosed = true
+        await apps.stop()
+    }
+
     func reopen() { isClosed = false }
 }

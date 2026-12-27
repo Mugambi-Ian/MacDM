@@ -168,6 +168,23 @@ struct WelcomeTests {
         #expect(otherApps[\.stopped] == 1 && browsers[\.imported].isEmpty && welcome.action == .startImport)
     }
 
+    @Test func quittingDuringHyperDMsImportStartsNoOther() async throws {
+        offerHyperDM()
+        otherApps[\.scan] = OtherAppSamples.scan
+        fixture.useSupport(importer: hyperDM, otherApps: otherApps)
+        fixture.model.showImportSheet()
+        let sheet = try #require(fixture.model.importSession)
+        await sheet.load()
+        let gate = AsyncStream<Void>.makeStream()
+        hyperDM[\.gate] = gate.stream
+        let work = Task { await sheet.startImport() }
+        await fixture.eventually { hyperDM[\.committed].count == 1 }
+        await fixture.model.shutDown()
+        gate.continuation.finish()
+        _ = await work.value
+        #expect(otherApps[\.imported].isEmpty)
+    }
+
     @Test func quittingWaitsForAnImportFromOtherApps() async throws {
         otherApps[\.scan] = OtherAppSamples.scan
         fixture.useSupport(importer: hyperDM, otherApps: otherApps)

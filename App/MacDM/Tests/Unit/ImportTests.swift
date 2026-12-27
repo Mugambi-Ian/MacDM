@@ -16,6 +16,8 @@ final class FakeImporter: HyperDMImporting {
         var events: [ImportEvent] = []
         var committed: [ImportOptions] = []
         var plans = 0
+        /// The events come once this is finished.
+        var gate: AsyncStream<Void>?
         var report: ImportReport?
     }
 
@@ -35,6 +37,7 @@ final class FakeImporter: HyperDMImporting {
     func commit(_ plan: ImportPlan, options: ImportOptions) async -> AsyncStream<ImportEvent> {
         self[\.committed].append(options)
         let events = self[\.events]
+        if let gate = self[\.gate] { for await _ in gate {} }
         return AsyncStream { continuation in
             for event in events { continuation.yield(event) }
             continuation.finish()

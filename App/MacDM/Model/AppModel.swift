@@ -282,9 +282,9 @@ final class AppModel {
         desktop?.stop()
         // First, so that a browser is not told of a download that the queue no longer takes.
         await live?.stop()
-        await importSession?.apps.stop()
+        await importSession?.stop()
         await browserImport?.stop()
-        await welcome?.managers.apps.stop()
+        await welcome?.managers.stop()
         await welcome?.browsers.stop()
         await settingsSave?.value
         await queue.shutDown()
