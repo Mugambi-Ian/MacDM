@@ -30,8 +30,21 @@ enum Format {
         return row.total.map(bytes) ?? none
     }
 
-    /// A power of two, so that it reads "16 KB" and not "16.4 KB".
-    static func pieceLength(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .memory)) }
+    /// A piece is a power of two, so it is told in binary units: "256 KiB", "4 MiB". So is a part of one.
+    static func pieceLength(_ bytes: Int64) -> String {
+        let bytes = max(0, bytes)
+        guard bytes >= 1_024 else { return String(localized: "\(bytes.formatted()) bytes") }
+        var value = Double(bytes) / 1_024, unit = "KiB"
+        // Rounded first: 1,023.99 KiB is 1 MiB.
+        for next in ["MiB", "GiB"] where (value * 10).rounded() / 10 >= 1_024 { value /= 1_024; unit = next }
+        return "\(value.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
+    }
+
+    /// One unit, for a narrow column: "21 min".
+    static func compact(_ duration: Duration) -> String {
+        let allowed: Set<Duration.UnitsFormatStyle.Unit> = duration < .seconds(60) ? [.seconds] : [.days, .hours, .minutes]
+        return duration.formatted(.units(allowed: allowed, width: .abbreviated, maximumUnitCount: 1))
+    }
 
     static func timeLeft(_ duration: Duration?) -> String {
         guard let duration else { return none }

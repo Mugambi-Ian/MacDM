@@ -161,13 +161,19 @@ extension AppModel {
                 for await event in await queue.extract(id) {
                     switch event {
                     case .failed(let error, _):
-                        alertMessage = error.message
+                        let next = error.code == "extractionFailed"
+                            ? " " + String(localized: "Try Extract again, or download the archive again.") : ""
+                        alert = AppAlert(title: String(localized: "“\(boxes[id]?.row.job.name ?? "")” was not extracted"),
+                                         detail: error.message + next)
                         // Not when it was cancelled, or is being extracted already.
                         if error.code == "extractionFailed" { await queue.setExtraction(id, ExtractionResult(problem: error.message)) }
                     case .done(let job):
                         await queue.setExtraction(id, job.extraction)
                         let new = job.warnings.filter { boxes[id]?.row.job.warnings.contains($0) == false }
-                        if !new.isEmpty { alertMessage = new.joined(separator: "\n") }
+                        if !new.isEmpty {
+                            alert = AppAlert(title: String(localized: "“\(job.name)” was extracted with warnings"),
+                                             detail: new.joined(separator: "\n") + "\n" + String(localized: "Check the extracted files."))
+                        }
                     case .stage, .fraction, .warning: break
                     }
                 }
@@ -241,7 +247,8 @@ extension AppModel {
             if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
                 system.open(file)
             } else {
-                alertMessage = String(localized: "“\(file.lastPathComponent)” can’t be found. It may have been moved or deleted.")
+                alert = AppAlert(title: String(localized: "“\(file.lastPathComponent)” can’t be found"),
+                                 detail: String(localized: "It may have been moved or deleted. Look for it in the Trash, or download it again."))
             }
         }
     }
@@ -305,9 +312,11 @@ extension AppModel {
         let names = failed.map(\.lastPathComponent) + torrents.filter { stayed.contains($0.id) }.map(\.name)
         if names.count > 1 {
             let list = names.prefix(5).map { "“\($0)”" }.joined(separator: "\n") + (names.count > 5 ? "\n…" : "")
-            alertMessage = String(localized: "\(names.count) downloads could not be moved to the Trash. They are still in your list.") + "\n" + list
+            alert = AppAlert(title: String(localized: "\(names.count) downloads could not be moved to the Trash"),
+                             detail: String(localized: "They are still in your list. Show them in Finder to delete them there.") + "\n" + list)
         } else if let first = names.first {
-            alertMessage = String(localized: "“\(first)” could not be moved to the Trash. It is still in your list.")
+            alert = AppAlert(title: String(localized: "“\(first)” could not be moved to the Trash"),
+                             detail: String(localized: "It is still in your list. Show it in Finder to delete it there."))
         }
     }
 
@@ -426,10 +435,10 @@ extension AppModel {
     func updateLink(_ id: Job.ID, _ url: URL) async {
         do {
             try await queue.updateLink(id, newURL: url)
-        } catch let error as EngineError {
-            alertMessage = error.message()
         } catch {
-            alertMessage = error.localizedDescription
+            alert = AppAlert(title: String(localized: "The link could not be updated"),
+                             detail: ((error as? EngineError)?.message() ?? error.localizedDescription) + " "
+                                 + String(localized: "Check the new link, then try again."))
         }
     }
 
@@ -461,7 +470,9 @@ extension AppModel {
                     desktop?.settingsChanged()
                 }
             } catch {
-                alertMessage = String(localized: "The settings could not be saved. \(error.localizedDescription)")
+                alert = AppAlert(title: String(localized: "The settings could not be saved"),
+                                 detail: error.localizedDescription + " "
+                                     + String(localized: "Make sure the disk has free space, then make the change again."))
             }
             await queue.settingsDidChange()
             await live?.settingsWereSaved()

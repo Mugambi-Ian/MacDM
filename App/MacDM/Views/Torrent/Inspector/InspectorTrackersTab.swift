@@ -3,6 +3,8 @@ import SwiftUI
 struct InspectorTrackersTab: View {
     @Bindable var inspector: InspectorModel
     @State private var isAdding = false
+    /// The header's menu shows what is hidden at first, for want of room.
+    @SceneStorage("inspector.trackers.columns") private var columns = TableColumnCustomization<LiveRow<TrackerValue>>()
 
     private var chosen: Set<String> { inspector.trackerIDs(inspector.trackerSelection) }
 
@@ -14,6 +16,15 @@ struct InspectorTrackersTab: View {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding([.horizontal, .top], 8)
+            }
+            if let reason = inspector.trackerReason {
+                Text(reason)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
                     .padding([.horizontal, .top], 8)
             }
             buttons.padding(8)
@@ -75,11 +86,13 @@ struct InspectorTrackersTab: View {
     }
 
     private var table: some View {
-        Table(of: LiveRow<TrackerValue>.self, selection: $inspector.trackerSelection) {
+        Table(of: LiveRow<TrackerValue>.self, selection: $inspector.trackerSelection, columnCustomization: $columns) {
             TableColumn("Tier") { row in cell(row.value.tier.map { $0.formatted() } ?? Format.none) }
-                .width(min: 30, ideal: 36)
+                .width(min: 26, ideal: 28, max: 50)
+                .customizationID("tier")
             TableColumn("Tracker") { row in TrackerAddressCell(inspector: inspector, row: row) }
-                .width(min: 120, ideal: 180)
+                .width(min: 100, ideal: 168, max: 500)
+                .customizationID("tracker")
             TableColumn("Status") { row in
                 Label {
                     Text(row.value.status)
@@ -89,15 +102,29 @@ struct InspectorTrackersTab: View {
                         .accessibilityHidden(true)
                 }
             }
-            .width(min: 80, ideal: 136)
+            .width(min: 80, ideal: 134, max: 160)
+            .customizationID("status")
             // Next to the status, so that the reason is in sight without scrolling.
-            TableColumn("Last Error") { row in cell(row.value.error).help(row.value.error) }.width(min: 80, ideal: 150)
-            TableColumn("Last Announce") { row in cell(row.value.lastAnnounce) }.width(min: 60, ideal: 98)
-            TableColumn("Next Announce") { row in cell(row.value.nextAnnounce) }.width(min: 60, ideal: 98)
-            TableColumn("Seeds") { row in cell(number(row.value.seeds)) }.width(min: 40, ideal: 50)
-            TableColumn("Leechers") { row in cell(number(row.value.leechers)) }.width(min: 40, ideal: 66)
-            TableColumn("Completed") { row in cell(number(row.value.completed)) }.width(min: 40, ideal: 76)
-            TableColumn("Peers") { row in cell(number(row.value.peers)) }.width(min: 40, ideal: 50)
+            TableColumn("Last Error") { row in cell(row.value.error).help(row.value.error) }
+                .width(min: 80, ideal: 104, max: .infinity)
+                .customizationID("error")
+            TableColumn("Announced") { row in cell(row.value.lastAnnounce) }
+                .width(min: 60, ideal: 68, max: 90)
+                .customizationID("last")
+            TableColumn("Next") { row in cell(row.value.nextAnnounce) }
+                .width(min: 44, ideal: 46, max: 90)
+                .customizationID("next")
+            TableColumn("Seeds") { row in cell(number(row.value.seeds)) }.width(min: 36, ideal: 40, max: 70)
+                .customizationID("seeds")
+            TableColumn("Leechers") { row in cell(number(row.value.leechers)) }.width(min: 40, ideal: 60, max: 90)
+                .customizationID("leechers")
+                .defaultVisibility(.hidden)
+            TableColumn("Completed") { row in cell(number(row.value.completed)) }.width(min: 40, ideal: 70, max: 90)
+                .customizationID("completed")
+                .defaultVisibility(.hidden)
+            TableColumn("Peers") { row in cell(number(row.value.peers)) }
+                .width(min: 36, ideal: 40, max: 70)
+                .customizationID("peers")
         } rows: {
             ForEach(inspector.trackers.rows) { TableRow($0) }
         }

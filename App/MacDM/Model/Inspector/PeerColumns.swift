@@ -47,7 +47,7 @@ enum PeerColumn: String, CaseIterable, Sendable {
         case .local: String(localized: "Local discovery")
         case .incoming: String(localized: "It connected here")
         case .resume: String(localized: "Known from before")
-        case nil: Format.none
+        case nil: String(localized: "Added by you")
         }
     }
 

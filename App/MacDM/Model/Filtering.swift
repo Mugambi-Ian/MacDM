@@ -81,7 +81,7 @@ enum SidebarItem: Hashable, Sendable {
         case .seeding: String(localized: "Seeding")
         case .torrentsDownloading: String(localized: "Downloading")
         case .torrentsPaused: String(localized: "Paused")
-        case .torrentsFailed: String(localized: "Errored")
+        case .torrentsFailed: String(localized: "Failed")
         case .category(let category): category.title
         case .search: String(localized: "Search")
         case .feed: String(localized: "Feed")

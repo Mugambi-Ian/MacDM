@@ -59,6 +59,9 @@ final class InspectorModel {
     var shownAddresses: [String: String] = [:]
     /// Why the tracker list was not changed. Never contains an address.
     var trackerProblem: String?
+    /// Why a peer was not added.
+    var peerProblem: String?
+    var peerBan: PeerBan?
     @ObservationIgnored var isChangingTrackers = false { didSet { allow(job) } }
     @ObservationIgnored var trackerRowToSelect: String?
     @ObservationIgnored weak var undoManager: UndoManager?
@@ -150,6 +153,8 @@ final class InspectorModel {
         fileSearch = ""
         hideAddresses()
         trackerProblem = nil
+        peerProblem = nil
+        peerBan = nil
         trackerRowToSelect = nil
         if numbers != nil { numbers = nil }
         apply(nil)
@@ -263,7 +268,7 @@ final class InspectorModel {
         let name = newFileName
         renamedFile = nil
         guard name != node.name else { return }
-        await app.changeFiles { try await $0.renameTorrentFile(id, file, to: name) }
+        await app.changeFiles(orSay: String(localized: "The file could not be renamed")) { try await $0.renameTorrentFile(id, file, to: name) }
     }
 
     /// Where the given rows are on the disk, for the finished ones.

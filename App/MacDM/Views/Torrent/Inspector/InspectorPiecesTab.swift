@@ -165,7 +165,7 @@ struct PiecesUnderWay: View {
             TableColumn("Piece") { row in Text((row.value.piece + 1).formatted()).monospacedDigit() }
                 .width(min: 50, ideal: 80)
             TableColumn("Received") { row in
-                Text("\(Format.bytes(Int64(row.value.received))) of \(Format.bytes(Int64(row.value.size)))").monospacedDigit()
+                Text("\(Format.pieceLength(Int64(row.value.received))) of \(Format.pieceLength(Int64(row.value.size)))").monospacedDigit()
             }
         } rows: {
             ForEach(pieces.rows) { TableRow($0) }

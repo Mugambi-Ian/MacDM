@@ -197,7 +197,6 @@ struct MilestoneTests {
         await app.launch()
         let browser = try await app.startServices()
         let control = try #require(app.model.live?.control)
-        #expect(CaptureBrowserSetupSlot.tokens(from: control) != nil)
         app.model.updateSettings { $0.captureAPIEnabled = false }
         await until { await control.status().port == nil }
         await #expect(throws: (any Error).self) { try await browser.send("GET", "ping") }

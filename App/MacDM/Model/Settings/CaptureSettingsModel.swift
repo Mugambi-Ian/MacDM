@@ -13,6 +13,8 @@ final class CaptureSettingsModel {
     private(set) var revealsToken = false
     private(set) var portMessage: String?
     private(set) var tokenMessage: String?
+    /// Below "Copy Pairing Token".
+    private(set) var copyMessage: String?
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let control: any CaptureControlling
@@ -103,12 +105,12 @@ final class CaptureSettingsModel {
     func copyToken() async {
         if token == nil { token = try? await control.token() }
         guard let token else {
-            tokenMessage = String(localized: "The token could not be read.")
+            copyMessage = String(localized: "The token could not be read.")
             return
         }
         copySecret(token)
         app.desktop?.didWritePasteboard()
-        tokenMessage = String(localized: "Copied. Paste it into the extension’s options.")
+        copyMessage = String(localized: "Copied. Paste it into the extension’s options.")
     }
 
     /// Only after the owner has confirmed: every paired browser stops working.
@@ -116,6 +118,7 @@ final class CaptureSettingsModel {
         do {
             token = try await control.regenerateToken()
             revealsToken = false
+            copyMessage = nil
             tokenMessage = String(localized: "New token made. Pair each browser again.")
         } catch {
             tokenMessage = String(localized: "A new token could not be made. The old one still works.")

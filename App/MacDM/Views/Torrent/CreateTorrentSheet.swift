@@ -31,10 +31,10 @@ struct CreateTorrentSheet: View {
 
     private var source: some View {
         Section {
-            LabeledContent("File or folder") {
+            LabeledContent {
                 HStack {
                     if let source = form.source {
-                        FolderLabel(path: source.path(percentEncoded: false))
+                        FolderLabel(path: source.path(percentEncoded: false)).dimsWhenDisabled()
                     } else {
                         Text("Drop it here, or choose it").foregroundStyle(.secondary)
                     }
@@ -43,6 +43,8 @@ struct CreateTorrentSheet: View {
                     }
                     .accessibilityIdentifier("create.choose")
                 }
+            } label: {
+                Text("File or folder").dimsWhenDisabled()
             }
             if form.isSummarizing {
                 HStack(spacing: 6) {
@@ -55,9 +57,10 @@ struct CreateTorrentSheet: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .dimsWhenDisabled()
                     .accessibilityIdentifier("create.summary")
             }
-            Toggle("Include hidden files", isOn: $form.includesHiddenFiles)
+            Toggle(isOn: $form.includesHiddenFiles) { Text("Include hidden files").dimsWhenDisabled() }
         }
     }
 
@@ -66,12 +69,14 @@ struct CreateTorrentSheet: View {
             Picker(selection: $form.version) {
                 ForEach([TorrentMetaVersion.hybrid, .v1, .v2], id: \.self) { Text(CreateTorrentForm.title($0)).tag($0) }
             } label: {
-                Text("Version")
-                Text(CreateTorrentForm.note(form.version))
+                Text("Version").dimsWhenDisabled()
+                Text(CreateTorrentForm.note(form.version)).dimsWhenDisabled()
             }
-            Picker("Piece size", selection: $form.pieceLength) {
+            Picker(selection: $form.pieceLength) {
                 Text("Automatic").tag(Int64?.none)
                 ForEach(TorrentRecipe.pieceLengths, id: \.self) { Text(Format.pieceLength($0)).tag(Int64?.some($0)) }
+            } label: {
+                Text("Piece size").dimsWhenDisabled()
             }
         }
     }
@@ -83,17 +88,20 @@ struct CreateTorrentSheet: View {
             editor("Web seeds", $form.webSeeds, height: 44,
                    note: "Addresses of the same files on a web server, one in each line.")
             Toggle(isOn: $form.isPrivate) {
-                Text("Private")
-                Text("Peers come from the trackers only.")
+                Text("Private").dimsWhenDisabled()
+                Text("Peers come from the trackers only.").dimsWhenDisabled()
             }
         }
     }
 
+    /// A placeholder does not dim, so there is none while the fields are disabled.
+    private var none: Text? { form.state == .editing ? Text("None") : nil }
+
     private var details: some View {
         Section {
-            TextField("Comment", text: $form.comment, prompt: Text("None"))
-            TextField("Source tag", text: $form.sourceTag, prompt: Text("None"))
-            Toggle("Start seeding", isOn: $form.startSeeding)
+            TextField(text: $form.comment, prompt: none) { Text("Comment").dimsWhenDisabled() }
+            TextField(text: $form.sourceTag, prompt: none) { Text("Source tag").dimsWhenDisabled() }
+            Toggle(isOn: $form.startSeeding) { Text("Start seeding").dimsWhenDisabled() }
         }
     }
 
@@ -115,6 +123,7 @@ struct CreateTorrentSheet: View {
             }
             .frame(width: 330)
         }
+        .dimsWhenDisabled()
     }
 
     private var footer: some View {
@@ -148,4 +157,15 @@ struct CreateTorrentSheet: View {
             }
         }
     }
+}
+
+/// A form dims its controls when it is disabled, but not their labels.
+private struct DimsWhenDisabled: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View { content.opacity(isEnabled ? 1 : 0.4) }
+}
+
+private extension View {
+    func dimsWhenDisabled() -> some View { modifier(DimsWhenDisabled()) }
 }

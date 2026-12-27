@@ -298,7 +298,7 @@ struct DetailsView: View {
     }
 
     @ViewBuilder private var messages: some View {
-        if job.lastError != nil || !job.warnings.isEmpty {
+        if job.lastError != nil || !job.warnings.isEmpty || row.hasExtractionProblem {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Messages").font(.headline)
                 if let error = job.lastError {
@@ -313,7 +313,8 @@ struct DetailsView: View {
                 }
                 ForEach(Array(job.warnings.enumerated()), id: \.offset) { Text($0.element) }
                 if row.hasExtractionProblem {
-                    // The message is among the warnings, and stays there.
+                    // Usually it is among the warnings, and stays there.
+                    if let problem = job.extraction?.problem, !job.warnings.contains(problem) { Text(problem) }
                     Button("Dismiss Warning in the List") { model.dismissExtractionProblem(job.id) }
                         .accessibilityIdentifier("details.dismissExtraction")
                 }

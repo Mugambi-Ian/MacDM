@@ -67,6 +67,7 @@ struct TorrentControlTests {
         }
         let moving = row(torrent(), .moving(0.254))
         #expect(moving.statusNote == "Moving files… \(Format.percent(0.254))" && moving.isWorkingOnFiles)
+        #expect(row(torrent(), .moving(0.354)).fileWorkText == "Moving \(Format.percent(0.354))" && row(torrent(), .seeding).fileWorkText == nil)
         #expect(row(torrent(.paused), .moving(0.5)).statusNote?.hasPrefix("Moving files…") == true)
         #expect(row(torrent(), .checking(.nan)).fileWork?.fraction.isFinite == true)
         #expect(row(torrent(), .seeding, queued: true).statusNote == "Queued for seeding")
@@ -163,7 +164,8 @@ struct TorrentControlTests {
         #expect(form.recipe?.trackers == [["http://a.example.com/x"], ["http://b.example.com/y"]])
         #expect(form.recipe?.webSeeds == ["http://c.example.com/"] && form.recipe?.version == .hybrid)
         #expect(Set([TorrentMetaVersion.v1, .v2, .hybrid].map(CreateTorrentForm.note)).count == 3)
-        #expect(Format.pieceLength(16_384).hasPrefix("16"))
+        #expect(Format.pieceLength(16_384) == "16 KiB" && Format.pieceLength(4_194_304) == "4 MiB")
+        #expect(Format.pieceLength(262_144) == "256 KiB" && Format.pieceLength(1_048_575) == "1 MiB")
     }
 
     /// An option that is still on its way does not put the old value of Force Start back.
@@ -267,7 +269,7 @@ struct TorrentControlLiveTests {
         #expect(inspector.renamedFile == row.id && inspector.newFileName == "one.bin")
         inspector.newFileName = "first.bin"
         await inspector.commitFileName()
-        #expect(model.alertMessage == nil && inspector.renamedFile == nil)
+        #expect(model.alert == nil && inspector.renamedFile == nil)
         #expect(app.files(in: folder) == ["first.bin", "two.bin"])
         // A name that is taken changes nothing, and is said.
         await app.wait { app.job(id)?.torrent?.files.contains { $0.path == ["first.bin"] } == true }
@@ -275,8 +277,8 @@ struct TorrentControlLiveTests {
         inspector.beginRenaming([try #require(inspector.files.roots.first { $0.name == "first.bin" }).id])
         inspector.newFileName = "two.bin"
         await inspector.commitFileName()
-        #expect(model.alertMessage != nil && app.files(in: folder) == ["first.bin", "two.bin"])
-        model.alertMessage = nil
+        #expect(model.alert != nil && app.files(in: folder) == ["first.bin", "two.bin"])
+        model.alert = nil
 
         // The place.
         let place = app.temporary.url.appending(path: "place", directoryHint: .isDirectory)
@@ -285,7 +287,7 @@ struct TorrentControlLiveTests {
         model.perform(.setLocation, on: [id])
         await app.wait { app.job(id)?.destinationDirectory == place.plainPath }
         #expect(app.files(in: place.appending(path: "Made")) == ["first.bin", "two.bin"])
-        #expect(app.system.asked.last?.kind == .folder && model.alertMessage == nil)
+        #expect(app.system.asked.last?.kind == .folder && model.alert == nil)
         await app.quit()
         #expect(app.blocked.isEmpty)
     }
@@ -307,12 +309,12 @@ struct TorrentControlLiveTests {
         app.system.choices = [elsewhere.appending(path: "Made")]
         model.perform(.locate, on: [id])
         await app.wait { app.job(id)?.torrentFilesProblem == nil && app.job(id)?.folder == elsewhere.plainPath }
-        #expect(model.alertMessage == nil)
+        #expect(model.alert == nil)
 
         await model.confirmRemoveAndDelete(Removal(ids: [id], affected: [try #require(app.job(id))]))
         await app.wait { app.model.boxes.isEmpty }
         // What is not the torrent's stays: a hidden file, and so its folder.
-        #expect(app.files(in: elsewhere.appending(path: "Made")).isEmpty && model.alertMessage == nil)
+        #expect(app.files(in: elsewhere.appending(path: "Made")).isEmpty && model.alert == nil)
         #expect(FileManager.default.fileExists(atPath: elsewhere.appending(path: "Made/.hidden").path(percentEncoded: false)))
         await app.quit()
         #expect(app.blocked.isEmpty)

@@ -14,6 +14,7 @@ struct PeerHeaderSort: SortComparator {
 struct InspectorPeersTab: View {
     @Bindable var inspector: InspectorModel
     @State private var showLegend = false
+    @State private var isAdding = false
 
     private var sortOrder: Binding<[PeerHeaderSort]> {
         Binding {
@@ -36,16 +37,34 @@ struct InspectorPeersTab: View {
             Divider()
             HStack {
                 Text("\(inspector.peers.rows.count) connected").monospacedDigit().foregroundStyle(.secondary)
+                Button("Add Peer…") { isAdding = true }
+                    .disabled(inspector.addPeerRefusal != nil)
+                    .help(inspector.addPeerRefusal ?? String(localized: "Connect to a peer whose address you know"))
+                banButton(inspector.peerSelection)
                 Spacer()
                 Button("Flag Legend") { showLegend = true }
                     .popover(isPresented: $showLegend, arrowEdge: .top) { PeerFlagLegend() }
             }
             .padding(8)
         }
+        .sheet(isPresented: $isAdding) { AddPeerSheet(inspector: inspector) }
+        .alert(Text(verbatim: inspector.peerBan?.title ?? ""),
+               isPresented: Binding(get: { inspector.peerBan != nil }, set: { if !$0 { inspector.peerBan = nil } }),
+               presenting: inspector.peerBan) { ban in
+            Button("Ban", role: .destructive) { Task { await inspector.confirmBan(ban) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The ban applies to all torrents and lasts until MacDM quits. To undo it, go to Settings > Torrents > Banned Peers.")
+        }
         .onChange(of: inspector.peerSort) {
             AccessibilityNotification.Announcement(inspector.peerSort.announcement).post()
         }
         .accessibilityIdentifier("inspector.peers")
+    }
+
+    private func banButton(_ ids: Set<String>) -> some View {
+        Button(ids.count > 1 ? "Ban Peers" : "Ban Peer") { inspector.askToBan(ids) }
+            .disabled(ids.isEmpty)
     }
 
     private var table: some View {
@@ -73,6 +92,8 @@ struct InspectorPeersTab: View {
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Copy Address") { inspector.copyPeerAddresses(ids) }
                 .disabled(ids.isEmpty)
+            Divider()
+            banButton(ids)
         }
         .onCopyCommand {
             inspector.copyPeerAddresses(inspector.peerSelection)
@@ -111,5 +132,68 @@ struct PeerFlagLegend: View {
         }
         .fixedSize()
         .padding(14)
+    }
+}
+
+struct AddPeerSheet: View {
+    let inspector: InspectorModel
+    @State var entry = PeerEntry()
+    @State private var isWorking = false
+    @FocusState private var isFocused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Add Peer").font(.headline)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 10) {
+                GridRow {
+                    Text("IP address:").gridColumnAlignment(.trailing)
+                    TextField("IP address", text: $entry.address, prompt: Text(verbatim: "203.0.113.7"))
+                        .labelsHidden()
+                        .focused($isFocused)
+                }
+                GridRow {
+                    Text("Port:")
+                    TextField("Port", text: $entry.port, prompt: Text(verbatim: "6881"))
+                        .labelsHidden()
+                        .frame(width: 80)
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            .autocorrectionDisabled()
+            // Room for two lines, so that the sheet does not jump while typing.
+            Text(entry.problem ?? inspector.peerProblem ?? " ")
+                .font(.callout)
+                .foregroundStyle(.red)
+                .lineLimit(2, reservesSpace: true)
+                .accessibilityHidden(entry.problem == nil && inspector.peerProblem == nil)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Add") { add() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isWorking || entry.value == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+        .onAppear { isFocused = true }
+        .onChange(of: entry) { inspector.peerProblem = nil }
+        .onDisappear { inspector.peerProblem = nil }
+        .accessibilityIdentifier("addPeer")
+    }
+
+    private func add() {
+        isWorking = true
+        Task {
+            let added = await inspector.addPeer(entry)
+            isWorking = false
+            if added {
+                dismiss()
+            } else if let problem = inspector.peerProblem {
+                AccessibilityNotification.Announcement(problem).post()
+            }
+        }
     }
 }

@@ -205,3 +205,4 @@ All additive, with defaults.
 | MacDMModels | `BannedPeer.kind`: `owner` or `badData` (default) | Bans of the owner are stored, automatic ones last until MacDM quits |
 | MacDMModels | `TorrentDownloading.settleMoves(_:)`, default `[:]`; the queue calls it once in `start()` | One copy after a crash during a move, and the queue knows where |
 | MacDMTorrent | Behaviour: a torrent whose files were changed during a move to another volume is checked | It would be seeded with wrong pieces |
+| App | `TorrentFacade.addPeer`, `banPeer`, with defaults; `AppModel.alert: AppAlert?` replaces `alertMessage` | Peers tab; alerts with a title and advice |

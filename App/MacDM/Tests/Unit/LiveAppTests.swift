@@ -128,7 +128,7 @@ struct LiveAppTests {
 
         await app.launch()
         #expect(app.model.settings.maxRunningJobs == 1)
-        #expect(app.model.alertMessage == nil)
+        #expect(app.model.alert == nil)
         app.model.updateSettings { $0.limitEnabled = false }
         await app.waitFor(.completed, running)
         await app.waitFor(.completed, queued)
@@ -327,12 +327,12 @@ struct LiveAppTests {
         try Data("{ not json".utf8).write(to: app.paths.jobsFile)
         let sidecar = try oldSidecar(app)
         await app.launch()
-        #expect(app.model.alertMessage?.contains("jobs.corrupt-") == true)
+        #expect(app.model.alert?.detail.contains("jobs.corrupt-") == true)
         #expect(FileManager.default.fileExists(atPath: app.path(sidecar)))
         #expect(await app.model.queue.takeLaunchNotices().isEmpty)
         await app.quit()
         await app.launch()
-        #expect(app.model.alertMessage == nil)
+        #expect(app.model.alert == nil)
         await app.quit()
     }
 
@@ -341,7 +341,7 @@ struct LiveAppTests {
         try FileManager.default.createDirectory(at: app.paths.resumeDirectory, withIntermediateDirectories: true)
         let sidecar = try oldSidecar(app)
         await app.launch()
-        #expect(app.model.alertMessage == nil)
+        #expect(app.model.alert == nil)
         #expect(!FileManager.default.fileExists(atPath: app.path(sidecar)))
         await app.quit()
     }
@@ -377,12 +377,12 @@ struct LiveAppTests {
         try Data("{\"maxRunningJobs\":\"many\"}".utf8).write(to: app.paths.settingsFile)
         await app.launch()
         #expect(app.model.isReady)
-        #expect(app.model.alertMessage?.contains("settings.corrupt-") == true)
+        #expect(app.model.alert?.detail.contains("settings.corrupt-") == true)
         #expect(app.model.settings == Settings(paths: app.paths))
         app.model.updateSettings { $0.maxRunningJobs = 4 }
         await app.quit()
         await app.launch()
-        #expect(app.model.alertMessage == nil)
+        #expect(app.model.alert == nil)
         #expect(app.model.settings.maxRunningJobs == 4)
         await app.quit()
     }

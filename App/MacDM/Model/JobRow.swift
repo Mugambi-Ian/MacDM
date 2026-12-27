@@ -101,6 +101,15 @@ struct JobRow: Identifiable, Equatable, Sendable {
     /// The files are being moved or checked, which can be stopped.
     var isWorkingOnFiles: Bool { fileWork != nil }
 
+    /// For the Progress column: "Moving 35%".
+    var fileWorkText: String? {
+        switch torrent?.phase {
+        case .moving(let fraction): String(localized: "Moving \(Format.percent(Self.share(fraction)))")
+        case .checking(let fraction): String(localized: "Checking \(Format.percent(Self.share(fraction)))")
+        default: nil
+        }
+    }
+
     var fileWork: (title: String, fraction: Double)? {
         switch torrent?.phase {
         case .moving(let fraction): (String(localized: "Moving files…"), Self.share(fraction))

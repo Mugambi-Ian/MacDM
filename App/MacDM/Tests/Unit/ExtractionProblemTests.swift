@@ -77,9 +77,9 @@ struct ExtractionProblemTests {
 
         // Still wrong: the alert says so and the row goes on saying it.
         app.model.perform(.extract, on: [id])
-        await app.wait { app.model.alertMessage != nil }
+        await app.wait { app.model.alert != nil }
         #expect(app.job(id)?.extraction?.problem != nil)
-        app.model.alertMessage = nil
+        app.model.alert = nil
 
         // A good one in its place, made without any tool: an empty stored file "a".
         let good: [UInt8] = [0x50, 0x4B, 3, 4, 10, 0, 0, 0, 0, 0, 0, 0, 0x21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x61]
@@ -90,7 +90,7 @@ struct ExtractionProblemTests {
         app.model.perform(.extract, on: [id])
         await app.wait { app.job(id)?.extraction?.folder != nil }
         #expect(app.job(id)?.extraction?.problem == nil)
-        #expect(app.model.alertMessage == nil && centre.posted.count { $0.title == "Archive Not Extracted" } == 1)
+        #expect(app.model.alert == nil && centre.posted.count { $0.title == "Archive Not Extracted" } == 1)
         await app.quit()
     }
 }

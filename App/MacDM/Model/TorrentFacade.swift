@@ -31,6 +31,10 @@ protocol TorrentFacade: Sendable {
     func removeBlocklist() async
     func bannedPeers() async -> [BannedPeer]
     func unban(_ address: String) async
+    /// Returns before it is known whether anybody answers there.
+    func addPeer(_ id: Job.ID, _ address: String, port: Int) async throws(PeerCommandError)
+    /// In all torrents, until `unban` or until MacDM quits.
+    func banPeer(_ address: String, port: Int) async throws(PeerCommandError)
     /// nil without a torrent client.
     func torrentStatistics() async -> TorrentStatistics?
     func resetTorrentStatistics() async
@@ -57,6 +61,8 @@ extension TorrentFacade {
     func removeBlocklist() async {}
     func bannedPeers() async -> [BannedPeer] { [] }
     func unban(_ address: String) async {}
+    func addPeer(_ id: Job.ID, _ address: String, port: Int) async throws(PeerCommandError) { throw .notActive }
+    func banPeer(_ address: String, port: Int) async throws(PeerCommandError) { throw .invalidAddress }
     func torrentStatistics() async -> TorrentStatistics? { nil }
     func resetTorrentStatistics() async {}
 }
@@ -87,6 +93,12 @@ extension LiveQueue {
     nonisolated func removeBlocklist() async { await stack.torrents.removeBlocklist() }
     nonisolated func bannedPeers() async -> [BannedPeer] { await stack.torrents.bannedPeers() }
     nonisolated func unban(_ address: String) async { await stack.torrents.unban(address) }
+    nonisolated func addPeer(_ id: Job.ID, _ address: String, port: Int) async throws(PeerCommandError) {
+        try await stack.torrents.addPeer(id, address, port: port)
+    }
+    nonisolated func banPeer(_ address: String, port: Int) async throws(PeerCommandError) {
+        try await stack.torrents.banPeer(address, port: port)
+    }
     nonisolated func torrentStatistics() async -> TorrentStatistics? { await stack.torrents.torrentStatistics() }
     nonisolated func resetTorrentStatistics() async { await stack.torrents.resetTorrentStatistics() }
 }

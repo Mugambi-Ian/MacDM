@@ -150,6 +150,16 @@ extension InspectorModel {
         return position > 0 || all.contains { ($0.tier ?? 0) > tier || $0.tier == tier && ($0.position ?? 0) > position }
     }
 
+    /// In full, for the tracker that is selected, or else the first that has something to say: the
+    /// column has no room for it.
+    var trackerReason: String? {
+        let told = trackers.rows.filter { !$0.value.error.isEmpty }
+        guard let row = told.first(where: { trackerSelection.contains($0.id) }) ?? (trackerSelection.isEmpty ? told.first : nil) else { return nil }
+        let reason = "\(row.value.host): \(row.value.error)"
+        guard row.value.state == .refused, canEditTrackers else { return reason }
+        return reason + " " + String(localized: "If you trust it, remove it and add it again yourself.")
+    }
+
     struct TrackerProblem: Error { var text: String }
 
     /// One change at a time, on the list as it is now, which can be undone. The row that `edit` moved
