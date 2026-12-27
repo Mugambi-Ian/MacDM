@@ -97,9 +97,18 @@ struct TCPConnector: StreamConnecting {
 
     func stream(to address: PeerAddress) -> (any ByteStream)? {
         guard policy.allowsPeer(address), let endpoint = address.endpoint else { return nil }
+        policy.observe(.connection(host: address.hostText, port: address.port))
         let connection = NWConnection(to: endpoint, using: TCPStream.parameters(loopbackOnly: policy.loopbackOnly))
         return TCPStream(connection, remote: address, queue: queue)
     }
+}
+
+enum NetworkUse: Sendable, Hashable {
+    case connection(host: String, port: UInt16)
+    case listener
+    case datagramSocket
+    case datagram
+    case trackerSession
 }
 
 /// Which hosts this module may contact. Every TCP connection, UDP packet, and tracker request asks
@@ -110,6 +119,10 @@ public struct NetworkPolicy: Sendable {
     /// Trackers: a name or an address literal.
     public var allowsHost: @Sendable (_ host: String) -> Bool
     var allowsPeer: @Sendable (PeerAddress) -> Bool
+    /// Asked before each UDP packet and each UDP socket. False while a proxy is used that cannot carry them.
+    var allowsDatagrams: @Sendable () -> Bool = { true }
+    /// Hears of every socket and packet this module makes. For tests.
+    var observe: @Sendable (NetworkUse) -> Void = { _ in }
 
     /// Anything but addresses that cannot be a peer: trackers and peers must not make MacDM connect
     /// to services on this Mac.

@@ -69,18 +69,26 @@ public struct ClipboardRules: Sendable {
         return magnets + URLExtraction.urls(in: rest.joined(separator: " "))
     }
 
-    /// The lowercased version 1 info-hash of a magnet link (spec/13 section 1), else nil.
+    /// The lowercased hash of a magnet link (spec/13 section 1), else nil: the version 1 hash if there
+    /// is one, otherwise the 64 characters of the version 2 hash.
     static func infoHash(_ url: URL) -> String? {
         guard url.scheme?.lowercased() == "magnet",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        var version2: String?
         for item in items where item.name.lowercased() == "xt" {
-            guard let value = item.value?.lowercased(), value.hasPrefix("urn:btih:") else { continue }
+            guard let value = item.value?.lowercased() else { continue }
+            if value.hasPrefix("urn:btmh:1220") {
+                let hash = value.dropFirst("urn:btmh:1220".count)
+                if version2 == nil, hash.utf8.count == 64, hash.utf8.allSatisfy({ Character(UnicodeScalar($0)).isHexDigit }) { version2 = String(hash) }
+                continue
+            }
+            guard value.hasPrefix("urn:btih:") else { continue }
             let hash = value.dropFirst("urn:btih:".count)
             let isHex = hash.count == 40 && hash.allSatisfy(\.isHexDigit)
             let isBase32 = hash.count == 32 && hash.allSatisfy { "abcdefghijklmnopqrstuvwxyz234567".contains($0) }
             if isHex || isBase32 { return String(hash) }
         }
-        return nil
+        return version2
     }
 
     private static func key(_ url: URL) -> String {

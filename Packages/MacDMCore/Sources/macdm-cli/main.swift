@@ -11,6 +11,7 @@ do {
     case .get(let options): exit(await DownloadCommand.get(options))
     case .resume(let sidecar): exit(await DownloadCommand.resume(sidecar: sidecar))
     case .importPreview(let stateFile): exit(await ImportCommands.preview(stateFile: stateFile))
+    case .createTorrent(let options): exit(await CreateCommand.run(options))
     case .metaDump(let metaFile): exit(ImportCommands.dump(metaFile: metaFile))
     }
 } catch {

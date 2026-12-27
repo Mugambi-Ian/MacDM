@@ -94,6 +94,14 @@ struct TorrentModelTests {
         // The address of a private tracker is the owner's own.
         #expect(torrent(isPrivate: true).magnetLink == "magnet:?xt=urn:btih:\(hash)&dn=My%20file")
         #expect(torrent(magnet: "magnet:?given").magnetLink == "magnet:?given")
+        var version2 = torrent(isPrivate: true)
+        let long = String(repeating: "0f", count: 32)
+        version2.torrent?.infoHashV2 = long
+        version2.torrent?.metaVersion = .hybrid
+        #expect(version2.magnetLink == "magnet:?xt=urn:btih:\(hash)&xt=urn:btmh:1220\(long)&dn=My%20file")
+        version2.torrent?.infoHash = String(long.prefix(40))
+        version2.torrent?.metaVersion = .v2
+        #expect(version2.magnetLink == "magnet:?xt=urn:btmh:1220\(long)&dn=My%20file")
 
         let fixture = Fixture()
         let job = torrent()

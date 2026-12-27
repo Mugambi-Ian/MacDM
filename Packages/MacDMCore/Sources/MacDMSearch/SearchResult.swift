@@ -3,7 +3,7 @@ import MacDMModels
 
 /// Where a result's `.torrent` file is. The address often holds the source's API key, so it is not
 /// public and does not show when the value is printed or inspected.
-public struct TorrentLink: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+public struct SearchTorrentLink: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     let url: URL
     /// The source that gave the address.
     public let sourceID: UUID
@@ -25,13 +25,13 @@ public struct SearchResult: Sendable, Equatable, Identifiable {
     /// 40 lowercase hex characters (version 1), or 64 for a version 2 only magnet link.
     public var infoHash: String?
     public var magnet: URL?
-    public var torrent: TorrentLink?
+    public var torrent: SearchTorrentLink?
     /// Every source that listed it.
     public var sources: [SourceRef]
 
     public init(id: String, title: String, size: Int64? = nil, published: Date? = nil, seeders: Int? = nil,
                 leechers: Int? = nil, category: String? = nil, infoHash: String? = nil, magnet: URL? = nil,
-                torrent: TorrentLink? = nil, sources: [SourceRef] = []) {
+                torrent: SearchTorrentLink? = nil, sources: [SourceRef] = []) {
         self.id = id
         self.title = title
         self.size = size

@@ -29,6 +29,13 @@ public struct TorrentState: Codable, Sendable, Equatable {
     public var infoHashV2: String?
     /// nil until the metadata is known.
     public var metaVersion: TorrentMetaVersion?
+    /// 40 lowercase hex characters. nil: a pure version 2 torrent, or not known yet. Differs from
+    /// `infoHash` when a hybrid torrent was added by its version 2 hash.
+    public var infoHashV1: String?
+    public var options: TorrentOptions
+    /// Absolute path of the partial or, once complete, final file or folder, as the client knows it.
+    /// nil: nothing is on disk yet.
+    public var path: String?
     /// The owner changed `trackers`: those in the torrent file are not added again.
     public var hasEditedTrackers: Bool
     // Said by whoever made the torrent. Cleaned and shortened, but untrusted text.
@@ -42,7 +49,8 @@ public struct TorrentState: Codable, Sendable, Equatable {
                 webSeeds: [String] = [], uploadedBytes: Int64 = 0, downloadedBytes: Int64 = 0,
                 seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil, infoHashV2: String? = nil,
                 metaVersion: TorrentMetaVersion? = nil, hasEditedTrackers: Bool = false, comment: String? = nil,
-                creator: String? = nil, creationDate: Date? = nil) {
+                creator: String? = nil, creationDate: Date? = nil, infoHashV1: String? = nil,
+                options: TorrentOptions = TorrentOptions(), path: String? = nil) {
         self.infoHash = infoHash
         self.magnet = magnet
         self.metadataComplete = metadataComplete
@@ -58,6 +66,9 @@ public struct TorrentState: Codable, Sendable, Equatable {
         self.seedPolicy = seedPolicy
         self.infoHashV2 = infoHashV2
         self.metaVersion = metaVersion
+        self.infoHashV1 = infoHashV1
+        self.options = options
+        self.path = path
         self.hasEditedTrackers = hasEditedTrackers
         self.comment = comment
         self.creator = creator
@@ -82,6 +93,9 @@ public struct TorrentState: Codable, Sendable, Equatable {
         seedPolicy = try c.decodeIfPresent(SeedPolicy.self, forKey: .seedPolicy)
         infoHashV2 = try c.decodeIfPresent(String.self, forKey: .infoHashV2)
         metaVersion = try c.decodeIfPresent(TorrentMetaVersion.self, forKey: .metaVersion)
+        infoHashV1 = try c.decodeIfPresent(String.self, forKey: .infoHashV1)
+        options = try c.value(.options, or: TorrentOptions())
+        path = try c.decodeIfPresent(String.self, forKey: .path)
         hasEditedTrackers = try c.value(.hasEditedTrackers, or: false)
         comment = try c.decodeIfPresent(String.self, forKey: .comment)
         creator = try c.decodeIfPresent(String.self, forKey: .creator)
@@ -171,6 +185,8 @@ public enum SeedPolicy: Codable, Sendable, Equatable {
 public enum SeedingState: Codable, Sendable, Equatable {
     public enum StopReason: String, Codable, Sendable, CaseIterable {
         case policyMet, byOwner, filesMissing
+        /// "Check Files" found pieces of a completed torrent that are wrong. The queue has them downloaded again.
+        case damaged
     }
 
     case notStarted
@@ -236,6 +252,8 @@ public struct TorrentProgress: Sendable, Equatable {
         case gettingMetadata
         /// "Checking files…", 0...1.
         case checking(Double)
+        /// "Moving files…", 0...1.
+        case moving(Double)
         case downloading
         case seeding
         case stopping
@@ -412,7 +430,11 @@ public protocol TorrentDownloading: Sendable {
     func setSeeding(_ id: Job.ID, active: Bool) async
     /// Verifies every piece again, now or, if the job is not running, at its next start.
     func recheck(_ id: Job.ID) async
+    /// Stops "Check Files"; what was known before still counts.
+    func cancelRecheck(_ id: Job.ID) async
     func reannounce(_ id: Job.ID) async
+    /// Takes effect at once in a torrent that is active. Others get their options from the job.
+    func setOptions(_ id: Job.ID, _ options: TorrentOptions) async
     /// Replaces the trackers of a running torrent and returns the list as it is now. Those that were
     /// removed are told goodbye, new ones are asked at once, the others notice nothing. The change comes
     /// back as a `.metadata` event too. Fails with `.notActive` when the torrent is not running.
@@ -424,6 +446,32 @@ public protocol TorrentDownloading: Sendable {
     func trackerAddresses(_ id: Job.ID) async -> [[String]]?
     /// nil when the torrent is not active.
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress?
+
+    // The files of a torrent (spec/13 section 20.12). `job` is the job as it is now; it may be active
+    // when it seeds, but a download must be paused first. All throw `TorrentFilesError` and have changed
+    // nothing then. They return the state to keep; `TorrentState.path` says where the torrent is now.
+
+    /// Moves everything into `directory`, or gives the finished file or folder the name `name`, or both.
+    /// Cancelling the task undoes what was done so far.
+    func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState
+    /// Gives one file inside the torrent another name. Also while it downloads.
+    func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState
+    /// The files were moved by somebody else and are at `path`, or in the folder `path`. They are checked
+    /// when the torrent starts next.
+    func locateFiles(_ job: Job, at path: String) async throws -> TorrentState
+    /// A completed torrent gets other files: it becomes a partial download again, in the same folder.
+    func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState
+    /// What belongs to the torrent on disk: its folder, or single files when there is more in it.
+    func filesOnDisk(_ job: Job) async -> [URL]
+
+    /// Makes a torrent of files on this Mac (spec/13 section 20.13). Throws a `TorrentCreationError`, or
+    /// `CancellationError`.
+    func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent
+    func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary
+
+    /// The owner, a feed or the watch folder has added so many. For the statistics.
+    func countAdded(_ torrents: Int) async
+
     func settingsDidChange() async
     func shutDown() async
     /// Bytes per second; nil means none. Like `Downloading.setLimits`.
@@ -437,7 +485,17 @@ public protocol TorrentDownloading: Sendable {
 extension TorrentDownloading {
     public func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async {}
     public func networkDidChange() async {}
+    public func setOptions(_ id: Job.ID, _ options: TorrentOptions) async {}
+    public func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
+    public func filesOnDisk(_ job: Job) async -> [URL] { [] }
+    public func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent { throw TorrentFilesError.notAvailable }
+    public func countAdded(_ torrents: Int) async {}
+    public func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary { throw TorrentFilesError.notAvailable }
     public func checkpoint() async {}
+    public func cancelRecheck(_ id: Job.ID) async {}
     public func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]] { throw .notActive }
     public func trackerAddresses(_ id: Job.ID) async -> [[String]]? { nil }
 }
@@ -517,5 +575,5 @@ public enum TorrentLink {
     }
 
     /// Without its trackers, which can hold private keys.
-    public static func plainMagnet(infoHash: String) -> URL? { URL(string: "magnet:?xt=urn:btih:\(infoHash)") }
+    public static func plainMagnet(_ torrent: TorrentState) -> URL? { URL(string: torrent.plainMagnet) }
 }

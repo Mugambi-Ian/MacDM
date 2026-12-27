@@ -76,7 +76,7 @@ final class DesktopServices {
             existing: { [weak model] in
                 // A torrent is known by its hash, however it was added.
                 Set(model?.boxes.values.map(\.row.job).flatMap { job in
-                    [job.primaryURL, job.torrent.flatMap { TorrentLink.plainMagnet(infoHash: $0.infoHash) }].compactMap(\.self)
+                    [job.primaryURL, job.torrent.flatMap { TorrentLink.plainMagnet($0) }].compactMap(\.self)
                 } ?? [])
             })
         notifications = NotificationService(

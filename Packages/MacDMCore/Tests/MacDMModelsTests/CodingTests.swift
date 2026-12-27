@@ -116,6 +116,17 @@ private var fullSettings: Settings {
     s.torrentEncryption = .require
     s.torrentUTPEnabled.toggle()
     s.torrentPortForwarding.toggle()
+    s.torrentMaxActiveDownloads = 3
+    s.torrentMaxActiveSeeds = 3
+    s.torrentMaxActive = 3
+    s.torrentIgnoreSlow.toggle()
+    s.torrentPreallocation = .full
+    s.torrentPartSuffix.toggle()
+    s.torrentWatchFolder = "/x"
+    s.torrentWatchFolderDeletes.toggle()
+    s.torrentBlocklistEnabled.toggle()
+    s.torrentBlocklistURL = "/x"
+    s.torrentUseProxy.toggle()
     s.schemaVersion = 2
     s.searchSources = [SearchSource(id: UUID(), displayName: "Made up", baseURL: URL(string: "https://source.invalid/api")!, enabled: false)]
     return s
@@ -250,6 +261,10 @@ private var fullSettings: Settings {
     #expect(s.torrentPort == 51413 && s.torrentListenEnabled && s.torrentMaxPeersPerTorrent == 50 && s.torrentMaxPeersTotal == 200)
     #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentLSDEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
     #expect(s.torrentSeedPolicy == .untilRatio(1.0))
+    #expect(s.torrentMaxActiveDownloads == 5 && s.torrentMaxActiveSeeds == 10 && s.torrentMaxActive == 15 && s.torrentIgnoreSlow)
+    #expect(s.torrentPreallocation == .sparse && !s.torrentPartSuffix && s.torrentWatchFolder.isEmpty && !s.torrentWatchFolderDeletes)
+    // There is no list and no address of one.
+    #expect(!s.torrentBlocklistEnabled && s.torrentBlocklistURL.isEmpty && !s.torrentUseProxy)
     #expect(s.torrentEncryption == .prefer && s.torrentPortForwarding && s.torrentUTPEnabled)
     #expect(s.verifyChecksums && !s.autoExtract && !s.postCommand.enabled && !s.webhook.enabled)
 }
@@ -263,4 +278,21 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Ex
     public init(nilLiteral: ()) { self = .null }
     public init(arrayLiteral elements: JSONValue...) { self = .array(elements) }
     public init(dictionaryLiteral elements: (String, JSONValue)...) { self = .object(Dictionary(uniqueKeysWithValues: elements)) }
+}
+
+@Test func aTorrentIsKnownByEachOfItsHashes() {
+    let v1 = String(repeating: "ab", count: 20)
+    let v2 = String(repeating: "0c", count: 32)
+    let short = String(v2.prefix(40))
+    let old = TorrentState(infoHash: v1)
+    let pure = TorrentState(infoHash: short, infoHashV2: v2, metaVersion: .v2)
+    let hybrid = TorrentState(infoHash: v1, infoHashV2: v2, metaVersion: .hybrid, infoHashV1: v1)
+    // Added by its version 2 hash; the metadata showed the other one later.
+    let learned = TorrentState(infoHash: short, infoHashV2: v2, metaVersion: .hybrid, infoHashV1: v1)
+    #expect(old.plainMagnet == "magnet:?xt=urn:btih:\(v1)")
+    #expect(pure.plainMagnet == "magnet:?xt=urn:btmh:1220\(v2)")
+    #expect(hybrid.plainMagnet == "magnet:?xt=urn:btih:\(v1)&xt=urn:btmh:1220\(v2)" && learned.plainMagnet == hybrid.plainMagnet)
+    #expect(TorrentLink.plainMagnet(hybrid)?.absoluteString == hybrid.plainMagnet)
+    for hash in [v1, v2, short, v1.uppercased()] { #expect(hybrid.isKnown(as: hash) && learned.isKnown(as: hash)) }
+    #expect(old.isSameTorrent(as: learned) && pure.isSameTorrent(as: hybrid) && !old.isSameTorrent(as: pure))
 }

@@ -1,0 +1,290 @@
+import Foundation
+import MacDMModels
+
+// The files of torrents, active or not (spec/13 section 20.12).
+extension TorrentClient {
+    /// A torrent that is not active, as its record and the job describe it.
+    private struct Resting: Sendable {
+        var hash: InfoHash
+        var metainfo: Metainfo
+        var resume: TorrentResume?
+        var files: [TorrentFile]
+        /// Of the partial or final file or folder. nil: nothing has been downloaded.
+        var path: String?
+        var state: TorrentState
+
+        func layout(_ path: String) -> FileLayout {
+            var layout = FileLayout(path: path, metainfo: metainfo, files: files)
+            for (index, file) in zip(metainfo.visibleFiles, resume?.files ?? []) where !layout.isSingleFile {
+                if let former = file.formerPath, TorrentContent.isSafe(former) { layout.former[index] = former }
+            }
+            return layout
+        }
+    }
+
+    /// Disk work that waits for no session.
+    private static func offQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in HashQueue.shared.async { continuation.resume(returning: work()) } }
+    }
+
+    private func resting(_ job: Job) async throws(TorrentFilesError) -> Resting {
+        guard session(job.id) == nil, let state = job.torrent, let hash = InfoHash(state) else { throw .notAvailable }
+        await ending(job.id)?.ended()
+        let (files, fault) = (files, environment.moveFault)
+        let found: Resting? = await Self.offQueue {
+            guard let data = files.loadMetainfo(hash), let metainfo = try? Metainfo(torrentFile: data, isStored: true), metainfo.infoHash.covers(hash) else { return nil }
+            let resume = files.loadResume(hash)?.settled(metainfo, fault)
+            let saved = state.files.isEmpty ? nil : state.files
+            let selection = TorrentContent.selection(metainfo, saved: saved.map { resume?.merged($0) ?? $0 })
+            var path = job.status == .completed ? job.finalPath : resume.flatMap { $0.isComplete ? nil : $0.path }
+            if job.status == .completed, let known = resume?.path, resume?.isComplete == true, let final = path, !Self.exists(final), Self.exists(known) { path = known }
+            if let known = path, !known.hasPrefix("/") || known == "/" { path = nil }
+            return Resting(hash: hash, metainfo: metainfo, resume: resume, files: selection, path: path, state: state)
+        }
+        guard let found else { throw .notAvailable }
+        return found
+    }
+
+    private static func exists(_ path: String) -> Bool {
+        var information = stat()
+        return lstat(path, &information) == 0
+    }
+
+    private func state(_ resting: Resting, path: String?) -> TorrentState {
+        var state = resting.state
+        state.files = resting.files
+        state.path = path
+        return state
+    }
+
+    /// A completed torrent that MacDM has no record of gets one, so that a move can be recorded. Nothing
+    /// is claimed about its pieces.
+    private func record(_ resting: Resting, _ job: Job, path: String) -> TorrentResume {
+        var record = resting.resume ?? TorrentResume(infoHash: resting.hash.hex, jobID: job.id, pieces: Bitfield(count: resting.metainfo.pieceCount).data,
+                                                     needsCheck: true, path: path, isComplete: job.status == .completed, files: [])
+        record.path = path
+        record.isComplete = job.status == .completed
+        record.files = resting.files.map { TorrentResume.File(wanted: $0.wanted, priority: $0.priority, path: $0.path) }
+        return record
+    }
+
+    private func save(_ record: TorrentResume, _ hash: InfoHash) async throws(TorrentFilesError) {
+        let files = files
+        let isSaved = await Self.offQueue { (try? files.saveResume(record, for: hash)) != nil }
+        if !isSaved { throw .disk(errno: EIO) }
+    }
+
+    // MARK: Moving
+
+    public func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState {
+        guard directory.hasPrefix("/") else { throw TorrentFilesError.folderMissing(directory) }
+        var directory = URL(filePath: directory, directoryHint: .notDirectory).standardizedFileURL.path(percentEncoded: false)
+        if directory.count > 1, directory.hasSuffix("/") { directory.removeLast() }
+        if let name { try Self.validate(name) }
+        let flag = CancelFlag()
+        return try await withTaskCancellationHandler {
+            if let session = session(job.id) {
+                guard job.status == .completed, let path = await session.partialPath else { throw TorrentFilesError.notAvailable }
+                return try await session.relocate(to: directory, root: name ?? (path as NSString).lastPathComponent, cancel: flag, progress: progress)
+            }
+            return try await moveResting(job, directory, name, flag, progress)
+        } onCancel: { flag.set() }
+    }
+
+    private func moveResting(_ job: Job, _ directory: String, _ name: String?, _ cancel: CancelFlag,
+                             _ progress: @escaping @Sendable (Double) -> Void) async throws(TorrentFilesError) -> TorrentState {
+        let resting = try await resting(job)
+        // Nothing has been downloaded: the job only has another destination.
+        guard let path = resting.path, job.status == .completed || Self.exists(path) else {
+            guard job.status != .completed else { throw .filesMissing }
+            if resting.resume?.pieces.contains(where: { $0 != 0 }) == true { throw .filesMissing }
+            return state(resting, path: nil)
+        }
+        let source = resting.layout(path)
+        // A partial download keeps the name of its part file; its own name is that of the job.
+        let root = job.status == .completed ? name ?? source.root : source.root
+        var target = source
+        target.directory = directory
+        target.root = root
+        guard target.rootPath != source.rootPath else { return state(resting, path: path) }
+        try await checkPresence(resting, source, isComplete: job.status == .completed)
+
+        let mover = TorrentMover(source: source, target: target, lengths: resting.metainfo.files.map(\.length), cancel: cancel,
+                                 fault: environment.moveFault, progress: progress)
+        let before = record(resting, job, path: path)
+        var announced = before
+        announced.move = TorrentResume.Move(from: source.rootPath, to: target.rootPath)
+        try await save(announced, resting.hash)
+        do throws(StorageError) { try await mover.transfer() } catch {
+            try? await save(before, resting.hash)
+            throw error.filesError(directory)
+        }
+        var after = before
+        after.path = target.rootPath
+        do {
+            do throws(StorageError) { try mover.willRecord() } catch { throw error.filesError(directory) }
+            try await save(after, resting.hash)
+        } catch {
+            guard await mover.undo() else { return state(resting, path: target.rootPath) }
+            try? await save(before, resting.hash)
+            throw error as? TorrentFilesError ?? .disk(errno: EIO)
+        }
+        _ = await mover.deleteSource()
+        return state(resting, path: target.rootPath)
+    }
+
+    /// A move must not turn "missing" into "moved".
+    private func checkPresence(_ resting: Resting, _ layout: FileLayout, isComplete: Bool) async throws(TorrentFilesError) {
+        guard isComplete else { return }
+        let storage = TorrentStorage(geometry: PieceGeometry(resting.metainfo), layout: layout, isWritable: false)
+        let wanted = TorrentContent.wanted(resting.metainfo, resting.files)
+        guard let present = try? await storage.survey(), !zip(wanted, present).contains(where: { $0 && !$1 }) else { throw .filesMissing }
+    }
+
+    private static func validate(_ name: String) throws(TorrentFilesError) {
+        guard TorrentContent.isSafe([name]), FileName.sanitise(name) == name else { throw .invalidName }
+    }
+
+    // MARK: Renaming a file
+
+    public func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState {
+        try Self.validate(name)
+        if let session = session(job.id) { return try await session.rename(file, to: name) }
+        var resting = try await resting(job)
+        guard !resting.metainfo.isSingleFile, resting.files.indices.contains(file) else { throw TorrentFilesError.notAvailable }
+        let old = resting.files[file].path
+        let new = Array(old.dropLast()) + [name]
+        guard new != old else { return state(resting, path: resting.path) }
+        let index = resting.metainfo.visibleFiles[file]
+        let layout = resting.path.map(resting.layout)
+        guard (layout ?? resting.layout("/nowhere/none")).isFree(new, for: index) else { throw TorrentFilesError.nameTaken(name) }
+        let before = resting.path.map { record(resting, job, path: $0) }
+        resting.files[file].path = new
+        guard let before, let layout, let path = resting.path, Self.exists(path) else {
+            // There is no file yet. The job keeps the name.
+            if var before {
+                before.files[file].path = new
+                try await save(before, resting.hash)
+            }
+            return state(resting, path: resting.path)
+        }
+        var during = before
+        during.files[file].path = new
+        during.files[file].formerPath = old
+        try await save(during, resting.hash)
+        let storage = TorrentStorage(geometry: PieceGeometry(resting.metainfo), layout: layout, isWritable: false)
+        do throws(StorageError) {
+            try environment.moveFault(.rename)
+            try await storage.openForRenaming()
+            for place in layout.places(index) where try await storage.hasFile(place) {
+                try await storage.rename(index, from: place, to: new)
+                break
+            }
+        } catch {
+            try? await save(before, resting.hash)
+            throw error.filesError(path)
+        }
+        during.files[file].formerPath = nil
+        try? await save(during, resting.hash)
+        return state(resting, path: path)
+    }
+
+    // MARK: Files that are elsewhere, or not wanted any more
+
+    public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState {
+        guard path.hasPrefix("/"), session(job.id) == nil else { throw TorrentFilesError.notAvailable }
+        let resting = try await resting(job)
+        guard let known = resting.path else { throw TorrentFilesError.notAvailable }
+        let isComplete = job.status == .completed
+        let name = (known as NSString).lastPathComponent
+        let wanted = TorrentContent.wanted(resting.metainfo, resting.files)
+        for candidate in [path, (path as NSString).appendingPathComponent(name)] where Self.exists(candidate) {
+            // Only that name is known to be a partial download of MacDM's.
+            guard isComplete || (candidate as NSString).lastPathComponent == name else { continue }
+            let storage = TorrentStorage(geometry: PieceGeometry(resting.metainfo), layout: resting.layout(candidate), isWritable: false)
+            guard let present = try? await storage.survey() else { continue }
+            let isThere = isComplete ? !zip(wanted, present).contains { $0 && !$1 } : zip(wanted, present).contains { $0 && $1 }
+            guard isThere else { continue }
+            var record = record(resting, job, path: resting.layout(candidate).rootPath)
+            // The sizes are right. Whether the bytes are is found out before anybody gets them.
+            record.needsCheck = true
+            try await save(record, resting.hash)
+            return state(resting, path: record.path)
+        }
+        throw TorrentFilesError.filesMissing
+    }
+
+    public func reopen(_ job: Job, files selection: [TorrentFile]) async throws -> TorrentState {
+        var resting = try await resting(job)
+        guard job.status == .completed, let path = resting.path, Self.exists(path), selection.count == resting.files.count,
+              selection.contains(where: \.wanted)
+        else { throw TorrentFilesError.notAvailable }
+        let source = resting.layout(path)
+        // Missing files are found by a check, and downloaded again.
+        let isWhole = (try? await checkPresence(resting, source, isComplete: true)) != nil
+        let before = record(resting, job, path: path)
+        for index in resting.files.indices {
+            resting.files[index].wanted = selection[index].wanted
+            resting.files[index].priority = min(max(selection[index].priority, -1), 1)
+        }
+        var target = source
+        var attempt = 0
+        repeat {
+            target.root = FileName.partFileName(for: source.root, attempt: attempt)
+            attempt += 1
+        } while Self.exists(target.rootPath) && attempt < 1_000
+        var after = record(resting, job, path: target.rootPath)
+        after.isComplete = false
+        after.needsCheck = after.needsCheck || !isWhole
+        // The record is right about either name.
+        let mover = TorrentMover(source: source, target: target, lengths: resting.metainfo.files.map(\.length), fault: environment.moveFault)
+        var announced = before
+        announced.move = TorrentResume.Move(from: source.rootPath, to: target.rootPath)
+        try await save(announced, resting.hash)
+        do throws(StorageError) { try await mover.transfer() } catch {
+            try? await save(before, resting.hash)
+            throw error.filesError(source.directory)
+        }
+        do {
+            do throws(StorageError) { try mover.willRecord() } catch { throw error.filesError(source.directory) }
+            try await save(after, resting.hash)
+        } catch {
+            guard await mover.undo() else { return state(resting, path: target.rootPath) }
+            try? await save(before, resting.hash)
+            throw error
+        }
+        return state(resting, path: target.rootPath)
+    }
+
+    public func filesOnDisk(_ job: Job) async -> [URL] {
+        guard let resting = try? await resting(job), let path = resting.path, Self.exists(path) else { return [] }
+        let root = URL(filePath: path, directoryHint: .notDirectory)
+        guard !resting.metainfo.isSingleFile else { return [root] }
+        let layout = resting.layout(path)
+        return await Self.offQueue {
+            var own: Set<String> = []
+            for index in layout.locations.indices {
+                for place in layout.places(index) { own.insert(FileLayout.key(Array(place.dropFirst()))) }
+            }
+            var isOnlyOurs = true
+            var found: [URL] = []
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+            guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.producesRelativePathURLs]) else { return [] }
+            for case let url as URL in walk {
+                let values = try? url.resourceValues(forKeys: Set(keys))
+                if values?.isDirectory == true, values?.isSymbolicLink != true { continue }
+                let path = url.relativePath.split(separator: "/").map(String.init)
+                if own.contains(FileLayout.key(path)) { found.append(url.absoluteURL) } else if path.last != ".DS_Store" { isOnlyOurs = false }
+            }
+            return isOnlyOurs ? [root] : found
+        }
+    }
+
+    // MARK: Making torrents
+
+    public func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent {
+        try await TorrentCreator.create(recipe, progress: progress)
+    }
+
+    public func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary { try await TorrentCreator.summary(recipe) }
+}

@@ -7,13 +7,13 @@ actor UDPTracker {
     private static let connectionLifetime = Duration.seconds(60)
 
     private let time: TimeSource
-    private let loopbackOnly: Bool
+    private let policy: NetworkPolicy
     /// Connection ids by `host:port`.
     private var connections: [String: (id: Data, expires: Duration)] = [:]
 
-    init(time: TimeSource, loopbackOnly: Bool) {
+    init(time: TimeSource, policy: NetworkPolicy) {
         self.time = time
-        self.loopbackOnly = loopbackOnly
+        self.policy = policy
     }
 
     func announce(_ request: AnnounceRequest, host: String, port: UInt16) async throws -> AnnounceResponse {
@@ -29,7 +29,9 @@ actor UDPTracker {
                                        _ parse: (Data, Bool) throws -> Answer) async throws -> Answer {
         guard let port = NWEndpoint.Port(rawValue: port) else { throw TrackerError("The tracker's address has no port.") }
         let key = "\(host):\(port.rawValue)"
-        let exchange = UDPExchange(host: NWEndpoint.Host(host), port: port, loopbackOnly: loopbackOnly, time: time)
+        guard policy.allowsDatagrams() else { throw TrackerError("UDP trackers are not used with a proxy.") }
+        policy.observe(.datagramSocket)
+        let exchange = UDPExchange(host: NWEndpoint.Host(host), port: port, policy: policy, time: time)
         defer { exchange.close() }
 
         for attempt in 0..<Self.maximumTries {
@@ -106,13 +108,17 @@ private actor UDPExchange: QueueActor {
     typealias Answer = (packet: Data, isIPv6: Bool)
 
     private let connection: NWConnection
+    private let policy: NetworkPolicy
     private let time: TimeSource
     private var waiting: (transaction: UInt32, continuation: CheckedContinuation<Answer?, any Error>)?
     private var isStarted = false
 
-    init(host: NWEndpoint.Host, port: NWEndpoint.Port, loopbackOnly: Bool, time: TimeSource) {
+    init(host: NWEndpoint.Host, port: NWEndpoint.Port, policy: NetworkPolicy, time: TimeSource) {
+        self.policy = policy
         let parameters = NWParameters.udp
-        if loopbackOnly { parameters.requiredInterfaceType = .loopback }
+        // A proxy of the system carries none.
+        parameters.preferNoProxies = true
+        if policy.loopbackOnly { parameters.requiredInterfaceType = .loopback }
         connection = NWConnection(host: host, port: port, using: parameters)
         self.time = time
     }
@@ -121,6 +127,9 @@ private actor UDPExchange: QueueActor {
 
     /// nil after `timeout` without a matching answer.
     func request(timeout: Duration, _ make: @Sendable (UInt32) -> Data) async throws -> Answer? {
+        // The setting may have changed since the last packet.
+        guard policy.allowsDatagrams() else { throw TrackerError("UDP trackers are not used with a proxy.") }
+        policy.observe(.datagram)
         if !isStarted {
             isStarted = true
             connection.start(queue: queue)

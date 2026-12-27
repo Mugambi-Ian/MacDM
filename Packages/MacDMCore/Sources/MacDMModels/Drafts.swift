@@ -103,6 +103,8 @@ public enum JobEdit: Sendable, Equatable {
     case torrentFiles([TorrentFile])
     /// nil: back to the default from settings.
     case seedPolicy(SeedPolicy?)
+    /// Order, limits, super-seeding, and Force Start of a torrent.
+    case torrentOptions(TorrentOptions)
 }
 
 public enum PartFileDisposition: String, Sendable { case keep, delete }

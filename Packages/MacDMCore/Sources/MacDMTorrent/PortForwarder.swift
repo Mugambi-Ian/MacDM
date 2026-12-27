@@ -361,6 +361,20 @@ actor PortForwarder {
         restart()
     }
 
+    /// Turned off without a word to the router, which nothing may be sent to any more. It forgets the
+    /// mapping by itself, and nothing listens on the port.
+    func abandon() {
+        guard client != nil, !isStopped, wanted != nil || owned != nil else { return }
+        wanted = nil
+        confirmed = nil
+        publish(PortForwardingStatus())
+        worker?.cancel()
+        worker = Task { [previous = worker] in
+            await previous?.value
+            self.owned = nil
+        }
+    }
+
     /// Another network, or the same after sleep: the router may be a different one or have forgotten.
     func networkChanged() {
         guard let client, !isStopped, wanted != nil else { return }

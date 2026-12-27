@@ -199,7 +199,7 @@ struct Metainfo: Sendable, Equatable {
                      pieceCount: pieceCount, isPrivate: isPrivate,
                      files: visibleFiles.map { TorrentFile(path: files[$0].path, length: files[$0].length) },
                      trackers: trackers, webSeeds: webSeeds, infoHashV2: infoHash.v2Hex, metaVersion: metaVersion,
-                     comment: origin.comment, creator: origin.creator, creationDate: origin.creationDate)
+                     comment: origin.comment, creator: origin.creator, creationDate: origin.creationDate, infoHashV1: infoHash.v1?.hex)
     }
 
     // MARK: Paths
@@ -208,9 +208,20 @@ struct Metainfo: Sendable, Equatable {
         // Text that is not UTF-8 gets replacement characters; two files that then look alike are refused.
         let text = String(decoding: bytes, as: UTF8.self)
         guard !text.isEmpty, text != ".", text != "..", !text.hasPrefix("/"), bytes.count <= maximumPathBytes else { throw .unsafePath }
+        if isPlain(bytes) { return text }
         let name = FileName.sanitise(text)
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0) else { throw .unsafePath }
         return name
+    }
+
+    /// Most names: printable ASCII that sanitising leaves as it is. A torrent can have 100,000 of them.
+    static func isPlain(_ name: Data) -> Bool {
+        func isLetterOrDigit(_ byte: UInt8?) -> Bool {
+            guard let byte else { return false }
+            return (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
+        }
+        return name.count <= 200 && isLetterOrDigit(name.first) && isLetterOrDigit(name.last)
+            && name.allSatisfy { (0x20...0x7E).contains($0) && $0 != UInt8(ascii: "/") && $0 != UInt8(ascii: ":") }
     }
 
     private static func path(_ entry: Bencode, root: String) throws(EngineError) -> [String] {
@@ -231,7 +242,10 @@ struct Metainfo: Sendable, Equatable {
         var fileKeys: Set<String> = []
         var folderKeys: Set<String> = []
         for file in files where !file.isPadding {
-            let parts = file.path.map { $0.uppercased().lowercased().precomposedStringWithCanonicalMapping }
+            let parts = file.path.map { part in
+                let isASCII = part.utf8.allSatisfy { $0 < 0x80 }
+                return isASCII ? part.lowercased() : part.uppercased().lowercased().precomposedStringWithCanonicalMapping
+            }
             guard fileKeys.insert(parts.joined(separator: "/")).inserted else { throw .unsafePath }
             for depth in 1..<max(parts.count, 1) { folderKeys.insert(parts[..<depth].joined(separator: "/")) }
         }

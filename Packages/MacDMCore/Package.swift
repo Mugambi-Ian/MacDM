@@ -35,7 +35,7 @@ let package = Package(
         + [.executable(name: "macdm-cli", targets: ["macdm-cli"])],
     targets: modules.map { .target(name: $0.name, dependencies: $0.dependencies, swiftSettings: settings) }
         + [
-            .executableTarget(name: "macdm-cli", dependencies: everything, swiftSettings: settings),
+            .executableTarget(name: "macdm-cli", dependencies: everything + ["MacDMTorrent"], swiftSettings: settings),
             // Shared by test targets only; nothing that ships may depend on it.
             .target(name: "MacDMTestSupport", dependencies: base, swiftSettings: settings),
         ]

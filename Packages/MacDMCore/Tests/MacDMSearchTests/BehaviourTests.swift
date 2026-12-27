@@ -34,7 +34,7 @@ import Testing
     let base = server.baseURL.deletingLastPathComponent()
     func result(_ path: String, magnet: URL? = nil) -> SearchResult {
         let url = URL(string: "\(base.absoluteString)\(path)?apikey=\(secretKey)")!
-        return SearchResult(id: path, title: path, magnet: magnet, torrent: TorrentLink(url: url, sourceID: UUID()))
+        return SearchResult(id: path, title: path, magnet: magnet, torrent: SearchTorrentLink(url: url, sourceID: UUID()))
     }
     let magnet = try #require(URL(string: magnetText(hashA)))
     #expect(try await fixture.client.payload(for: result("file", magnet: magnet)) == .magnet(magnet))
@@ -60,7 +60,7 @@ import Testing
 @Test func aTorrentAddressWithAKeyIsNotFetchedOverPublicHTTP() async throws {
     let fixture = Fixture()
     let url = try #require(URL(string: "http://files.invalid/get?apikey=\(secretKey)"))
-    let result = SearchResult(id: "x", title: "x", torrent: TorrentLink(url: url, sourceID: UUID()))
+    let result = SearchResult(id: "x", title: "x", torrent: SearchTorrentLink(url: url, sourceID: UUID()))
     await #expect(throws: SearchError.insecureAddress) { try await fixture.client.payload(for: result) }
     #expect(fixture.log.violations.isEmpty)
 }
