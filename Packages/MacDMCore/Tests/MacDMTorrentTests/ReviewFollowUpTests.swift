@@ -596,4 +596,20 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         #expect(fetches.withLock { $0 } > 0)
         await client.client.shutDown()
     }
+
+    /// Moving a torrent that rests must keep the sizes and times, or nothing is compared at the next start.
+    @Test func aFileReplacedAfterAMoveIsNoticedToo() async throws {
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        var (job, _) = try await client.seed(pair)
+        await client.client.pause(job.id)
+        let elsewhere = client.folder.url.appending(path: "elsewhere", directoryHint: .notDirectory)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        job.torrent = try await client.client.moveFiles(job, to: elsewhere.path(percentEncoded: false), name: nil) { _ in }
+        job.finalPath = job.torrent?.path
+        try flip(try #require(job.finalPath) + "/a.bin", at: 10)
+        let log = EventLog(client.client.start(job, resume: true))
+        await eventually { log.isOver }
+        #expect(log.lastState?.seeding == .stopped(.damaged))
+        await client.client.shutDown()
+    }
 }
