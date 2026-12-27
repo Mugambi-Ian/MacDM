@@ -457,3 +457,25 @@ private struct FailingResumeStore: ResumeStoring {
     #expect(try await harness.run().entry(item.id)?.reason == AdoptionRefusal.insideHyperDM.reason)
     #expect(try harness.ownFiles == ["state.json"])
 }
+
+/// "Nothing was imported" has to be true of the disk as well.
+@Test func aFailedSaveOfTheSettingsLeavesNothingBehind() async throws {
+    struct FullDisk: SettingsStoring {
+        func load() async throws -> Settings { Settings() }
+        func update(_ change: @Sendable (inout Settings) -> Void) async throws -> Settings { throw CocoaError(.fileWriteOutOfSpace) }
+    }
+    let fixture = try HyperDMFixture()
+    var item = download()
+    item.etag = "\"v1\""
+    item.fields["cookie"] = .string("session=1")
+    try fixture.write([item])
+    let harness = ImportHarness(fixture, settings: FullDisk())
+    var last: ImportEvent?
+    for await event in await harness.importer.commit(try await harness.importer.makePlan(), options: ImportOptions()) { last = event }
+    guard case .failed(let error) = last else { Issue.record("\(String(describing: last))"); return }
+    #expect(error.code == "importFailed")
+    #expect(try harness.ownFiles == [])
+    #expect(try harness.resume.load(item.id) == nil)
+    #expect(try harness.secrets.jobSecrets(item.id).isEmpty)
+    #expect(await harness.inserter.jobs.isEmpty)
+}

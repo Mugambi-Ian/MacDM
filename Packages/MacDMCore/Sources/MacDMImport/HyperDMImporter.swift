@@ -159,7 +159,14 @@ public actor HyperDMImporter {
             if known.contains(item.job) { item.action = .skip(reason: "Already in MacDM") }
             return item
         }
-        try storeSecrets(planned, settings: appliesSettings ? plan.settingsSecrets : nil)
+        let undoSecrets = try storeSecrets(planned, settings: appliesSettings ? plan.settingsSecrets : nil)
+        // Before anything is adopted: when this fails, no part file has been made yet.
+        if appliesSettings {
+            do { try await environment.settings.update(plan.applySettings) } catch {
+                undoSecrets()
+                throw error
+            }
+        }
 
         let adopter = Adopter(hooks: hooks, resumeStore: environment.resumeStore, isHyperDMRunning: environment.isHyperDMRunning)
         var jobs: [Job] = []
@@ -194,7 +201,6 @@ public actor HyperDMImporter {
             entries.append(entry)
         }
 
-        if appliesSettings { try await environment.settings.update(plan.applySettings) }
         if !jobs.isEmpty { await environment.inserter.insert(jobs) }
 
         var report = ImportReport(
@@ -215,10 +221,11 @@ public actor HyperDMImporter {
         return report
     }
 
-    /// All or nothing: on any failure everything written so far is taken back.
-    private func storeSecrets(_ jobs: [PlannedJob], settings: SettingsSecrets?) throws {
+    /// All or nothing: on any failure everything written so far is taken back. The result does that later.
+    private func storeSecrets(_ jobs: [PlannedJob], settings: SettingsSecrets?) throws -> () -> Void {
         let store = environment.secrets
         var undo: [(key: SecretKey, value: String?)] = []
+        func takeBack() { for step in undo.reversed() { try? store.set(step.value, for: step.key) } }
         func set(_ value: String?, for key: SecretKey) throws {
             undo.append((key, try store.get(key)))
             try store.set(value, for: key)
@@ -234,9 +241,10 @@ public actor HyperDMImporter {
                 if let url = settings.webhookURL { try set(url, for: .webhookURL) }
             }
         } catch {
-            for step in undo.reversed() { try? store.set(step.value, for: step.key) }
+            takeBack()
             throw error
         }
+        return takeBack
     }
 
     // MARK: Report

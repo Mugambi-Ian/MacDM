@@ -38,7 +38,7 @@ struct ImportHarness {
     let importer: HyperDMImporter
 
     init(_ fixture: HyperDMFixture, existing: [Job] = [], secrets override: (any SecretStoring)? = nil,
-         isRunning: Flag = Flag(false), hooks change: (inout ImportHooks) -> Void = { _ in }) {
+         settings settingsOverride: (any SettingsStoring)? = nil, isRunning: Flag = Flag(false), hooks change: (inout ImportHooks) -> Void = { _ in }) {
         self.fixture = fixture
         let inserter = RecordingInserter(existing)
         self.isRunning = isRunning
@@ -53,7 +53,8 @@ struct ImportHarness {
         change(&hooks)
         importer = HyperDMImporter(
             environment: ImportEnvironment(paths: fixture.paths, existingJobs: { await inserter.jobs }, inserter: inserter,
-                                           resumeStore: resume, secrets: override ?? secrets, settings: settings,
+                                           resumeStore: resume, secrets: override ?? secrets,
+                                           settings: settingsOverride ?? settings,
                                            isHyperDMRunning: { isRunning.value }),
             hooks: hooks)
     }
