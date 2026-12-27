@@ -385,6 +385,60 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
     // MARK: Missing or damaged
 
+    /// Missing files counted as damaged and were downloaded again, although the owner may still have them.
+    @Test(arguments: [true, false]) func filesThatAreGoneAreMissingNotDamaged(all: Bool) async throws {
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        var (job, log) = try await client.seed(pair)
+        let path = try #require(job.finalPath), elsewhere = client.folder.url.path(percentEncoded: false) + "elsewhere"
+        let (from, to) = all ? (path, elsewhere) : (path + "/b.bin", elsewhere)
+        try FileManager.default.moveItem(atPath: from, toPath: to)
+        // One that is damaged does not hide the one that is missing.
+        if !all { try flip(path + "/a.bin", at: 10) }
+        await client.client.recheck(job.id)
+        await eventually { log.isOver }
+        #expect(log.lastState?.seeding == .stopped(.filesMissing))
+
+        // Found again. What was damaged meanwhile is noticed then.
+        if !all { try FileManager.default.moveItem(atPath: to, toPath: from) }
+        let state = try await client.client.locateFiles(job, at: all ? elsewhere : path)
+        job.finalPath = state.path
+        log = EventLog(client.client.start(job, resume: true))
+        if all {
+            await eventually { await client.client.torrentSnapshot(job.id)?.phase == .seeding }
+        } else {
+            await eventually { log.isOver }
+            #expect(log.lastState?.seeding == .stopped(.damaged))
+        }
+        await client.client.shutDown()
+    }
+
+    /// A file that is too short or too long is there. Only what is wrong with it is downloaded.
+    @Test(arguments: [-1, 1], [true, false]) func aFileOfTheWrongSizeIsDamagedNotMissing(change: Int, isRunning: Bool) async throws {
+        let seeder = try TestClient()
+        try await seeder.seed(pair)
+        let port = try #require(seeder.client.portStatus.listening)
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker.peers { [port] } }
+        var (job, log) = try await client.seed(pair)
+        let path = try #require(job.finalPath)
+        if !isRunning { await client.client.pause(job.id) }
+        let file = try FileHandle(forUpdating: URL(filePath: path + "/a.bin"))
+        try file.truncate(atOffset: UInt64(300_000 + change))
+        try file.close()
+        if isRunning { await client.client.recheck(job.id) } else { log = EventLog(client.client.start(job, resume: true)) }
+        await eventually { log.isOver }
+        #expect(log.lastState?.seeding == .stopped(.damaged))
+        // As the queue does it.
+        job.torrent = try await client.client.reopen(job, files: try #require(job.torrent?.files))
+        job.torrent?.seeding = .notStarted
+        job.status = .running
+        job.finalPath = nil
+        log = EventLog(client.client.start(job, resume: true))
+        #expect(await log.finish()?.partPath == path && pair.matches(URL(filePath: path)))
+        #expect(log.lastState?.downloadedBytes == (change < 0 ? 65_536 : 0))
+        await client.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
     // MARK: Add Peer and Ban Peer
 
     @Test func thePeersOfTheOwner() async throws {

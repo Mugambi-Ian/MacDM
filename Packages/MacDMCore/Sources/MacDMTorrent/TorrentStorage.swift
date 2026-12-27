@@ -111,6 +111,11 @@ actor TorrentStorage: QueueActor {
         return present
     }
 
+    /// Which files are where the layout says, whatever their size.
+    func found() throws(StorageError) -> [Bool] {
+        zip(layout.locations.indices, try stamps()).map { layout.components($0) == nil || $1 != nil }
+    }
+
     /// Whether the partial or final file or folder itself is there.
     func hasRoot() -> Bool {
         guard (try? openDirectory()) != nil, let directory else { return false }
@@ -436,6 +441,12 @@ actor TorrentStorage: QueueActor {
         // The owner's own files, or ours after a crash, which were complete from the start.
         if !isWritable { return layout.rootPath }
         for (index, file) in geometry.files.enumerated() where layout.locations[index] == .payload && file.length == 0 {
+            _ = try self.file(index, create: true)
+        }
+        // Every byte of it is right, but there are more.
+        for (index, file) in geometry.files.enumerated() where layout.locations[index] == .payload {
+            guard let components = layout.components(index), let size = try size(of: components), size > file.length else { continue }
+            files[index] = nil
             _ = try self.file(index, create: true)
         }
         try sync()

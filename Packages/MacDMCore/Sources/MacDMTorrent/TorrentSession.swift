@@ -443,7 +443,7 @@ actor TorrentSession: QueueActor {
         if layout.directory.count > 1, layout.directory.hasSuffix("/") { layout.directory.removeLast() }
         let geometry = PieceGeometry(metainfo)
         let storage = TorrentStorage(geometry: geometry, layout: layout, isWritable: !isInPlace, preallocation: settings.torrentPreallocation)
-        let present: [Bool]
+        let present: [Bool], found: [Bool]
         do throws(StorageError) {
             if !isInPlace, let resume, !resume.needsCheck, try await Self.isDataMissing(resume, storage, geometry, wanted) { throw StorageError(code: ENOENT, path: root) }
             present = try await storage.prepare()
@@ -453,8 +453,10 @@ actor TorrentSession: QueueActor {
             }
             if isSeedingJob, error.isMissing { throw EngineError.filesMissing }
             throw error
+            found = try await storage.found()
         }
-        if isSeedingJob, zip(wanted, present).contains(where: { $0 && !$1 }) { throw EngineError.filesMissing }
+        // One of another size is damaged.
+        if isSeedingJob, zip(wanted, found).contains(where: { $0 && !$1 }) { throw EngineError.filesMissing }
         guard !isStopping else { return await storage.closeFiles() }
         content = TorrentContent(metainfo: metainfo, files: selection, storage: storage, path: layout.rootPath,
                                  isFinished: isInPlace, strategy: strategy)
@@ -483,8 +485,8 @@ actor TorrentSession: QueueActor {
         } else if options.skipsCheck, resume == nil, isSeedingJob, !zip(wanted, present).contains(where: { $0 && !$1 }) {
             // The owner says that they are right.
             setVerified(Self.dropMissing(Bitfield(count: metainfo.pieceCount, filled: true), PieceGeometry(metainfo), present))
-        } else if zip(metainfo.files, present).contains(where: { !$0.isPadding && $1 }) {
-            try await check(present)
+        } else if zip(metainfo.files, found).contains(where: { !$0.isPadding && $1 }) {
+            try await check(found)
         }
         await forgetAbandoned()
         await dropSuffixes()
@@ -499,7 +501,7 @@ actor TorrentSession: QueueActor {
         }
         emit(.metadata(state()))
         if isSeedingJob {
-            guard content.picker.isComplete else { return await end(.seedingDone(.damaged)) }
+            guard content.picker.isComplete, !zip(wanted, present).contains(where: { $0 && !$1 }) else { return await end(.seedingDone(.damaged)) }
             if isPolicyMet { return await end(.seedingDone(.policyMet)) }
             beginSeeding()
         } else if let unannounced {
@@ -758,12 +760,16 @@ actor TorrentSession: QueueActor {
         await save(needsCheck: true)
         do {
             let storage = content.storage
-            let present = try await storage.prepare()
+            let sizes = try await storage.prepare()
+            let found = try await storage.found()
+            let wanted = TorrentContent.wanted(content.metainfo, content.files)
+            // The owner may know where they are. The record goes on asking for a check.
+            if content.isFinished, zip(wanted, found).contains(where: { $0 && !$1 }) { return await end(.seedingDone(.filesMissing)) }
             guard !isStopping else { return }
-            try await check(present)
+            try await check(found)
             guard !isStopping, let checked = self.content else { return }
             if checked.isFinished {
-                guard checked.picker.isComplete else { return await end(.seedingDone(.damaged)) }
+                guard checked.picker.isComplete, !zip(wanted, sizes).contains(where: { $0 && !$1 }) else { return await end(.seedingDone(.damaged)) }
                 phase = .seeding
             } else {
                 phase = .downloading
@@ -1261,7 +1267,14 @@ actor TorrentSession: QueueActor {
             awaitsNewPath = true
             return
         }
-        Task { await self.end(.seedingDone(.filesMissing)) }
+        Task {
+            var isThere = false
+            if error.isMissing, let content, let found = try? await content.storage.found() {
+                isThere = !zip(TorrentContent.wanted(content.metainfo, content.files), found).contains { $0 && !$1 }
+            }
+            // It has become shorter.
+            await self.end(.seedingDone(isThere ? .damaged : .filesMissing))
+        }
     }
 
     // MARK: Selection
