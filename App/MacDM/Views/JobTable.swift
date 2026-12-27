@@ -7,8 +7,9 @@ struct ColumnSort: SortComparator {
     var column: SortColumn
     var order: SortOrder = .forward
 
-    func compare(_ lhs: RowBox, _ rhs: RowBox) -> ComparisonResult {
-        MainActor.assumeIsolated { TableSort.compare(lhs.row, rhs.row, by: column) }
+    func compare(_ lhs: ListEntry, _ rhs: ListEntry) -> ComparisonResult {
+        guard case .job(let lhs) = lhs, case .job(let rhs) = rhs else { return .orderedSame }
+        return MainActor.assumeIsolated { TableSort.compare(lhs.row, rhs.row, by: column) }
     }
 }
 
@@ -67,18 +68,20 @@ struct JobTable: View {
             .focused($focused)
             .onChange(of: focused) { model.isTableFocused = focused }
             .contextMenu(forSelectionType: Job.ID.self) { ids in
-                if ids.isEmpty {
+                // A folder of the tree stands for the downloads in it.
+                let jobs = model.jobIDs(in: ids)
+                if jobs.isEmpty {
                     Button("New Download…") { model.showAddSheet() }
                     Button("Add from Clipboard") { model.addFromClipboard() }
                 } else {
-                    DownloadMenuItems(model: model, ids: ids, items: model.items(for: ids), inMenuBar: false)
+                    DownloadMenuItems(model: model, ids: jobs, items: model.items(for: jobs), inMenuBar: false)
                 }
             } primaryAction: { ids in
-                model.activate(ids)
+                model.activateRows(ids)
             }
             .onKeyPress(.return) {
-                guard !model.selection.isEmpty else { return .ignored }
-                model.activate(model.selection)
+                guard !model.tableSelection.isEmpty else { return .ignored }
+                model.activateRows(model.tableSelection)
                 return .handled
             }
             .onKeyPress(.space) {
@@ -102,69 +105,69 @@ struct JobTable: View {
     }
 
     private var table: some View {
-        Table(of: RowBox.self, selection: $model.selection, sortOrder: sortOrder, columnCustomization: $model.columns) {
-            TableColumn(TableColumnID.title(.name), sortUsing: ColumnSort(column: .name)) { box in
-                NameCell(box: box, model: model)
+        Table(of: ListEntry.self, selection: $model.tableSelection, sortOrder: sortOrder, columnCustomization: $model.columns) {
+            TableColumn(TableColumnID.title(.name), sortUsing: ColumnSort(column: .name)) { entry in
+                EntryCell(entry) { box in NameCell(box: box, model: model) } folder: { FolderNameCell(folder: $0, compact: model.settings.compactRows) }
             }
             .width(min: 140, ideal: 180)
             .customizationID(SortColumn.name.rawValue)
             .disabledCustomizationBehavior(.visibility)
 
-            TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { box in
-                TextCell(box: box) { Format.size($0) }
+            TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { entry in
+                EntryCell(entry) { box in TextCell(box: box) { Format.size($0) } } folder: { FolderTextCell(folder: $0) { Format.bytes($0.totalBytes) } }
             }
             .width(min: 142, ideal: 146)
             .customizationID(SortColumn.size.rawValue)
 
-            TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { box in
-                ProgressCell(box: box)
+            TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { entry in
+                EntryCell(entry) { box in ProgressCell(box: box) } folder: { FolderTextCell(folder: $0) { $0.countText } }
             }
             .width(min: 124, ideal: 124)
             .customizationID(SortColumn.progress.rawValue)
 
-            TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { box in
-                SpeedCell(box: box)
+            TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { entry in
+                EntryCell(entry) { box in SpeedCell(box: box) } folder: { FolderTextCell(folder: $0) { $0.bytesPerSecond > 0 ? Format.speed($0.bytesPerSecond) : "" } }
             }
             .width(min: 78, ideal: 82)
             .customizationID(SortColumn.speed.rawValue)
 
-            TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { box in
-                TextCell(box: box) { Format.timeLeft($0.timeLeft) }
+            TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { entry in
+                EntryCell(entry) { box in TextCell(box: box) { Format.timeLeft($0.timeLeft) } }
             }
             .width(min: 86, ideal: 88)
             .customizationID(SortColumn.timeLeft.rawValue)
 
-            TableColumn(TableColumnID.title(.connections), sortUsing: ColumnSort(column: .connections)) { box in
-                TextCell(box: box, text: Self.connections)
+            TableColumn(TableColumnID.title(.connections), sortUsing: ColumnSort(column: .connections)) { entry in
+                EntryCell(entry) { box in TextCell(box: box, text: Self.connections) }
             }
             .width(min: 50, ideal: 90)
             .customizationID(SortColumn.connections.rawValue)
             .defaultVisibility(.hidden)
 
-            TableColumn(TableColumnID.title(.added), sortUsing: ColumnSort(column: .added)) { box in
-                AddedCell(box: box)
+            TableColumn(TableColumnID.title(.added), sortUsing: ColumnSort(column: .added)) { entry in
+                EntryCell(entry) { box in AddedCell(box: box) }
             }
             .width(min: 76, ideal: 78)
             .customizationID(SortColumn.added.rawValue)
 
             // A table takes ten columns; a group counts as one.
             Group {
-                TableColumn(TableColumnID.title(.category), sortUsing: ColumnSort(column: .category)) { box in
-                    TextCell(box: box) { $0.job.category.title }
+                TableColumn(TableColumnID.title(.category), sortUsing: ColumnSort(column: .category)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.job.category.title } }
                 }
                 .width(min: 60, ideal: 90)
                 .customizationID(SortColumn.category.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.host), sortUsing: ColumnSort(column: .host)) { box in
-                    TextCell(box: box) { $0.job.host ?? Format.none }
+                TableColumn(TableColumnID.title(.host), sortUsing: ColumnSort(column: .host)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.job.host ?? Format.none } }
                 }
                 .width(min: 80, ideal: 140)
                 .customizationID(SortColumn.host.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.priority), sortUsing: ColumnSort(column: .priority)) { box in
-                    TextCell(box: box) { Format.priority($0.job.priority) }
+                TableColumn(TableColumnID.title(.priority), sortUsing: ColumnSort(column: .priority)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { Format.priority($0.job.priority) } }
                 }
                 .width(min: 50, ideal: 70)
                 .customizationID(SortColumn.priority.rawValue)
@@ -172,36 +175,36 @@ struct JobTable: View {
             }
 
             Group {
-                TableColumn(TableColumnID.title(.seeds), sortUsing: ColumnSort(column: .seeds)) { box in
-                    TextCell(box: box) { $0.torrent.map { $0.seedsConnected.formatted() } ?? Format.none }
+                TableColumn(TableColumnID.title(.seeds), sortUsing: ColumnSort(column: .seeds)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.torrent.map { $0.seedsConnected.formatted() } ?? Format.none } }
                 }
                 .width(min: 40, ideal: 60)
                 .customizationID(SortColumn.seeds.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.peers), sortUsing: ColumnSort(column: .peers)) { box in
-                    TextCell(box: box) { Format.peers($0.torrent) }
+                TableColumn(TableColumnID.title(.peers), sortUsing: ColumnSort(column: .peers)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { Format.peers($0.torrent) } }
                 }
                 .width(min: 50, ideal: 80)
                 .customizationID(SortColumn.peers.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.ratio), sortUsing: ColumnSort(column: .ratio)) { box in
-                    TextCell(box: box) { Format.ratio($0.ratio) }
+                TableColumn(TableColumnID.title(.ratio), sortUsing: ColumnSort(column: .ratio)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { Format.ratio($0.ratio) } }
                 }
                 .width(min: 40, ideal: 60)
                 .customizationID(SortColumn.ratio.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.uploaded), sortUsing: ColumnSort(column: .uploaded)) { box in
-                    TextCell(box: box) { $0.uploaded.map(Format.bytes) ?? Format.none }
+                TableColumn(TableColumnID.title(.uploaded), sortUsing: ColumnSort(column: .uploaded)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.uploaded.map(Format.bytes) ?? Format.none } }
                 }
                 .width(min: 60, ideal: 90)
                 .customizationID(SortColumn.uploaded.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.uploadSpeed), sortUsing: ColumnSort(column: .uploadSpeed)) { box in
-                    TextCell(box: box) { Format.speed($0.uploadSpeed) }
+                TableColumn(TableColumnID.title(.uploadSpeed), sortUsing: ColumnSort(column: .uploadSpeed)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { Format.speed($0.uploadSpeed) } }
                 }
                 .width(min: 60, ideal: 90)
                 .customizationID(SortColumn.uploadSpeed.rawValue)
@@ -209,48 +212,50 @@ struct JobTable: View {
             }
 
             Group {
-                TableColumn(TableColumnID.title(.downloadLimit), sortUsing: ColumnSort(column: .downloadLimit)) { box in
-                    TextCell(box: box) { $0.job.speedLimit.map { Format.speed(Double($0)) } ?? Format.none }
+                TableColumn(TableColumnID.title(.downloadLimit), sortUsing: ColumnSort(column: .downloadLimit)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.job.speedLimit.map { Format.speed(Double($0)) } ?? Format.none } }
                 }
                 .width(min: 60, ideal: 100)
                 .customizationID(SortColumn.downloadLimit.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.tracker), sortUsing: ColumnSort(column: .tracker)) { box in
-                    TextCell(box: box) { $0.trackerHost ?? Format.none }
+                TableColumn(TableColumnID.title(.tracker), sortUsing: ColumnSort(column: .tracker)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.trackerHost ?? Format.none } }
                 }
                 .width(min: 80, ideal: 140)
                 .customizationID(SortColumn.tracker.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.completedOn), sortUsing: ColumnSort(column: .completedOn)) { box in
-                    TextCell(box: box) { $0.job.completedAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? Format.none }
+                TableColumn(TableColumnID.title(.completedOn), sortUsing: ColumnSort(column: .completedOn)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.job.completedAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? Format.none } }
                 }
                 .width(min: 80, ideal: 150)
                 .customizationID(SortColumn.completedOn.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.availability), sortUsing: ColumnSort(column: .availability)) { box in
-                    TextCell(box: box) { Format.ratio($0.availability) }
+                TableColumn(TableColumnID.title(.availability), sortUsing: ColumnSort(column: .availability)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { Format.ratio($0.availability) } }
                 }
                 .width(min: 50, ideal: 80)
                 .customizationID(SortColumn.availability.rawValue)
                 .defaultVisibility(.hidden)
 
-                TableColumn(TableColumnID.title(.uploadLimit), sortUsing: ColumnSort(column: .uploadLimit)) { box in
-                    TextCell(box: box) { $0.uploadLimit.map { Format.speed(Double($0)) } ?? Format.none }
+                TableColumn(TableColumnID.title(.uploadLimit), sortUsing: ColumnSort(column: .uploadLimit)) { entry in
+                    EntryCell(entry) { box in TextCell(box: box) { $0.uploadLimit.map { Format.speed(Double($0)) } ?? Format.none } }
                 }
                 .width(min: 60, ideal: 90)
                 .customizationID(SortColumn.uploadLimit.rawValue)
                 .defaultVisibility(.hidden)
             }
         } rows: {
-            ForEach(model.visible) { box in
-                TableRow(box).itemProvider { Self.itemProvider(for: box.row.job) }
+            // One of the two is empty.
+            ForEach(model.listStyle == .list ? model.visible : []) { (box: RowBox) in
+                TableRow(ListEntry.job(box)).itemProvider { Self.itemProvider(for: box.row.job) }
             }
             .onInsert(of: [.macdmJob]) { index, providers in
                 reorder(providers, at: index)
             }
+            ForEach(model.tree) { FolderRows(folder: $0, model: model) }
         }
     }
 
@@ -283,7 +288,7 @@ struct JobTable: View {
     }
 
     private func reorder(_ providers: [NSItemProvider], at index: Int) {
-        guard model.sort.column == nil else { return }
+        guard model.sort.column == nil, model.listStyle == .list else { return }
         Task {
             var ids: [Job.ID] = []
             for provider in providers {
@@ -322,6 +327,9 @@ struct JobTable: View {
                 ContentUnavailableView.search(text: model.searchText)
             } else if model.sidebar == .failed {
                 ContentUnavailableView("Nothing Failed", systemImage: "checkmark.circle")
+            } else if model.sidebar == .deleted {
+                ContentUnavailableView("Nothing Deleted", systemImage: "trash",
+                                       description: Text("Downloads whose file is no longer where it was saved are listed here"))
             } else if model.sidebar == .seeding {
                 ContentUnavailableView("Nothing Is Seeding", systemImage: "arrow.up.circle")
             } else if model.sidebar == .torrentsFailed {
@@ -344,6 +352,22 @@ struct JobTable: View {
     @ViewBuilder private var details: some View {
         if let id = model.detailsID, let box = model.boxes[id] {
             DetailsView(model: model, box: box).id(id)
+        }
+    }
+}
+
+/// A folder of the tree with the folders and downloads in it, as rows that open and close.
+struct FolderRows: TableRowContent {
+    let folder: FolderBox
+    let model: AppModel
+
+    var tableRowBody: some TableRowContent<ListEntry> {
+        DisclosureTableRow(ListEntry.folder(folder), isExpanded: Binding(
+            get: { model.isExpanded(folder) }, set: { model.setExpanded($0, folder) })) {
+            ForEach(folder.folders) { FolderRows(folder: $0, model: model) }
+            ForEach(folder.jobs) { box in
+                TableRow(ListEntry.job(box)).itemProvider { JobTable.itemProvider(for: box.row.job) }
+            }
         }
     }
 }

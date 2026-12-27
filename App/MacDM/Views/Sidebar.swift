@@ -9,7 +9,7 @@ struct Sidebar: View {
         List(selection: Binding<SidebarItem?>(get: { model.sidebar }, set: { if let item = $0 { model.sidebar = item } })) {
             if model.search != nil { row(.search) }
             Section("Library") {
-                ForEach(SidebarItem.library, id: \.self) { item in
+                ForEach(SidebarItem.library + [.deleted], id: \.self) { item in
                     row(item)
                 }
             }

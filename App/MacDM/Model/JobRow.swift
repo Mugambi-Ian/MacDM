@@ -29,6 +29,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var job: Job
     var progress: JobProgress?
     var activity = JobActivity()
+    /// Complete, but the file is no longer where it was saved.
+    var isDeleted = false
 
     var id: Job.ID { job.id }
     var isRunning: Bool { job.status == .running }
@@ -81,6 +83,7 @@ struct JobRow: Identifiable, Equatable, Sendable {
             }
         case .processing: activity.stage?.label ?? String(localized: "Processing…")
         case .failed: movingNote ?? job.torrentFilesProblem?.message ?? job.lastError?.message
+        case .completed where isDeleted: String(localized: "The file was moved or deleted")
         case .completed: movingNote ?? job.torrentFilesProblem?.message ?? extractionNote ?? torrentNote
         case .running: torrentNote
         case .queued, .paused: movingNote

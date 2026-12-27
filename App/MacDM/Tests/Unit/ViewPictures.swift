@@ -29,6 +29,30 @@ struct ViewPictures {
         PictureSamples.fill(compact.model)
         try await Camera.take("main-compact", width: 1_000, height: .fixed(620), sidebar: AnyView(Sidebar(model: compact.model))) { window(compact.model) }
         try await Camera.take("sidebar-filled", width: 200, height: .fixed(560)) { Sidebar(model: full.model) }
+        // The same downloads under the folders they are saved in.
+        let tree = PictureStage.full()
+        let places = ["Lecture 07 – Tides and Harbours.mp4": "Video/Lectures", "Survey Data.csv": "Documents", "Annual Report.pdf": "Documents",
+                      "Old Catalogue.pdf": "Documents", "Map Tiles North.zip": "Archives/Maps/North", "Typefaces.zip": "Archives/Fonts"]
+        for (name, place) in places {
+            var job = tree.job(name)
+            job.destinationDirectory = "\(PictureSamples.folder)/\(place)"
+            if job.finalPath != nil { job.finalPath = "\(job.destinationDirectory)/\(name)" }
+            tree.model.handle(.jobChanged(job))
+        }
+        tree.model.rebuild()
+        tree.model.listStyle = .tree
+        tree.model.setExpanded(false, try #require(tree.model.folders.values.first { $0.title == "Documents" }))
+        tree.model.tableSelection = [try #require(tree.model.folders.values.first { $0.title == "Archives" }).id]
+        try await Camera.take("main-tree", width: 1_000, height: .fixed(620), sidebar: AnyView(Sidebar(model: tree.model))) { window(tree.model) }
+        // Those whose file is gone, in the list of their own.
+        let gone = PictureStage.full()
+        (gone.model.system as? FakeSystem)?.gone = ["Annual Report.pdf", "Typefaces.zip"].reduce(into: []) {
+            $0.formUnion([gone.job($1).finalPath, gone.job($1).extraction?.folder].compactMap { $0 })
+        }
+        await gone.model.checkFiles()
+        try await Camera.take("main-without-deleted", width: 1_000, height: .fixed(620), sidebar: AnyView(Sidebar(model: gone.model))) { window(gone.model) }
+        gone.model.sidebar = .deleted
+        try await Camera.take("main-deleted", width: 1_000, height: .fixed(620), sidebar: AnyView(Sidebar(model: gone.model))) { window(gone.model) }
         try await Camera.take("statusbar-filled", width: 800, height: .own) { StatusBar(model: full.model) }
     }
 

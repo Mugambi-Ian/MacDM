@@ -72,7 +72,7 @@ extension AppModel {
     /// Selects jobs, leaving a filter or search that hides them.
     func show(_ ids: Set<Job.ID>) {
         searchText = ""
-        sidebar = .all
+        sidebar = !ids.isEmpty && ids.isSubset(of: deleted) ? .deleted : .all
         selection = ids
     }
 

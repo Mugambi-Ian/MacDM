@@ -110,7 +110,7 @@ struct DetailsView: View {
         case .paused: String(localized: "Paused")
         case .waiting: String(localized: "Waiting")
         case .processing: String(localized: "Processing…")
-        case .completed: String(localized: "Completed")
+        case .completed: row.isDeleted ? String(localized: "Deleted") : String(localized: "Completed")
         case .failed: String(localized: "Failed")
         }
     }

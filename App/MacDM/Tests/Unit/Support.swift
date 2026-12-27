@@ -15,6 +15,9 @@ final class FakeSystem: SystemActing {
     var pasteboard: String?
     var recycled: [URL] = []
     var refusesToRecycle: Set<URL> = []
+    /// Files that are no longer there. The samples' files never were, and count as there.
+    var gone: Set<String> = []
+    func missing(_ paths: [String]) async -> Set<String> { gone.intersection(paths) }
 
     /// What the owner picks in the next panels.
     var choices: [URL] = []

@@ -21,6 +21,9 @@ protocol SystemActing {
     func openApplication(_ bundleIdentifier: String, arguments: [String]) async -> Bool
     /// Safari's settings, at MacDM's extension.
     func openSafariExtensionSettings() async -> Bool
+    /// Which of these files and folders are no longer there. One on a disk that is not connected
+    /// is not among them: nobody deleted it.
+    func missing(_ paths: [String]) async -> Set<String>
 }
 
 /// With the system hooks off it opens nothing and leaves the pasteboard alone.
@@ -93,6 +96,22 @@ struct WorkspaceActions: SystemActing {
         guard !hooksDisabled else { return nil }
         let pasteboard = NSPasteboard.general
         return pasteboard.string(forType: .string) ?? pasteboard.string(forType: .URL)
+    }
+
+    func missing(_ paths: [String]) async -> Set<String> {
+        await Task.detached(priority: .utility) { Self.missing(among: paths) }.value
+    }
+
+    nonisolated static func missing(among paths: [String], files: FileManager = .default) -> Set<String> {
+        var disks: [String: Bool] = [:]
+        return Set(paths.filter { path in
+            guard !files.fileExists(atPath: path) else { return false }
+            let parts = (path as NSString).pathComponents
+            guard parts.count > 3, parts[1] == "Volumes" else { return true }
+            let disk = "/Volumes/" + parts[2]
+            if disks[disk] == nil { disks[disk] = files.fileExists(atPath: disk) }
+            return disks[disk] ?? true
+        })
     }
 
     func recycle(_ urls: [URL]) async -> [URL] {

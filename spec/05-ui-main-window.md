@@ -70,6 +70,7 @@ Section "Library":
 | Queued | `clock` | queued, waiting, paused | count |
 | Completed | `checkmark.circle` | completed | none |
 | Failed | `exclamationmark.triangle` | failed | count, only when above 0 |
+| Deleted | `trash` | completed, and the file is no longer where it was saved (section 3.3) | none |
 
 Section "Categories": Video (`film`), Music (`music.note`), Documents (`doc.text`), Archives (`archivebox`), Apps (`app.badge`), Images (`photo`), Other (`questionmark.folder`). Badge: count of non-completed jobs in the category; hidden when 0.
 
@@ -127,6 +128,30 @@ In order, with separators between groups; items are disabled, not hidden, when t
 6. Category ▸ (the seven, plus Automatic)
 7. Verify Checksum… (M3) — Extract (M3)
 8. Download Again — Remove — Remove and Delete File…
+
+### 3.2 List and tree (owner, 2026-12-27)
+
+The table shows the downloads one after the other (List, the default), or under the folders they are saved in (Tree). The switch is a segmented control in the toolbar and View > Show As; the choice is kept.
+
+- A download's folder is the folder of its file once it is complete, and its destination before that.
+- Folders are rows that open and close (`DisclosureTableRow`); all are open at first, and what the owner closed stays closed. View > Expand All Folders and Collapse All Folders.
+- The tree begins where the downloads are: what all folders have in common is not a row, and a folder that holds no download itself and leads to one folder only is joined with it ("a/b/c"). A row at the top says its path from the home folder ("~/Downloads").
+- Folders are in the order of the Finder and come before the downloads of their folder, which are in the table's sort order.
+- A folder's row says its name, the size and the number of the downloads under it, and their speed together while any runs. The whole path is its help tag.
+- A selected folder stands for the downloads under it: the toolbar, the Download menu and the context menu act on them. Double-click and Return open or close it.
+- The filters of the sidebar and the search work as in the list; folders without a match are not shown.
+- Rows are not reordered by dragging in the tree.
+
+### 3.3 Deleted (owner, 2026-12-27)
+
+A completed download whose file is no longer where it was saved is Deleted. It is not a status the queue stores: the app looks for the files at launch, every 30 seconds, and when it comes to the front.
+
+- A deleted download is in the sidebar's Deleted list and in no other: not in All, Completed, the torrent lists or its category.
+- Its Progress says "Deleted", its second line "The file was moved or deleted".
+- An archive that was extracted is not deleted while the folder that came out of it is there.
+- A file on a disk that is not connected is not deleted.
+- When the file is back, or the download is downloaded again, it returns to the other lists.
+- Remove and Download Again work on it as on any completed download.
 
 ---
 

@@ -3,6 +3,8 @@ import MacDMModels
 
 enum SidebarItem: Hashable, Sendable {
     case all, active, queued, completed, failed
+    /// Complete, but the file is no longer where it was saved. In no other list.
+    case deleted
     case torrents, seeding, torrentsDownloading, torrentsPaused, torrentsFailed
     case category(Category)
     /// Shows the torrent search instead of downloads.
@@ -13,8 +15,8 @@ enum SidebarItem: Hashable, Sendable {
     static let library: [SidebarItem] = [.all, .active, .queued, .completed, .failed]
     /// The group of its own. Seeding keeps the shortcut it had.
     static let torrentGroup: [SidebarItem] = [.torrents, .seeding, .torrentsDownloading, .torrentsPaused, .torrentsFailed]
-    /// In the order of their shortcuts.
-    static let filters = library + torrentGroup
+    /// In the order of their shortcuts. The newest is last, so that the others keep theirs.
+    static let filters = library + torrentGroup + [.deleted]
 
     func contains(_ job: Job) -> Bool {
         switch self {
@@ -29,7 +31,8 @@ enum SidebarItem: Hashable, Sendable {
         case .torrentsPaused: job.kind == .torrent && job.status == .paused
         case .torrentsFailed: job.kind == .torrent && job.status == .failed
         case .category(let category): job.category == category
-        case .search, .feed: false
+        // Not something a job says of itself: the model looks for the file.
+        case .deleted, .search, .feed: false
         }
     }
 
@@ -45,6 +48,7 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: "queued"
         case .completed: "completed"
         case .failed: "failed"
+        case .deleted: "deleted"
         case .torrents: "torrents"
         case .seeding: "seeding"
         case .torrentsDownloading: "torrents.downloading"
@@ -77,6 +81,7 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: String(localized: "Queued")
         case .completed: String(localized: "Completed")
         case .failed: String(localized: "Failed")
+        case .deleted: String(localized: "Deleted")
         case .torrents: String(localized: "All Torrents")
         case .seeding: String(localized: "Seeding")
         case .torrentsDownloading: String(localized: "Downloading")
@@ -95,6 +100,7 @@ enum SidebarItem: Hashable, Sendable {
         case .queued: "clock"
         case .completed: "checkmark.circle"
         case .failed: "exclamationmark.triangle"
+        case .deleted: "trash"
         case .torrents: "point.3.connected.trianglepath.dotted"
         case .seeding: "arrow.up.circle"
         case .torrentsDownloading: "arrow.down.circle"

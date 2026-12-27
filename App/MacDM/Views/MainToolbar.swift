@@ -33,6 +33,16 @@ struct MainToolbar: CustomizableToolbarContent {
         }
         .defaultCustomization(.hidden)
         ToolbarSpacer(.flexible)
+        ToolbarItem(id: "listStyle", placement: .primaryAction) {
+            Picker("Show As", selection: Binding(get: { model.listStyle }, set: { model.listStyle = $0 })) {
+                ForEach(ListStyle.allCases, id: \.self) { style in
+                    // A segment is read by its picture's name unless it is told otherwise.
+                    style.image.accessibilityLabel(style.title).help(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            .help("Show the downloads as a list, or under the folders they are saved in")
+        }
         ToolbarItem(id: "limit", placement: .primaryAction) {
             Menu {
                 LimitChoices(model: model)
@@ -64,6 +74,17 @@ struct LimitChoices: View {
             Toggle(Format.speed(Double(limit)), isOn: Binding(
                 get: { model.settings.limitEnabled && model.settings.globalLimit == limit },
                 set: { _ in model.setGlobalLimit(limit) }))
+        }
+    }
+}
+
+extension ListStyle {
+    /// The tree's picture is MacDM's own: a branch with what hangs from it. The system has none
+    /// that is told from the list's at a glance.
+    var image: Image {
+        switch self {
+        case .list: Image(systemName: "list.bullet")
+        case .tree: Image("TreeView")
         }
     }
 }

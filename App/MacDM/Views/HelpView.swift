@@ -22,6 +22,10 @@ struct HelpView: View {
             Section("Adding Downloads") {
                 Text("Paste or type links in New Download, one in each line, or drag them to the MacDM window or its Dock icon. Several links can be separate downloads or mirrors of one file. MacDM can also offer links you copy: turn that on in Settings > Capture.")
             }
+            Section("The List") {
+                Text("View > Show As, or the two buttons in the toolbar, shows the downloads one after the other or under the folders they are saved in. A selected folder stands for the downloads in it: Pause, Resume and Remove act on all of them.")
+                Text("A completed download whose file was moved or deleted is in Deleted in the sidebar, and in no other list. It comes back when the file does. Download Again fetches it once more.")
+            }
             Section("Browsers") {
                 Text("With the MacDM extension, Safari, Chrome, Chromium, Brave, Edge, Arc and Vivaldi hand their downloads to MacDM. Help > Set Up Browser Extension has the steps for each browser and profile, and shows when it is connected. Which file types and sites are taken over is set in Settings > Capture.")
             }

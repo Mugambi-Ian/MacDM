@@ -18,8 +18,16 @@ final class AppModel {
     /// Ids per sidebar item, in queue order. Recomputed when membership changes, never on a progress tick.
     private(set) var membership: [SidebarItem: [Job.ID]] = [:]
     private(set) var badges: [SidebarItem: Int] = [:]
+    /// Complete, but the file is no longer where it was saved. They are in the list of their own
+    /// and in no other.
+    private(set) var deleted: Set<Job.ID> = []
+    @ObservationIgnored private var fileChecks: Task<Void, Never>?
     /// The rows the table shows.
     private(set) var visible: [RowBox] = []
+    /// The same rows under the folders they are saved in. Empty while the table is a list.
+    private(set) var tree: [FolderBox] = []
+    private(set) var folders: [UUID: FolderBox] = [:]
+    @ObservationIgnored private var treeKey: [String] = []
     /// The last 60 speed samples per running job, one a second.
     private(set) var speedHistory: [Job.ID: [Double]] = [:]
     /// The last half hour of every torrent that is active, both ways.
@@ -46,8 +54,21 @@ final class AppModel {
             refreshVisible()
         }
     }
+    /// One after the other, or under the folders they are saved in.
+    var listStyle = ListStyle.list {
+        didSet {
+            guard listStyle != oldValue else { return }
+            defaults?.set(listStyle.rawValue, forKey: "listStyle")
+            refreshTree()
+        }
+    }
+    /// Folders of the tree that the owner closed, by path.
+    private(set) var collapsedFolders: Set<String> = [] {
+        didSet { defaults?.set(Array(collapsedFolders.sorted().prefix(Self.maximumCollapsed)), forKey: "collapsedFolders") }
+    }
+    private static let maximumCollapsed = 1_000
     /// Column order, widths, and visibility. One copy, shared by the table and the View menu.
-    var columns = TableColumnCustomization<RowBox>() {
+    var columns = TableColumnCustomization<ListEntry>() {
         didSet {
             if let data = try? JSONEncoder().encode(columns) { defaults?.set(data, forKey: TableColumnID.storageKey) }
         }
@@ -55,8 +76,21 @@ final class AppModel {
     var searchText = "" {
         didSet { if searchText != oldValue { refreshVisible() } }
     }
+    /// The downloads that commands act on: those selected, and those in a selected folder.
     var selection: Set<Job.ID> = [] {
-        didSet { if selection != oldValue { refreshSelectionItems() } }
+        didSet {
+            guard selection != oldValue else { return }
+            refreshSelectionItems()
+            if jobIDs(in: tableSelection) != selection { tableSelection = selection }
+        }
+    }
+    /// The rows selected in the table. In the tree a folder can be one of them.
+    var tableSelection: Set<UUID> = [] {
+        didSet {
+            guard tableSelection != oldValue else { return }
+            let jobs = jobIDs(in: tableSelection)
+            if jobs != selection { selection = jobs }
+        }
     }
     private(set) var selectionItems: [ActionItem] = []
     var isSearchPresented = false
@@ -173,9 +207,11 @@ final class AppModel {
         sidebar = defaults?.string(forKey: "sidebarSelection").flatMap(SidebarItem.init(rawValue:)) ?? .all
         sort = TableSort(rawValue: defaults?.string(forKey: "tableSort") ?? "")
         if let data = defaults?.data(forKey: TableColumnID.storageKey),
-           let stored = try? JSONDecoder().decode(TableColumnCustomization<RowBox>.self, from: data) {
+           let stored = try? JSONDecoder().decode(TableColumnCustomization<ListEntry>.self, from: data) {
             columns = stored
         }
+        collapsedFolders = Set(defaults?.stringArray(forKey: "collapsedFolders") ?? [])
+        listStyle = defaults?.string(forKey: "listStyle").flatMap(ListStyle.init(rawValue:)) ?? .list
     }
 
     func start() async {
@@ -207,11 +243,39 @@ final class AppModel {
         let notices = await queue.takeLaunchNotices()
         if let told = AppAlert(notices) { alert = told }
         isReady = true
+        fileChecks = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.checkFiles()
+                try? await Task.sleep(for: Self.fileCheckInterval)
+            }
+        }
+    }
+
+    static let fileCheckInterval = Duration.seconds(30)
+
+    /// Looks whether the files of the completed downloads are still there. One that was extracted
+    /// and then removed by MacDM is not deleted while what came out of it is there.
+    func checkFiles() async {
+        var places: [Job.ID: [String]] = [:]
+        for box in boxes.values where box.row.job.status == .completed {
+            guard let path = box.row.job.finalPath else { continue }
+            places[box.id] = [path] + (box.row.job.extraction?.folder.map { [$0] } ?? [])
+        }
+        let missing = await system.missing(Array(Set(places.values.joined())))
+        // What changed while the disk was read is left for the next time.
+        let gone = Set(places.filter { id, paths in
+            paths.allSatisfy(missing.contains) && boxes[id]?.row.job.status == .completed && boxes[id]?.row.job.finalPath == paths[0]
+        }.keys)
+        guard gone != deleted else { return }
+        deleted = gone
+        for box in boxes.values where box.row.isDeleted != gone.contains(box.id) { box.row.isDeleted = gone.contains(box.id) }
+        rebuild()
     }
 
     /// Checkpoints and stops the downloads, writes everything to disk, and posts the notifications
     /// that were being held back to be combined.
     func shutDown() async {
+        fileChecks?.cancel()
         desktop?.stop()
         // First, so that a browser is not told of a download that the queue no longer takes.
         await live?.stop()
@@ -275,6 +339,12 @@ final class AppModel {
         }
         let old = box.row.job
         box.row.job = job
+        // Downloaded again, or its file is somewhere else now: looked at afresh.
+        if deleted.contains(job.id), job.status != .completed || job.finalPath != old.finalPath {
+            deleted.remove(job.id)
+            box.row.isDeleted = false
+            setNeedsRebuild()
+        }
         if job.status != .running {
             box.row.progress = nil
             pending[job.id] = nil
@@ -291,6 +361,7 @@ final class AppModel {
             || old.priority != job.priority || old.queueIndex != job.queueIndex || old.isSeeding != job.isSeeding
         // Anything the search or the sort reads.
         let orderChanged = old.name != job.name || old.sources != job.sources || old.totalBytes != job.totalBytes
+            || old.destinationDirectory != job.destinationDirectory || old.finalPath != job.finalPath
         if membershipChanged || orderChanged { setNeedsRebuild() }
         if selection.contains(job.id), ActionItem(old) != ActionItem(job) { refreshSelectionItems() }
     }
@@ -298,6 +369,7 @@ final class AppModel {
     private func drop(_ id: Job.ID) {
         desktop?.jobRemoved(id)
         boxes[id] = nil
+        deleted.remove(id)
         pending[id] = nil
         lastApplied[id] = nil
         lastSample[id] = nil
@@ -388,6 +460,10 @@ final class AppModel {
         var members: [SidebarItem: [Job.ID]] = [:]
         var counts: [SidebarItem: Int] = [:]
         for job in jobs {
+            if deleted.contains(job.id) {
+                members[.deleted, default: []].append(job.id)
+                continue
+            }
             for item in SidebarItem.filters where item.contains(job) { members[item, default: []].append(job.id) }
             members[.category(job.category), default: []].append(job.id)
             if job.status != .completed { counts[.category(job.category), default: 0] += 1 }
@@ -406,6 +482,64 @@ final class AppModel {
         if !query.isEmpty { rows = rows.filter { JobSearch.matches($0.row.job, query) } }
         if sort.column != nil { rows.sort { sort.areInOrder($0.row, $1.row) } }
         if rows.map(\.id) != visible.map(\.id) { visible = rows }
+        refreshTree()
+    }
+
+    /// Builds the folders again when a download came, went, or is saved somewhere else.
+    private func refreshTree() {
+        guard listStyle == .tree else {
+            if !tree.isEmpty || !folders.isEmpty {
+                (tree, folders, treeKey) = ([], [:], [])
+                settleSelection()
+            }
+            return
+        }
+        let items = visible.map { (id: $0.id, directory: FolderTree.directory(of: $0.row.job)) }
+        let key = items.map { "\($0.id) \($0.directory)" }
+        guard key != treeKey || (tree.isEmpty && !items.isEmpty) else { return }
+        treeKey = key
+        tree = FolderTree.build(items).map { FolderBox($0, boxes: boxes) }
+        folders = Dictionary(tree.flatMap(\.withFolders).map { ($0.id, $0) }) { first, _ in first }
+        settleSelection()
+    }
+
+    /// A folder that is gone is no longer selected, and a selected folder stands for what is in it now.
+    private func settleSelection() {
+        let kept = tableSelection.filter { boxes[$0] != nil || folders[$0] != nil }
+        if kept != tableSelection { tableSelection = kept }
+        let jobs = jobIDs(in: tableSelection)
+        if jobs != selection { selection = jobs }
+    }
+
+    /// The downloads among the rows, with those of the folders among them.
+    func jobIDs(in rows: Set<UUID>) -> Set<Job.ID> {
+        guard !folders.isEmpty else { return rows }
+        var jobs: Set<Job.ID> = []
+        for id in rows {
+            if let folder = folders[id] { jobs.formUnion(folder.all.map(\.id)) } else { jobs.insert(id) }
+        }
+        return jobs
+    }
+
+    func isExpanded(_ folder: FolderBox) -> Bool { !collapsedFolders.contains(folder.path) }
+
+    func setExpanded(_ isExpanded: Bool, _ folder: FolderBox) {
+        if isExpanded { collapsedFolders.remove(folder.path) } else { collapsedFolders.insert(folder.path) }
+    }
+
+    func expandAll() { collapsedFolders = [] }
+
+    func collapseAll() { collapsedFolders.formUnion(folders.values.map(\.path)) }
+
+    /// Double-click and Return in the table: a folder opens or closes, a download is opened.
+    func activateRows(_ rows: Set<UUID>) {
+        let chosen = rows.compactMap { folders[$0] }
+        if !chosen.isEmpty, chosen.count == rows.count {
+            let opens = chosen.contains { !isExpanded($0) }
+            for folder in chosen { setExpanded(opens, folder) }
+        } else {
+            activate(rows.filter { boxes[$0] != nil })
+        }
     }
 
     private func refreshSelectionItems() {

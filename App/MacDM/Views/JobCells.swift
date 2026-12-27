@@ -159,6 +159,7 @@ struct ProgressCell: View {
 
     @ViewBuilder private func state(_ row: JobRow) -> some View {
         switch row.job.status {
+        case .completed where row.isDeleted: status(String(localized: "Deleted"))
         case .completed where row.torrent.map { $0.phase == .seeding && !$0.isQueuedForSeeding } == true:
             Label("Seeding", systemImage: "arrow.up.circle").foregroundStyle(.secondary).lineLimit(1)
         case .completed where row.torrent?.isQueuedForSeeding == true: status(String(localized: "Queued for seeding"))
@@ -197,5 +198,71 @@ struct ProgressCell: View {
                 .accessibilityLabel(label)
                 .accessibilityValue(fraction.map(Format.percent) ?? String(localized: "Unknown"))
         }
+    }
+}
+
+/// A download's cell. A folder's row is empty in most columns.
+struct EntryCell<Content: View, Folder: View>: View {
+    let entry: ListEntry
+    @ViewBuilder let job: (RowBox) -> Content
+    @ViewBuilder let folder: (FolderBox) -> Folder
+
+    init(_ entry: ListEntry, @ViewBuilder job: @escaping (RowBox) -> Content, @ViewBuilder folder: @escaping (FolderBox) -> Folder) {
+        (self.entry, self.job, self.folder) = (entry, job, folder)
+    }
+
+    var body: some View {
+        switch entry {
+        case .job(let box): job(box)
+        case .folder(let box): folder(box)
+        }
+    }
+}
+
+extension EntryCell where Folder == EmptyView {
+    init(_ entry: ListEntry, @ViewBuilder job: @escaping (RowBox) -> Content) {
+        self.init(entry, job: job) { _ in EmptyView() }
+    }
+}
+
+/// A folder of the tree: its name, and the whole path in the help tag and for VoiceOver.
+struct FolderNameCell: View {
+    let folder: FolderBox
+    let compact: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(nsImage: Self.icon(folder.path))
+                .resizable()
+                .frame(width: 16, height: 16)
+                .accessibilityHidden(true)
+            Text(verbatim: folder.title)
+                .fontWeight(.medium)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(minHeight: compact ? nil : 30)
+        .help(folder.path)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Folder \(folder.path), \(folder.countText)")
+        .accessibilityIdentifier("row.folder")
+    }
+
+    private static func icon(_ path: String) -> NSImage {
+        FileManager.default.fileExists(atPath: path)
+            ? NSWorkspace.shared.icon(forFile: path) : NSWorkspace.shared.icon(for: .folder)
+    }
+}
+
+/// A number about everything in a folder.
+struct FolderTextCell: View {
+    let folder: FolderBox
+    let text: (FolderBox) -> String
+
+    var body: some View {
+        Text(text(folder))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 }

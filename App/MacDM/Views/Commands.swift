@@ -34,6 +34,15 @@ struct MacDMCommands: Commands {
         }
 
         CommandGroup(before: .sidebar) {
+            Picker("Show As", selection: Binding(get: { model.listStyle }, set: { model.listStyle = $0 })) {
+                ForEach(ListStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Button("Expand All Folders") { model.expandAll() }
+                .disabled(model.listStyle != .tree)
+            Button("Collapse All Folders") { model.collapseAll() }
+                .disabled(model.listStyle != .tree)
+            Divider()
             Picker("Sort By", selection: Binding(get: { model.sort.column }, set: { model.sort = TableSort(column: $0) })) {
                 Text("Queue Order").tag(SortColumn?.none)
                 ForEach([SortColumn.name, .size, .progress, .speed], id: \.self) { column in

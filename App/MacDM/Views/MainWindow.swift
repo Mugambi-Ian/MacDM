@@ -23,6 +23,10 @@ struct MainWindow: View {
         .toolbar(id: toolbarID) { MainToolbar(model: model) }
         .quickLookPreview($model.quickLookURL, in: model.quickLookURLs)
         .task { await RelativeClock.shared.run() }
+        // Coming back from the Finder, where a file may have been deleted.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.checkFiles() }
+        }
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .sheet(item: $model.addRequest) { request in AddSheet(model: model, request: request) }
