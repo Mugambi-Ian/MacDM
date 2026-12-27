@@ -3,10 +3,44 @@ import MacDMModels
 
 /// Verifies, finalises, sorts, extracts, and runs actions (spec/09).
 public actor PostProcessor: PostProcessing {
-    public init(environment: PostEnvironment) { fatalError("WP5") }
+    /// Moves one item to the Trash. A seam of this module only: tests must never use the real Trash.
+    typealias Trash = @Sendable (URL) throws -> Void
 
-    public nonisolated func run(_ job: Job, partPath: String) -> AsyncStream<PostEvent> { fatalError("WP5") }
-    public func cancel(_ id: Job.ID) async { fatalError("WP5") }
+    private let environment: PostEnvironment
+    private let trash: Trash
+    private let stages: [any PipelineStage]
+    private let running = RunningPipelines()
+
+    public init(environment: PostEnvironment) {
+        self.init(environment: environment) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    }
+
+    init(environment: PostEnvironment, stages: [any PipelineStage] = PostPipeline.stages, trash: @escaping Trash) {
+        self.environment = environment
+        self.stages = stages
+        self.trash = trash
+    }
+
+    /// Ends with `.done` or `.failed`. Once the file is in place under its final name the outcome is
+    /// always `.done`, even if cancelled, so that the final path is never lost.
+    public nonisolated func run(_ job: Job, partPath: String) -> AsyncStream<PostEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: PostEvent.self)
+        let pipeline = PostPipeline(stages: stages)
+        let context = PostContext(
+            job: job, partPath: partPath, environment: environment, trash: trash,
+            emit: { continuation.yield($0) })
+        let task = running.start(job.id) {
+            await pipeline.run(context)
+            continuation.finish()
+        }
+        continuation.onTermination = { termination in
+            if case .cancelled = termination { task.cancel() }
+        }
+        return stream
+    }
+
+    /// Does not wait: a pipeline that is waiting for the owner's answer stops once it is given.
+    public func cancel(_ id: Job.ID) async { running.cancel(id) }
 
     /// "Extract" on a completed archive, whatever `autoExtract` says. The job's status does not change.
     public nonisolated func extract(_ job: Job) -> AsyncStream<PostEvent> { fatalError("WP22") }
