@@ -122,7 +122,7 @@ final class AppModel {
     var isChoosingTorrent = false
     /// Opens or fronts the torrent inspector window.
     @ObservationIgnored var openInspector: (() -> Void)?
-    var importSession: ImportSession?
+    var importSession: ManagerImportSession?
     /// The "Import from Browser…" sheet.
     var browserImport: BrowserImportSession?
     var welcome: WelcomeModel?
@@ -282,7 +282,9 @@ final class AppModel {
         desktop?.stop()
         // First, so that a browser is not told of a download that the queue no longer takes.
         await live?.stop()
+        await importSession?.apps.stop()
         await browserImport?.stop()
+        await welcome?.managers.apps.stop()
         await welcome?.browsers.stop()
         await settingsSave?.value
         await queue.shutDown()

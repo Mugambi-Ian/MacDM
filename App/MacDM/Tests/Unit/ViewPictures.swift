@@ -256,28 +256,43 @@ struct ViewPictures {
     @Test func importing() async throws {
         let model = PictureStage().model
         let plan = PictureSamples.plan
-        try await Camera.take("import-found", width: 560) {
-            ImportSheet(model: model, session: ImportSession(importer: PictureImporter(plan)))
+        let apps = FakeOtherApps()
+        var session: ManagerImportSession?
+        func sheet(_ importer: any HyperDMImporting, scan: OtherAppScan = OtherAppScan()) -> ManagerImportSheet {
+            apps[\.scan] = scan
+            apps[\.summary] = OtherAppSamples.summary
+            model.support.importer = importer
+            model.support.otherApps = apps
+            let new = ManagerImportSession(support: model.support)
+            session = new
+            return ManagerImportSheet(model: model, session: new)
         }
-        try await Camera.take("import-notFound", width: 560) {
-            let importer = FakeImporter()
-            importer[\.error] = .notFound
-            return ImportSheet(model: model, session: ImportSession(importer: importer))
+        let none = FakeImporter()
+        none[\.available] = false
+        try await Camera.take("import-hyperDM", width: 560) { sheet(PictureImporter(plan)) }
+        try await Camera.take("import-apps", width: 560) { sheet(none, scan: OtherAppSamples.scan) }
+        try await Camera.take("import-both", width: 560) { sheet(PictureImporter(plan), scan: OtherAppSamples.scan) }
+        try await Camera.take("import-notFound", width: 560) { sheet(none) }
+        try await Camera.take("import-finished", width: 560, then: { await session?.startImport() }) { sheet(none, scan: OtherAppSamples.scan) }
+        try await Camera.take("import-bothFinished", width: 560, then: { await session?.startImport() }) {
+            sheet(PictureImporter(plan, events: [.finished(PictureSamples.report(plan))]), scan: OtherAppScan(apps: [.init(app: .deluge, counts: [.finishedTorrent: 1])]))
         }
-        var session: ImportSession?
+        // The two that stop in the middle.
         var work: Task<Void, Never>?
-        func commit(_ name: String, _ importer: PictureImporter) async throws {
-            try await Camera.take(name, width: 560, then: {
-                work = Task { [session] in await session?.commit() }
-            }) {
-                let new = ImportSession(importer: importer)
-                session = new
-                return ImportSheet(model: model, session: new)
-            }
-            work?.cancel()
+        func commit() { work = Task { [session] in _ = await session?.startImport() } }
+        try await Camera.take("import-committing", width: 560, then: { commit() }) {
+            sheet(PictureImporter(plan, events: [.copying(plan.jobs[0].id, fraction: 0.4)], ends: false))
         }
-        try await commit("import-committing", PictureImporter(plan, events: [.copying(plan.jobs[0].id, fraction: 0.4)], ends: false))
-        try await commit("import-finished", PictureImporter(plan, events: [.finished(PictureSamples.report(plan))]))
+        work?.cancel()
+        try await Camera.take("import-adding", width: 560, then: {
+            apps[\.progress] = [.adding(name: PictureSamples.torrentName, fraction: 0.42)]
+            apps[\.hangs] = true
+            commit()
+        }) {
+            (apps[\.progress], apps[\.hangs]) = ([], false)
+            return sheet(none, scan: OtherAppSamples.scan)
+        }
+        work?.cancel()
         try await Camera.take("import-report", width: 560) { ImportReportSheet(report: PictureSamples.report(plan)) }
     }
 
@@ -294,7 +309,11 @@ struct ViewPictures {
         let extensions = FakeExtensions([BrowserSamples.personal, BrowserSamples.work])
         extensions.set(BrowserSamples.personal, .loaded)
         let control = FakeCapture()
-        func open(_ step: WelcomeModel.Step, hyperDM: Bool = true) -> WelcomeModel {
+        let otherApps = FakeOtherApps()
+        otherApps[\.summary] = OtherAppSamples.summary
+        func open(_ step: WelcomeModel.Step, hyperDM: Bool = true, apps: Bool = false) -> WelcomeModel {
+            otherApps[\.scan] = apps ? OtherAppSamples.scan : OtherAppScan()
+            model.support.otherApps = otherApps
             model.support.importer = hyperDM ? importer : FakeImporter()
             if !hyperDM { (model.support.importer as? FakeImporter)?[\.available] = false }
             model.support.browserImporter = browsers
@@ -308,6 +327,7 @@ struct ViewPictures {
         try await Camera.take("welcome-1", width: 620, height: size) { WelcomeView(model: model, welcome: open(.welcome)) }
         try await Camera.take("welcome-2-import", width: 620, height: size) { WelcomeView(model: model, welcome: open(.importing)) }
         try await Camera.take("welcome-2-browsersOnly", width: 620, height: size) { WelcomeView(model: model, welcome: open(.importing, hyperDM: false)) }
+        try await Camera.take("welcome-2-apps", width: 620, height: size) { WelcomeView(model: model, welcome: open(.importing, apps: true)) }
         var shown: WelcomeModel?
         try await Camera.take("welcome-2-finished", width: 620, height: size, then: { await shown?.startImport() }) {
             shown = open(.importing)

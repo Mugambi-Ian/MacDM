@@ -16,6 +16,7 @@ final class ImportSheetTests: XCTestCase {
         app.launchEnvironment = [
             "MACDM_DATA_DIR": directory.appending(path: "data").path,
             "MACDM_HYPERDM_DIR": directory.appending(path: "hyperdm").path,
+            "MACDM_IMPORT_HOME": directory.appending(path: "home").path,
             "MACDM_DISABLE_SYSTEM_HOOKS": "1",
         ]
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
@@ -84,12 +85,12 @@ final class ImportSheetTests: XCTestCase {
         XCTAssertTrue(welcome.waitForExistence(timeout: 10))
         welcome.buttons["Not Now"].click()
         app.menuBars.menuBarItems["File"].click()
-        app.menuBars.menuItems["Import from HyperDM…"].click()
+        app.menuBars.menuItems["Import from Download Manager…"].click()
         XCTAssertTrue(app.sheets.buttons["Import"].waitForExistence(timeout: 10))
         XCTAssertTrue(text(beginning: "Import and continue from").waitForExistence(timeout: 5))
         XCTAssertTrue(text(beginning: "start from the beginning").exists)
         XCTAssertTrue(text(beginning: "Skip").exists)
-        app.sheets.buttons["Not Now"].click()
+        app.sheets.buttons["Cancel"].click()
         XCTAssertFalse(app.sheets.firstMatch.waitForExistence(timeout: 2))
     }
 

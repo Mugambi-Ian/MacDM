@@ -1,4 +1,3 @@
-import MacDMImport
 import MacDMModels
 import SwiftUI
 
@@ -28,7 +27,7 @@ struct WelcomeView: View {
         case .welcome: greeting
         case .importing:
             page("Import Your Downloads", "Bring over what you already have. Nothing is moved or changed where it comes from, and imported downloads do not start by themselves.") {
-                hyperDM
+                ManagerImportSections(session: welcome.managers, removesCompletedAfterDays: model.settings.removeCompletedAfterDays, isAlone: false)
                 BrowserImportSections(session: welcome.browsers, removesCompletedAfterDays: model.settings.removeCompletedAfterDays)
             }
             .task { await welcome.prepareImport() }
@@ -101,12 +100,6 @@ struct WelcomeView: View {
         .padding(.horizontal, 20)
     }
 
-    // MARK: HyperDM
-
-    @ViewBuilder private var hyperDM: some View {
-        if let session = welcome.hyperDM { HyperDMImportSection(session: session, isWanted: $welcome.importsHyperDM) }
-    }
-
     // MARK: Footer
 
     private var footer: some View {
@@ -124,100 +117,12 @@ struct WelcomeView: View {
             switch welcome.action {
             case .next: Button("Continue") { welcome.next() }.keyboardShortcut(.defaultAction)
             case .startImport: Button("Import") { Task { await welcome.startImport() } }.keyboardShortcut(.defaultAction).disabled(welcome.isBlocked)
-            case .stop: Button("Stop", role: .cancel) { welcome.browsers.cancel() }.keyboardShortcut(.cancelAction)
+            case .stop: Button("Stop", role: .cancel) { welcome.stopImport() }.keyboardShortcut(.cancelAction)
             case .wait: Button("Continue") {}.disabled(true)
             case .finish: Button("Done") { close() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-    }
-}
-
-/// HyperDM's downloads and settings, in short. The whole list is behind the disclosure triangle.
-struct HyperDMImportSection: View {
-    @Bindable var session: ImportSession
-    @Binding var isWanted: Bool
-    @State private var showsList = false
-
-    var body: some View {
-        Section("Hyper Download Manager") {
-            Group { rows }.toggleStyle(.checkbox)
-        }
-    }
-
-    @ViewBuilder private var rows: some View {
-        switch session.phase {
-        case .loading:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Reading…")
-            }
-        case .preview: preview
-        case .committing:
-            if let current = session.current, let fraction = current.fraction {
-                ProgressView(value: fraction) { Text("Copying “\(current.name)”…").lineLimit(1).truncationMode(.middle) }
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Importing…")
-                }
-            }
-        case .finished(let report):
-            Label {
-                Text(ImportWording.totals(report))
-                Text(ImportWording.settings(report))
-            } icon: {
-                Image(systemName: "checkmark.circle")
-            }
-            DisclosureGroup("Details", isExpanded: $showsList) {
-                ForEach(report.jobs, id: \.id) { entry in
-                    LabeledContent {
-                        Text(ImportWording.result(entry))
-                    } label: {
-                        Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
-                        if let reason = entry.reason { Text(verbatim: reason) }
-                    }
-                }
-            }
-        case .failed(let message):
-            LabeledContent {
-                Button("Try Again") { Task { await session.load() } }
-            } label: {
-                Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.triangle") }
-            }
-        }
-    }
-
-    @ViewBuilder private var preview: some View {
-        Toggle(isOn: $isWanted) {
-            Text("Import downloads")
-            Text(session.subtitle)
-        }
-        if session.isHyperDMRunning {
-            LabeledContent {
-                Button("Check Again") { Task { await session.load() } }.disabled(session.isChecking)
-            } label: {
-                Label("Quit Hyper Download Manager to carry over partial downloads", systemImage: "exclamationmark.triangle")
-            }
-        }
-        Group {
-            if session.isRepeat {
-                Toggle("Replace my MacDM settings", isOn: $session.replaceSettings)
-            } else {
-                Toggle("Import settings", isOn: $session.importSettings)
-            }
-            Toggle("Continue partial downloads where possible", isOn: Binding(
-                get: { session.continuePartials && !session.isHyperDMRunning },
-                set: { session.continuePartials = $0 }))
-                .disabled(session.isHyperDMRunning)
-        }
-        .disabled(!isWanted)
-        DisclosureGroup("Downloads", isExpanded: $showsList) {
-            ForEach(session.rows) { row in ImportRowView(row: row, copies: $session.copies) }
-        }
-        ForEach(Array((session.plan?.warnings ?? []).prefix(4).enumerated()), id: \.offset) { _, warning in
-            Text(verbatim: warning).font(.callout).foregroundStyle(.secondary)
-        }
     }
 }
 
