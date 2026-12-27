@@ -126,6 +126,13 @@ final class AfterAllCoordinator {
 enum AfterAllAlert {
     static func ask(_ action: AfterAll) async -> Bool {
         guard !SystemHooks.isDisabled() else { return false }
+        NSApp.requestUserAttention(.criticalRequest)
+        // Only a sheet: a modal window would hold up everything, the countdown's own events included.
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return false }
+        return await alert(action).answer(on: window) == .alertFirstButtonReturn
+    }
+
+    static func alert(_ action: AfterAll) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = switch action {
         case .shutDown: String(localized: "Your Mac will shut down in 60 seconds.")
@@ -134,9 +141,6 @@ enum AfterAllAlert {
         }
         alert.informativeText = String(localized: "All downloads are finished. Adding a download also cancels this.")
         alert.addButton(withTitle: String(localized: "Cancel"))
-        NSApp.requestUserAttention(.criticalRequest)
-        // Only a sheet: a modal window would hold up everything, the countdown's own events included.
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return false }
-        return await alert.answer(on: window) == .alertFirstButtonReturn
+        return alert
     }
 }

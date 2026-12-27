@@ -41,7 +41,7 @@ struct PromptSheet: View {
                     .accessibilityLabel("Name")
             } else if prompt.kind == .speedLimit || prompt.kind == .uploadLimit {
                 HStack {
-                    TextField("Speed limit", text: $text)
+                    TextField(title, text: $text, prompt: Text("None"))
                         .labelsHidden()
                     Picker("Unit", selection: $unit) {
                         ForEach(SpeedUnit.allCases, id: \.self) { Text($0.title).tag($0) }

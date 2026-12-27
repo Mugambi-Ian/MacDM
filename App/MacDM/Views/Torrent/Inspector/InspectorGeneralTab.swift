@@ -48,8 +48,7 @@ struct InspectorGeneralTab: View {
                 LabeledContent("Save location") {
                     HStack {
                         Text(location).lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(location)
-                        Button("Reveal") { inspector.revealLocation() }
-                            .accessibilityLabel("Reveal in Finder")
+                        Button("Show in Finder") { inspector.revealLocation() }
                     }
                 }
             }

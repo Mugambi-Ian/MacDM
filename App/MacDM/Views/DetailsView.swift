@@ -24,10 +24,10 @@ struct DetailsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header
                 progress
-                if let progress = row.progress, let total = row.total {
+                if let progress = row.progress, !progress.segments.isEmpty, let total = row.total {
                     SegmentMap(segments: progress.segments, total: total, sources: progress.sources)
                 }
-                if row.isRunning, let samples = model.speedHistory[job.id] {
+                if row.isRunning, let samples = model.speedHistory[job.id], samples.count > 1 {
                     SpeedChart(samples: samples)
                 }
                 if row.isRunning, row.progress?.resumable == false, job.kind != .torrent {
@@ -35,6 +35,7 @@ struct DetailsView: View {
                           systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 }
+                messages
                 Divider()
                 if job.kind == .torrent, job.torrent != nil {
                     TorrentDetails(model: model, job: job, row: row)
@@ -47,7 +48,6 @@ struct DetailsView: View {
                 options
                 Divider()
                 if job.kind == .http, showsIntegrity { integrity }
-                messages
                 advanced
             }
             .padding(12)
@@ -76,7 +76,7 @@ struct DetailsView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(nsImage: FileIcon.icon(forName: job.name))
+            Image(nsImage: FileIcon.icon(for: job))
                 .resizable()
                 .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
@@ -217,12 +217,14 @@ struct DetailsView: View {
 
     private var options: some View {
         Form {
-            Picker("Connections", selection: Binding(
-                get: { ConnectionChoice(job.connectionPolicy) },
-                set: { model.update(job.id, .connectionPolicy($0.policy)) })) {
-                ForEach(ConnectionChoice.all, id: \.self) { Text($0.title).tag($0) }
+            if job.kind != .torrent {
+                Picker("Connections", selection: Binding(
+                    get: { ConnectionChoice(job.connectionPolicy) },
+                    set: { model.update(job.id, .connectionPolicy($0.policy)) })) {
+                    ForEach(ConnectionChoice.all, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(isComplete)
             }
-            .disabled(isComplete || job.kind == .torrent)
             LabeledContent("Speed limit") {
                 HStack {
                     TextField("Speed limit", text: $limit, prompt: Text("None"))
@@ -261,7 +263,7 @@ struct DetailsView: View {
             if isComplete {
                 Text(job.expectedSHA256 ?? String(localized: "No SHA-256 provided"))
                     .textSelection(.enabled)
-                    .font(.callout.monospaced())
+                    .font(job.expectedSHA256 == nil ? .callout : .callout.monospaced())
             } else {
                 TextField("SHA-256", text: $hash, prompt: Text("SHA-256"))
                     .labelsHidden()
@@ -297,7 +299,6 @@ struct DetailsView: View {
 
     @ViewBuilder private var messages: some View {
         if job.lastError != nil || !job.warnings.isEmpty {
-            Divider()
             VStack(alignment: .leading, spacing: 4) {
                 Text("Messages").font(.headline)
                 if let error = job.lastError {

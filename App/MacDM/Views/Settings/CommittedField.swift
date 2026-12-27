@@ -18,9 +18,9 @@ struct CommittedField: View {
         VStack(alignment: .leading, spacing: 4) {
             Group {
                 if isSecure {
-                    SecureField(title, text: $draft, prompt: prompt)
+                    SecureField(text: $draft, prompt: prompt) { label }
                 } else {
-                    TextField(title, text: $draft, prompt: prompt)
+                    TextField(text: $draft, prompt: prompt) { label }
                 }
             }
             .focused($focused)
@@ -39,6 +39,9 @@ struct CommittedField: View {
         .onChange(of: focused) { if !focused { save() } }
         .onDisappear(perform: save)
     }
+
+    /// Keeps its own font where the text is monospaced.
+    private var label: some View { Text(title).font(.body) }
 
     private func save() {
         guard draft != value else {

@@ -4,6 +4,8 @@ import SwiftUI
 
 struct MainWindow: View {
     @Bindable var model: AppModel
+    /// Toolbars with the same name share their items: two windows at once need two names.
+    var toolbarID = "main"
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
@@ -18,7 +20,7 @@ struct MainWindow: View {
         .frame(minWidth: 720, minHeight: 420)
         .searchable(text: $model.searchText, isPresented: $model.isSearchPresented, placement: .toolbar,
                     prompt: Text("Search"))
-        .toolbar(id: "main") { MainToolbar(model: model) }
+        .toolbar(id: toolbarID) { MainToolbar(model: model) }
         .quickLookPreview($model.quickLookURL, in: model.quickLookURLs)
         .task { await RelativeClock.shared.run() }
         .onAppear { model.undoManager = undoManager }

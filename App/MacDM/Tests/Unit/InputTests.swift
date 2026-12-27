@@ -49,8 +49,9 @@ struct InputTests {
 
     @Test func wording() {
         #expect(RemovalWording.title(3) == "Remove 3 downloads?")
-        #expect(QuitWording.message(active: 3, nonResumable: 1)
-            == "3 downloads are in progress. They will resume when you open MacDM again. 1 download cannot be resumed and will restart.")
+        #expect(QuitWording.title(active: 1) == "1 download is in progress." && QuitWording.title(active: 3) == "3 downloads are in progress.")
+        #expect(QuitWording.detail(active: 3, nonResumable: 1)
+            == "They will resume when you open MacDM again. 1 download cannot be resumed and will restart.")
         #expect(StatusBar.activity(QueueSummary()) == "No active downloads")
         #expect(Format.speed(nil) == "—")
         #expect(Format.percent(0.9999) == "99%")
