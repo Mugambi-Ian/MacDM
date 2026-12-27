@@ -273,7 +273,11 @@ private struct NoTCP: StreamConnecting {
         }
         let job = try await magnetJob(leecher, "magnet:?xt=urn:btmh:1220\(fixture.infoHashV2Hex)&tr=http://127.0.0.1:9/a")
         let log = EventLog(leecher.client.start(job, resume: false))
-        await eventually { await seeder.client.torrentSnapshot(seeding.job.id)?.peers.first?.transport == .utp }
+        let isConnected = await eventually(within: .seconds(45)) { await seeder.client.torrentSnapshot(seeding.job.id)?.peers.first?.transport == .utp }
+        if !isConnected {
+            let known = await leecher.client.session(job.id)?.known.values.map { "failures \($0.failures), connection \(String(describing: $0.connection))" }
+            Issue.record("Not connected: seeder tcp \(port) udp \(String(describing: seeder.client.udp.openPort)), leecher tcp \(String(describing: leecher.client.portStatus.listening)) udp \(String(describing: leecher.client.udp.openPort)), known \(String(describing: known)), utp \(await seeder.client.utp.connectionCount) \(await leecher.client.utp.connectionCount)")
+        }
         let finished = try #require(await log.finish())
         #expect(fixture.matches(URL(filePath: finished.partPath)))
         #expect(try rootsMatch(fixture, URL(filePath: finished.partPath)))
