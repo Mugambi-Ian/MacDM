@@ -100,6 +100,8 @@ actor TorrentSession: QueueActor {
     var schedule: TrackerSchedule
     private var trackerKey = UInt32.random(in: .min ... .max)
     private var announces: [Int: Task<Void, Never>] = [:]
+    /// Which of them says `completed`, by the tracker's address. It is waited for at the end.
+    private var completing: [String: Int] = [:]
     private var announceCounter = 0
     private var hasEditedTrackers: Bool
     /// The hashes each tracker has accepted.
@@ -150,6 +152,8 @@ actor TorrentSession: QueueActor {
     private var drainDeadline: Duration?
 
     private var ticker: Task<Void, Never>?
+    /// Gives the files their final names.
+    private var finishing: Task<Result<String, StorageError>, Never>?
     var isStopping = false
     /// The move that is going on.
     var relocation: Relocation?
@@ -191,6 +195,9 @@ actor TorrentSession: QueueActor {
     var isComplete: Bool { content?.isFinished ?? false }
     /// Peers are welcome.
     var isNetworking: Bool { [.metadata, .downloading, .finishing, .seeding].contains(phase) }
+
+    /// As far as is known (BEP 27): also while the piece hashes of a magnet link are on their way.
+    var isPrivate: Bool { (content?.metainfo ?? hashWork.pending)?.isPrivate ?? false }
 
     func emit(_ event: JobEvent) { output?.yield(event) }
 
@@ -285,7 +292,7 @@ actor TorrentSession: QueueActor {
     }
 
     private func startPeerSources() {
-        guard (content?.metainfo ?? hashWork.pending)?.isPrivate != true, activeSources.isEmpty else { return }
+        guard !isPrivate, activeSources.isEmpty else { return }
         activeSources = services.peerSources
         for source in activeSources {
             // Trackers insist on a port; here it is only told when somebody listens on it.
@@ -295,7 +302,7 @@ actor TorrentSession: QueueActor {
             source.start(identity, port: port) { [weak self, kind = source.kind] found in
                 self?.post { session in
                     // Not after the torrent has turned out to be private.
-                    if (session.content?.metainfo ?? session.hashWork.pending)?.isPrivate != true, !session.activeSources.isEmpty { session.addPeers(found, kind) }
+                    if !session.isPrivate, !session.activeSources.isEmpty { session.addPeers(found, kind) }
                 }
             }
         }
@@ -411,8 +418,11 @@ actor TorrentSession: QueueActor {
 
         var directory = job.destinationDirectory
         let root: String
-        if isSeedingJob {
-            guard var final = job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
+        // Complete, but stopped before anybody heard of it.
+        let unannounced = isSeedingJob ? nil : await completedPath(metainfo, resume, selection, wanted)
+        let isInPlace = isSeedingJob || unannounced != nil
+        if isInPlace {
+            guard var final = unannounced ?? job.finalPath, final.hasPrefix("/"), final != "/" else { throw EngineError.filesMissing }
             // They were moved, and the app stopped before the job knew.
             if let path = resume?.path, resume?.isComplete == true, path != final, !Self.exists(final), Self.exists(path) { final = path }
             let url = URL(filePath: final, directoryHint: .notDirectory)
@@ -429,13 +439,13 @@ actor TorrentSession: QueueActor {
         for (index, file) in zip(metainfo.visibleFiles, resume?.files ?? []) where !layout.isSingleFile {
             if let former = file.formerPath, TorrentContent.isSafe(former) { layout.former[index] = former }
         }
-        if settings.torrentPartSuffix, !isSeedingJob { layout.suffixed = layout.suffixable }
+        if settings.torrentPartSuffix, !isInPlace { layout.suffixed = layout.suffixable }
         if layout.directory.count > 1, layout.directory.hasSuffix("/") { layout.directory.removeLast() }
         let geometry = PieceGeometry(metainfo)
-        let storage = TorrentStorage(geometry: geometry, layout: layout, isWritable: !isSeedingJob, preallocation: settings.torrentPreallocation)
+        let storage = TorrentStorage(geometry: geometry, layout: layout, isWritable: !isInPlace, preallocation: settings.torrentPreallocation)
         let present: [Bool]
         do throws(StorageError) {
-            if !isSeedingJob, let resume, !resume.needsCheck, try await Self.isDataMissing(resume, storage, geometry, wanted) { throw StorageError(code: ENOENT, path: root) }
+            if !isInPlace, let resume, !resume.needsCheck, try await Self.isDataMissing(resume, storage, geometry, wanted) { throw StorageError(code: ENOENT, path: root) }
             present = try await storage.prepare()
         } catch {
             if error.isMissing, error.path.isEmpty {
@@ -447,7 +457,7 @@ actor TorrentSession: QueueActor {
         if isSeedingJob, zip(wanted, present).contains(where: { $0 && !$1 }) { throw EngineError.filesMissing }
         guard !isStopping else { return await storage.closeFiles() }
         content = TorrentContent(metainfo: metainfo, files: selection, storage: storage, path: layout.rootPath,
-                                 isFinished: isSeedingJob, strategy: strategy)
+                                 isFinished: isInPlace, strategy: strategy)
         // Renames that were announced but never made are taken back.
         let paths = await storage.layout.paths
         for (visible, index) in metainfo.visibleFiles.enumerated() where !layout.isSingleFile { content?.setPath(paths[index], ofFile: visible) }
@@ -455,7 +465,7 @@ actor TorrentSession: QueueActor {
         updateOrder()
         // Trust the record only as far as the files it speaks of are there.
         var verified: Bitfield?
-        if let resume, !resume.needsCheck, resume.path == layout.rootPath || isSeedingJob,
+        if let resume, !resume.needsCheck, resume.path == layout.rootPath || isInPlace,
            let pieces = Bitfield(count: metainfo.pieceCount, wire: resume.pieces) {
             verified = pieces
         }
@@ -474,7 +484,7 @@ actor TorrentSession: QueueActor {
         guard !isStopping, let content else { return }
 
         // With full allocation the space is taken already.
-        if !isSeedingJob, settings.torrentPreallocation == .sparse {
+        if !isInPlace, settings.torrentPreallocation == .sparse {
             let needed = content.wantedTotal - content.received
             if let available = await storage.availableBytes(), needed > available {
                 throw EngineError.insufficientDiskSpace(needed: needed, available: available)
@@ -485,8 +495,29 @@ actor TorrentSession: QueueActor {
             guard content.picker.isComplete else { return await end(.seedingDone(.damaged)) }
             if isPolicyMet { return await end(.seedingDone(.policyMet)) }
             beginSeeding()
+        } else if let unannounced {
+            phase = .finishing
+            await finished(unannounced)
+            guard !isStopping else { return }
         }
         await startNetworking()
+    }
+
+    /// Where the files of a finished download are, when the job does not know yet that it is one.
+    private func completedPath(_ metainfo: Metainfo, _ resume: TorrentResume?, _ selection: [TorrentFile], _ wanted: [Bool]) async -> String? {
+        guard let resume, resume.isComplete, !resume.needsCheck, resume.jobID == job.id, resume.path.hasPrefix("/"), resume.path != "/",
+              let pieces = Bitfield(count: metainfo.pieceCount, wire: resume.pieces)
+        else { return nil }
+        let geometry = PieceGeometry(metainfo)
+        for (index, isWanted) in wanted.enumerated() where isWanted {
+            for piece in geometry.pieces(ofFile: index).map(Array.init) ?? [] where !pieces[piece] { return nil }
+        }
+        let layout = FileLayout(path: resume.path, metainfo: metainfo, files: selection)
+        let storage = TorrentStorage(geometry: geometry, layout: layout, isWritable: false)
+        let present = try? await storage.prepare()
+        await storage.closeFiles()
+        guard let present, !zip(wanted, present).contains(where: { $0 && !$1 }) else { return nil }
+        return resume.path
     }
 
     /// The whole torrent is in the destination folder already, under its final name. Unless the owner
@@ -551,7 +582,11 @@ actor TorrentSession: QueueActor {
         for attempt in 0..<1_000 {
             let candidate = FileName.partFileName(for: name, attempt: attempt)
             let path = directory + "/" + candidate
-            if !others.contains(where: { $0[0] != infoHash.hex && $0[1] == path }), !services.isPathInUse(path, job.id) { return candidate }
+            guard !others.contains(where: { $0[0] != infoHash.hex && $0[1] == path }), !services.isPathInUse(path, job.id) else { continue }
+            // What is there without a record is taken for ours and checked, unless another download has it.
+            var information = stat()
+            if lstat(path, &information) == 0, await Self.offQueue({ [id = job.id] in files.isPartialFileOfOther(path, than: id) }) { continue }
+            return candidate
         }
         throw EngineError.permissionDenied(path: directory)
     }
@@ -752,7 +787,9 @@ actor TorrentSession: QueueActor {
             for peer in peers.values where peer.isReady { updateInterest(peer) }
         }
         if now >= nextChoke { rechoke(now) }
-        for peer in peers.values where peer.isReady { requestMore(peer) }
+        // What was taken from those who send nothing goes to others first.
+        for peer in peers.values where peer.isReady && !peer.isSnubbed { requestMore(peer) }
+        for peer in peers.values where peer.isReady && peer.isSnubbed { requestMore(peer) }
         maintainWebSeeds(now)
         maintainHashes(now)
         announceDue(now)
@@ -865,6 +902,7 @@ actor TorrentSession: QueueActor {
                 let results = await Self.announce(requests, to: announce.address, tracker)
                 self?.post { $0.announced(id, announce, results) }
             }
+            if announce.event == .completed { completing[announce.address] = id }
         }
     }
 
@@ -924,6 +962,7 @@ actor TorrentSession: QueueActor {
 
     private func announced(_ id: Int, _ announce: TrackerSchedule.Announce, _ results: [(AnnounceRequest, Result<AnnounceResponse, any Error>)]) {
         guard announces.removeValue(forKey: id) != nil, !isStopping else { return }
+        if completing[announce.address] == id { completing[announce.address] = nil }
         guard schedule.contains(announce.address) else {
             // Removed while it was being asked.
             let accepted = results.compactMap { request, result in (try? result.get()).map { _ in request.infoHash } }
@@ -1009,8 +1048,10 @@ actor TorrentSession: QueueActor {
         restartSources {}
     }
 
-    /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds.
-    private func sayGoodbye() async {
+    /// Tells the trackers goodbye, all at the same time, and gives up after 3 seconds. `completed`: what
+    /// is on its way to a tracker and has to arrive first.
+    private func sayGoodbye(after completed: [String: Task<Void, Never>]) async {
+        defer { for task in completed.values { task.cancel() } }
         let farewells = schedule.stop().flatMap { messages in
             // One conversation for each hash the tracker knows.
             identity.wireHashes.compactMap { hash in
@@ -1023,7 +1064,10 @@ actor TorrentSession: QueueActor {
             await withTaskGroup(of: Void.self) { group in
                 for messages in farewells {
                     group.addTask {
-                        for (address, request) in messages { _ = try? await tracker.announce(request, to: address) }
+                        for (address, request) in messages {
+                            if let first = completed[address] { await withTaskCancellationHandler { await first.value } onCancel: { first.cancel() } }
+                            _ = try? await tracker.announce(request, to: address)
+                        }
                     }
                 }
             }
@@ -1039,12 +1083,14 @@ actor TorrentSession: QueueActor {
         stopWebSeeds()
         let storage = content.storage
         let name = finalName(content.metainfo)
+        let work = Task { [identity] in
+            do throws(StorageError) { return Result<String, StorageError>.success(try await storage.finish(name: name, magnet: identity.magnet)) } catch { return .failure(error) }
+        }
+        finishing = work
         Task {
-            do {
-                let path = try await storage.finish(name: name, magnet: identity.magnet)
-                await finished(path)
-            } catch let error as StorageError {
-                await end(end(for: error))
+            switch await work.value {
+            case .success(let path): await finished(path)
+            case .failure(let error): await end(end(for: error))
             }
         }
     }
@@ -1269,13 +1315,20 @@ actor TorrentSession: QueueActor {
         isStopping = true
         phase = .stopping
         ticker?.cancel()
-        for task in announces.values { task.cancel() }
+        let completed = completing.compactMapValues { announces[$0] }
+        for (id, task) in announces where !completing.values.contains(id) { task.cancel() }
         announces = [:]
         for source in activeSources { source.stop(identity) }
         activeSources = []
         disconnectAll()
         handlers = []
         await endRelocation()
+
+        if case .success(let path)? = await finishing?.value, !isComplete {
+            // Ended while the files got their names. The next start says that they are complete.
+            content?.path = path
+            content?.isFinished = true
+        }
 
         if case .seedingDone(let reason) = end { seedingState = .stopped(reason) }
         var deletes = false
@@ -1323,7 +1376,7 @@ actor TorrentSession: QueueActor {
         output?.finish()
         output = nil
 
-        await sayGoodbye()
+        await sayGoodbye(after: completed)
         hasEnded = true
         onEnd(self)
         for waiter in endWaiters { waiter.resume() }

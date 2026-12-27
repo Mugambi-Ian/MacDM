@@ -353,6 +353,7 @@ private struct NoTCP: StreamConnecting {
         await eventually { (log.progress.last?.received ?? 0) > mebibyte }
         // Interrupted: what SHA-1 alone vouches for is compared after the restart, from the disk.
         await first.client.pause(job.id)
+        await eventually { log.isOver }
         #expect(log.paused != nil && peer.hashQuestions.isEmpty)
         #expect(try stored(isStored: folder, fixture.infoHashHex).filesWithoutLayer.count == 2)
 
@@ -382,6 +383,7 @@ private struct NoTCP: StreamConnecting {
         let first = EventLog(leecher.client.start(job, resume: false))
         await eventually { (first.progress.last?.received ?? 0) > mebibyte }
         await leecher.client.pause(job.id)
+        await eventually { first.isOver }
         let kept = try #require(first.paused?.receivedBytes)
         #expect(kept > 0 && kept < fixture.contentLength)
 

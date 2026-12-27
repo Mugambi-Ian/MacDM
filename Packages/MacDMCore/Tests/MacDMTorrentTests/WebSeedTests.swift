@@ -282,7 +282,7 @@ private let onlyHere = NetworkPolicy.loopback(allowsHost: { ["127.0.0.1", "::1"]
         await eventually { fake.counts.withLock { $0.open } == 1 }
         await client.client.pause(job.id)
         await eventually { fake.counts.withLock { $0.open == 0 && $0.closed == $0.made } }
-        await eventually { log.paused != nil }
+        await eventually { log.isOver }
         #expect(log.paused != nil)
         await client.client.shutDown()
     }
