@@ -44,6 +44,20 @@ public actor FileSettingsStore: SettingsStoring {
 
     public func flush() async throws { try writeIfDirty() }
 
+    /// After `load` has thrown: moves the file aside, so that `load` answers with the defaults and
+    /// `save` works again. nil when the file is readable or could not be read at all for another reason.
+    public func setAsideDamagedFile() async throws -> URL? {
+        guard current == nil else { return nil }
+        do {
+            if let data = try StoreFiles.read(paths.settingsFile, limit: Self.sizeLimit) { _ = try decode(data) }
+            return nil
+        } catch is DecodingError {
+            return try StoreFiles.quarantine(paths.settingsFile)
+        } catch StoreError.tooLarge {
+            return try StoreFiles.quarantine(paths.settingsFile)
+        }
+    }
+
     /// Missing keys take their first-launch values, including the download folder.
     private func decode(_ data: Data) throws -> Settings {
         var settings = try MacDMJSON.decoder().decode(Settings.self, from: data)

@@ -112,6 +112,27 @@ import Testing
         #expect(names(in: temp.paths.dataDirectory).contains { $0.hasPrefix("settings.corrupt-") })
         #expect(try await FileSettingsStore(paths: temp.paths).load() == Settings(paths: temp.paths))
     }
+
+    @Test func aDamagedFileCanBeSetAsideBeforeTheFirstSave() async throws {
+        let temp = try TemporaryDirectory()
+        try write("{\"maxRunningJobs\":\"many\"}", to: temp.paths.settingsFile)
+        let store = FileSettingsStore(paths: temp.paths)
+        await #expect(throws: (any Error).self) { try await store.load() }
+        let aside = try #require(try await store.setAsideDamagedFile())
+        #expect(aside.lastPathComponent.hasPrefix("settings.corrupt-"))
+        #expect(try String(contentsOf: aside, encoding: .utf8) == "{\"maxRunningJobs\":\"many\"}")
+        #expect(!exists(temp.paths.settingsFile))
+        #expect(try await store.load() == Settings(paths: temp.paths))
+        #expect(try await store.setAsideDamagedFile() == nil)
+    }
+
+    @Test func readableOrMissingSettingsAreNotSetAside() async throws {
+        let temp = try TemporaryDirectory()
+        #expect(try await FileSettingsStore(paths: temp.paths).setAsideDamagedFile() == nil)
+        try write("{\"maxRunningJobs\":5}", to: temp.paths.settingsFile)
+        #expect(try await FileSettingsStore(paths: temp.paths).setAsideDamagedFile() == nil)
+        #expect(exists(temp.paths.settingsFile))
+    }
 }
 
 @Suite struct HostProfileStoreTests {
