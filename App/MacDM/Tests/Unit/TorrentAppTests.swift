@@ -399,7 +399,7 @@ struct TorrentAppTests {
         let browser = try await app.startServices()
         await app.model.queue.pauseAll()
         func fixture(_ name: String, _ seed: Int) -> TorrentFixture { .single(name, size: 1_000, seed: seed) }
-        func job(_ fixture: TorrentFixture) -> Job? { app.model.torrentJob(fixture.infoHashHex).flatMap(app.job) }
+        func job(_ fixture: TorrentFixture) -> Job? { app.model.torrentJob(TorrentState(infoHash: fixture.infoHashHex)).flatMap(app.job) }
 
         let captured = fixture("captured.bin", 1)
         let answer = try await browser.capture(try magnet(captured, nil), ["kind": "torrent"])
@@ -490,7 +490,7 @@ struct TorrentAppTests {
         await desktop.watcher.poll()
         #expect(desktop.offer?.offer.fileName == "Shown name")
         await desktop.acceptOffer()
-        await app.wait { app.model.torrentJob(fixture.infoHashHex) != nil }
+        await app.wait { app.model.torrentJob(TorrentState(infoHash: fixture.infoHashHex)) != nil }
         await app.quit()
     }
 

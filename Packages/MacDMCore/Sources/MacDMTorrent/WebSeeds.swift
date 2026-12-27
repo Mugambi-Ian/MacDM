@@ -103,7 +103,7 @@ extension TorrentSession {
         let started = epoch
         func isCurrent() -> Bool { !Task.isCancelled && phase == .downloading && epoch == started && !seed.isDropped }
 
-        while isCurrent(), isUsable(seed), seed.workers.count <= seed.maximum, let blocks = content?.picker.claimPiece(for: seed.id), !blocks.isEmpty {
+        while isCurrent(), isUsable(seed), seed.workers.count <= seed.maximum, let blocks = withinWriteCache({ $0.claimPiece(for: seed.id) }), !blocks.isEmpty {
             var open = blocks
             var failure: WebSeedFailure?
             while failure == nil, isCurrent() {
@@ -127,6 +127,7 @@ extension TorrentSession {
                     seed.downloaded += Int64(length)
                     seed.meter.add(length)
                     downloadMeter.add(length)
+                    services.statistics.downloaded(length)
                     sessionDownloaded += Int64(length)
                     var position = data.startIndex
                     for block in part {

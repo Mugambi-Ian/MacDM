@@ -20,7 +20,7 @@ extension Job {
             "&\(name)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }
         let trackers = torrent.isPrivate ? [] : Array(torrent.trackers.joined())
-        return "magnet:?xt=urn:btih:\(torrent.infoHash)" + field("dn", name) + trackers.map { field("tr", $0) }.joined()
+        return torrent.plainMagnet + field("dn", name) + trackers.map { field("tr", $0) }.joined()
     }
 }
 
@@ -97,6 +97,7 @@ struct JobRow: Identifiable, Equatable, Sendable {
         switch torrent.phase {
         case .gettingMetadata: return String(localized: "Getting torrent information…")
         case .checking(let fraction): return String(localized: "Checking files… \(Format.percent(min(max(fraction, 0), 1)))")
+        case .moving(let fraction): return String(localized: "Moving files… \(Int(fraction * 100))%")
         case .stopping: return String(localized: "Stopping…")
         case .downloading: return torrent.peersConnected == 0 ? String(localized: "No peers") : nil
         case .seeding:

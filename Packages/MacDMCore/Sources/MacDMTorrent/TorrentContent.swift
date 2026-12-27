@@ -57,7 +57,19 @@ struct TorrentContent {
             files[index].wanted = saved[index].wanted
             files[index].priority = min(max(saved[index].priority, -1), 1)
         }
+        // Renamed files. All of them or none, so that no two can end up in one place.
+        let names = saved.map(\.path)
+        if !metainfo.isSingleFile, names.allSatisfy(isSafe), Set(names.map(FileLayout.key)).count == names.count {
+            for index in files.indices { files[index].path = names[index] }
+        }
         return files
+    }
+
+    /// Whether a path from a saved list could have been made by MacDM.
+    static func isSafe(_ path: [String]) -> Bool {
+        !path.isEmpty && path.allSatisfy { part in
+            !part.isEmpty && part != "." && part != ".." && part.utf8.count <= 255 && !part.utf8.contains { $0 == 0 || $0 == UInt8(ascii: "/") }
+        }
     }
 
     /// One entry per file of the metainfo.
@@ -86,6 +98,16 @@ struct TorrentContent {
         let dropped = picker.setPriorities(Self.priorities(metainfo, geometry, files))
         recount()
         return dropped
+    }
+
+    mutating func setPath(_ path: [String], ofFile index: Int) { files[index].path = path }
+
+    /// The data of these pieces is not all there, and is not wanted: it belonged to files that were left
+    /// out, and went with the pads.
+    mutating func forget(_ pieces: [Int]) {
+        guard !pieces.isEmpty else { return }
+        picker.forget(pieces)
+        recount()
     }
 
     private mutating func recount() {

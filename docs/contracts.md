@@ -258,6 +258,9 @@ and are noted in `docs/contract-changes.md`.
 | QueueController.swift | class | `LiveSystemConditions` |
 | EngineWebSeeds.swift | struct | `EngineWebSeeds` (implements `WebSeedFetching`; needs a `DownloadEngine` of its own) |
 | TorrentPostProcessor.swift | struct | `TorrentPostProcessor` (implements `PostProcessing` around another one) |
+| TorrentFileCommands.swift, TorrentQueueing.swift, TorrentCreation.swift | extension | `QueueController`: move, rename, locate, download again, delete with data, `forceStart`, `summarizeTorrent`, `createTorrent` (WP34) |
+| WatchFolder.swift | struct | `WatchFolderProblem`; `QueueController.watchFolderProblems()` (WP34) |
+| EngineWebSeeds.swift | struct | `EngineBlocklists`; `EngineEnvironment.forTorrents(_:)` (WP34) |
 
 ## MacDMTorrent — WP26, WP27, WP29
 
@@ -267,6 +270,7 @@ and are noted in `docs/contract-changes.md`.
 | TokenBucket.swift | protocol | `TransferLimiting` |
 | TorrentClient.swift | struct | `TorrentEnvironment` |
 | TorrentClient.swift | class | `TorrentClient` (implements `TorrentDownloading`) |
+| TorrentCreator.swift | enum | `TorrentCreator` (WP34) |
 | Transport.swift | struct | `NetworkPolicy` (`.live` is named only in the app's `TorrentAccess`) |
 
 ## MacDMSearch — WP32

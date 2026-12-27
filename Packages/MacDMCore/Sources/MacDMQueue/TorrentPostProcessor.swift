@@ -51,7 +51,7 @@ public struct TorrentPostProcessor: PostProcessing {
         job.finalPath = nil
         job.destinationDirectory = (original as NSString).deletingLastPathComponent
         // Goes into the file's metadata and to the webhook. The real link can hold private keys.
-        if let hash = job.torrent?.infoHash, let link = TorrentLink.plainMagnet(infoHash: hash) { job.sources = [Source(url: link)] }
+        if let torrent = job.torrent, let link = TorrentLink.plainMagnet(torrent) { job.sources = [Source(url: link)] }
         let events = base.run(job, partPath: partPath)
         let (stream, output) = AsyncStream<PostEvent>.makeStream()
         let task = Task { [job] in

@@ -126,6 +126,7 @@ actor PeerListener: QueueActor {
 
     private func open(_ wanted: UInt16) async {
         let endpoint = NWEndpoint.Port(rawValue: wanted) ?? .any
+        policy.observe(.listener)
         guard let listener = try? NWListener(using: TCPStream.parameters(loopbackOnly: policy.loopbackOnly), on: endpoint) else {
             isPortInUse = true
             return

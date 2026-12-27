@@ -27,6 +27,11 @@ final class FakeTorrents: TorrentDownloading {
         var settingsChanges = 0
         var rechecked: [Job.ID] = []
         var isShutDown = false
+        var options: [(Job.ID, TorrentOptions)] = []
+        var cancelledChecks: [Job.ID] = []
+        var created: CreatedTorrent?
+        /// What a call that works on files does. nil: it is not possible.
+        var fileWork: (@Sendable (String, Job, @Sendable (Double) -> Void) async throws -> TorrentState)?
     }
     let state = Mutex(State())
 
@@ -69,12 +74,30 @@ final class FakeTorrents: TorrentDownloading {
     func setSeeding(_ id: Job.ID, active: Bool) async { state.withLock { $0.seeding.append(active) } }
     func recheck(_ id: Job.ID) async { state.withLock { $0.rechecked.append(id) } }
     func reannounce(_ id: Job.ID) async {}
+    func setOptions(_ id: Job.ID, _ options: TorrentOptions) async { state.withLock { $0.options.append((id, options)) } }
     func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { state.withLock { $0.snapshots[id] } }
     func settingsDidChange() async { state.withLock { $0.settingsChanges += 1 } }
     func shutDown() async { state.withLock { $0.isShutDown = true } }
     func setLimits(global: Int64?, perJob: [Job.ID: Int64]) async { state.withLock { $0.limits.append((global, perJob)) } }
     func networkDidChange() async { state.withLock { $0.networkChanges += 1 } }
     func checkpoint() async { state.withLock { $0.checkpoints += 1 } }
+
+    func cancelRecheck(_ id: Job.ID) async { state.withLock { $0.cancelledChecks.append(id) } }
+    private func work(_ what: String, _ job: Job, _ progress: @Sendable (Double) -> Void = { _ in }) async throws -> TorrentState {
+        guard let body = state.withLock({ $0.fileWork }) else { throw TorrentFilesError.notAvailable }
+        return try await body(what, job, progress)
+    }
+    func moveFiles(_ job: Job, to directory: String, name: String?, progress: @escaping @Sendable (Double) -> Void) async throws -> TorrentState {
+        try await work("move \(directory) \(name ?? "-")", job, progress)
+    }
+    func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState { try await work("rename \(file) \(name)", job) }
+    func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { try await work("locate \(path)", job) }
+    func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { try await work("reopen \(files.map(\.wanted))", job) }
+    func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent {
+        guard let created = state.withLock({ $0.created }) else { throw TorrentCreationError.empty }
+        return created
+    }
+    func filesOnDisk(_ job: Job) async -> [URL] { [URL(filePath: job.finalPath ?? "/nowhere/part", directoryHint: .notDirectory)] }
 
     // MARK: Script
 
@@ -106,34 +129,34 @@ final class FakeTorrentFiles: TorrentFileStoring {
     func fetchDirectory() throws -> URL { URL(filePath: "/nowhere/incoming", directoryHint: .isDirectory) }
 }
 
-private func hash(_ number: Int) -> String { String(repeating: "0", count: 38) + String(format: "%02x", number) }
+func hash(_ number: Int) -> String { String(repeating: "0", count: 38) + String(format: "%02x", number) }
 
-private func torrent(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> TorrentState {
+func torrent(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> TorrentState {
     TorrentState(infoHash: hash(number), pieceLength: 10, pieceCount: 10, isPrivate: isPrivate,
                  files: [TorrentFile(path: ["a.bin"], length: 60), TorrentFile(path: ["b.mp4"], length: 40)], trackers: trackers)
 }
 
-private func torrentDraft(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> JobDraft {
+func torrentDraft(_ number: Int, trackers: [[String]] = [], isPrivate: Bool = false) -> JobDraft {
     JobDraft(url: URL(filePath: "/nowhere/torrents/\(hash(number)).torrent"), origin: .manual, kind: .torrent, name: "torrent\(number)",
              torrent: torrent(number, trackers: trackers, isPrivate: isPrivate))
 }
 
-private func progress(_ id: Job.ID, _ received: Int64 = 50, rate: Double = 1_000) -> JobEvent {
+func progress(_ id: Job.ID, _ received: Int64 = 50, rate: Double = 1_000) -> JobEvent {
     .progress(JobProgress(jobID: id, received: received, total: 100, bytesPerSecond: rate, eta: nil, connectionsActive: 1,
                           connectionsTarget: 50, segments: [], sources: [], limiterActive: false))
 }
 
 extension Rig {
-    fileprivate func job(_ id: Job.ID) async -> Job? { await queue.allJobs().first { $0.id == id } }
-    fileprivate func addTorrent(_ number: Int = 1) async -> Job.ID { await queue.add([torrentDraft(number)])[0] }
-    fileprivate func activity(_ id: Job.ID) async -> TorrentActivity? { await queue.activities[id]?.torrent }
+    func job(_ id: Job.ID) async -> Job? { await queue.allJobs().first { $0.id == id } }
+    func addTorrent(_ number: Int = 1) async -> Job.ID { await queue.add([torrentDraft(number)])[0] }
+    func activity(_ id: Job.ID) async -> TorrentActivity? { await queue.activities[id]?.torrent }
 
-    fileprivate func expectTorrents(_ ids: [Job.ID], sourceLocation: SourceLocation = #_sourceLocation) async {
+    func expectTorrents(_ ids: [Job.ID], sourceLocation: SourceLocation = #_sourceLocation) async {
         await eventually(sourceLocation: sourceLocation) { torrents.active == Set(ids) }
     }
 
     /// Completed, and seeding again with the client.
-    fileprivate func complete(_ id: Job.ID, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    func complete(_ id: Job.ID, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         torrents.finish(try #require(await job(id), sourceLocation: sourceLocation))
         await expectStatus(id, .completed, sourceLocation: sourceLocation)
         await eventually(sourceLocation: sourceLocation) { torrents.starts(id) == 2 }
@@ -162,6 +185,26 @@ extension Rig {
     let again = await h.queue.submit([torrentDraft(1, trackers: [["http://127.0.0.1:2/b"]])])
     #expect(again == [.duplicate(existing: id)])
     #expect(await h.job(id)?.torrent?.trackers == [["http://127.0.0.1:1/a"]])
+}
+
+@Test func T22_aHybridTorrentAddedByItsOtherHashIsADuplicate() async throws {
+    let h = try await Rig()
+    let long = String(repeating: "0c", count: 32)
+    var byV2 = torrentDraft(1)
+    byV2.torrent = TorrentState(infoHash: String(long.prefix(40)), metadataComplete: false, infoHashV2: long)
+    let id = try #require(await h.queue.submit([byV2])[0].addedID)
+    var hybrid = torrentDraft(1)
+    hybrid.torrent?.infoHashV2 = long
+    hybrid.torrent?.infoHashV1 = hash(1)
+    hybrid.torrent?.metaVersion = .hybrid
+    try h.torrentFiles.save(metainfo: Data("info".utf8), hash(1))
+    #expect(await h.queue.submit([hybrid]) == [.duplicate(existing: id)])
+    // The files stay under the name the job began with.
+    #expect(await h.job(id)?.torrent?.infoHash == String(long.prefix(40)))
+    #expect(h.torrentFiles.metainfo(String(long.prefix(40))) == Data("info".utf8) && h.torrentFiles.metainfo(hash(1)) == nil)
+    // Now the version 1 hash is known too.
+    #expect(await h.queue.submit([torrentDraft(1)]) == [.duplicate(existing: id)])
+    #expect(await h.queue.allJobs().count == 1)
 }
 
 // MARK: T23

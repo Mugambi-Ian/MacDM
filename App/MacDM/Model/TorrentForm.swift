@@ -65,7 +65,7 @@ final class TorrentForm {
         files.show([])
     }
 
-    func run(_ look: Look, _ draft: JobDraft, queue: any QueueFacade, existing find: (String) -> Job.ID?) async {
+    func run(_ look: Look, _ draft: JobDraft, queue: any QueueFacade, existing find: (TorrentState) -> Job.ID?) async {
         if url != look.url { reset() }
         url = look.url
         do {
@@ -76,7 +76,7 @@ final class TorrentForm {
                 seen[look.url] = found
                 try Task.checkCancellation()
                 take(found)
-                existing = find(found.state.infoHash)
+                existing = find(found.state)
             }
             guard let magnet = preview, existing == nil, !magnet.state.metadataComplete else {
                 status = .ready
@@ -91,6 +91,8 @@ final class TorrentForm {
             seen[look.url] = full
             try Task.checkCancellation()
             take(full)
+            // The metadata can show a second hash.
+            existing = find(full.state)
             status = .ready
         } catch is CancellationError {
         } catch {
