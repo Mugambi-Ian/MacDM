@@ -469,7 +469,7 @@ extension TorrentSession {
         guard peer.wantsNothing else { return }
         if let address = peer.listenAddress { known[address]?.isSeed = true }
         if phase == .seeding {
-            if peer.isSeed { seedAppeared() }
+            if peer.isSeed { seedAppeared(peer) }
             disconnect(peer, .useless)
         }
     }

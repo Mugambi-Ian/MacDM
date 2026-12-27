@@ -224,4 +224,28 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
     }
 
     // MARK: Hostile peers
+
+    /// One peer that says it has everything ended super-seeding for good.
+    @Test func superSeedingIsNotEndedByOneClaim() async throws {
+        let fixture = TorrentFixture.single("super.bin", size: 8 * 65_536, pieceLength: 65_536, trackers: nowhere)
+        let client = try TestClient(clock: ManualClock(), environment: { $0.tracker = FakeTracker.peers { [] } })
+        var job = try await client.seedJob(fixture)
+        job.torrent?.options.superSeeding = true
+        _ = client.client.start(job, resume: true)
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .seeding }
+        let session = try #require(client.client.session(job.id))
+        for _ in 0..<3 {
+            let liar = PlayedStream(2)
+            await session.connect(liar, fixture)
+            liar.say(ScriptedPeer.frame(5, Data([0xFF])))
+            await eventually { liar.isClosed }
+        }
+        #expect(await session.superSeeder != nil)
+        #expect(await session.options.superSeeding)
+        let other = PlayedStream(3)
+        await session.connect(other, fixture)
+        other.say(ScriptedPeer.frame(5, Data([0xFF])))
+        await eventually { await session.superSeeder == nil }
+        await client.client.shutDown()
+    }
 }
