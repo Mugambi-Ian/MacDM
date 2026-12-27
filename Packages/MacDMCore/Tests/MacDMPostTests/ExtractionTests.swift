@@ -364,7 +364,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
             }
             let job = try world.place(world.work.appending(path: "plain.zip"), as: name)
             let outcome = await Outcome(world.processor().run(job, partPath: ""))
-            #expect(outcome.warnings.isEmpty, "\(name)")
+            #expect(outcome.warnings.isEmpty && outcome.job?.extraction?.problem == nil && outcome.job?.extraction?.folder != nil, "\(name)")
             let folder = FileName.sanitise(String(name.dropLast(4)))
             #expect(world.listing(folder) == ["one.txt"], "\(name)")
         }
@@ -407,6 +407,8 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(world.listing() == ["set"])
         #expect(world.trash.contents.count == 3)
         #expect(last?.warnings == ["Extracted to “set”; the archive was moved to the Trash."])
+        // Not a problem to show on the row.
+        #expect(last?.job?.extraction?.problem == nil && last?.job?.extraction?.folder?.contains("set") == true)
     }
 
     @Test func aStrayVolumeThatWasNotReadStays() async throws {
@@ -504,8 +506,14 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         var world = try ArchiveWorld()
         world.tools = FixedTools()
         try Data("x".utf8).write(to: world.downloads.appending(path: "r.rar"))
-        let rar = await Outcome(world.processor().run(world.job("r.rar"), partPath: ""))
-        #expect(rar.warnings == ["7-Zip is not installed, so “r.rar” was not extracted."])
+        let processor = world.processor()
+        var failures = processor.extractionFailures().makeAsyncIterator()
+        let rar = await Outcome(processor.run(world.job("r.rar"), partPath: ""))
+        // Also on the job, and told to whoever listens: a warning alone is easily missed.
+        #expect(rar.job?.extraction == ExtractionResult(problem: rar.warnings.first))
+        let failure = await failures.next()
+        #expect(failure?.archiveName == "r.rar" && failure?.message == rar.warnings.first && failure?.jobID == rar.job?.id)
+        #expect(rar.warnings == ["MacDM’s own 7-Zip is missing, so “r.rar” was not extracted. Install MacDM again to get it back."])
         #expect(rar.job != nil)
 
         try world.write("one.txt", Data("one".utf8))
@@ -520,7 +528,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         try await world.tool("/usr/bin/zip", ["-q", "-P", "pw", "e.zip", "one.txt"])
         let locked = await Outcome(world.processor().run(
             try world.place(world.work.appending(path: "e.zip")), partPath: ""))
-        #expect(locked.warnings == ["7-Zip is not installed, so “e.zip” was not extracted."])
+        #expect(locked.warnings == ["MacDM’s own 7-Zip is missing, so “e.zip” was not extracted. Install MacDM again to get it back."])
     }
 
     @Test func tooLittleSpaceStopsBeforeAnythingIsWritten() async throws {

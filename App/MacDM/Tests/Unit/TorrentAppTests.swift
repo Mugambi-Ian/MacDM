@@ -596,6 +596,11 @@ struct AfterDownloadWiringTests {
         }
         await app.wait { extracted() != nil }
         #expect(try Data(contentsOf: try #require(extracted())) == content)
+        // Extracted once, and every part's row says so.
+        for id in ids {
+            await app.wait { app.job(id)?.extraction?.folder != nil }
+            #expect(app.job(id)?.extraction?.problem == nil)
+        }
         // Notified once, through the post-processor's own stream.
         for _ in 0..<500 where centre.posted.isEmpty || !centre.posted.contains(where: { $0.title.contains("Extracted") || $0.body.contains("Extracted") }) {
             await time.settle()

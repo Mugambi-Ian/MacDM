@@ -532,7 +532,7 @@ public enum EngineError: Error, Sendable, Equatable {
         switch self {
         case .insufficientDiskSpace(let needed, let available):
             "Not enough space\(volumeName.map { " on \"\($0)\"" } ?? ""). "
-                + "\(needed.formatted(.byteCount(style: .file))) needed, \(available.formatted(.byteCount(style: .file))) available."
+                + "\(ByteCount.text(needed)) needed, \(ByteCount.text(available)) available."
         case .diskError: "The disk reported an error while saving the file."
         case .permissionDenied: "MacDM is not allowed to save in this folder. Choose another folder."
         case .destinationMissing: "The destination folder no longer exists. Choose another folder."

@@ -21,8 +21,11 @@ struct NameCell: View {
                     .truncationMode(.middle)
                     .help(row.job.name)
                 // Why a download waits is shown in compact rows too: it looks stuck otherwise.
-                if let note, !compact || row.isError || row.job.status == .waiting {
+                if let note, !compact || row.isError || row.hasExtractionProblem || row.job.status == .waiting {
                     HStack(spacing: 6) {
+                        if row.hasExtractionProblem {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                        }
                         Text(note)
                             .foregroundStyle(row.isError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                             .lineLimit(1)
@@ -32,6 +35,12 @@ struct NameCell: View {
                                 .buttonStyle(.link)
                                 .fixedSize()
                                 .accessibilityIdentifier("row.startAnyway")
+                        }
+                        if row.wasNotExtracted, JobAction.extract.isEnabled(for: [ActionItem(row.job)]) {
+                            Button("Extract Again") { model.perform(.extract, on: [box.id]) }
+                                .buttonStyle(.link)
+                                .fixedSize()
+                                .accessibilityIdentifier("row.extractAgain")
                         }
                     }
                     .font(.caption)
@@ -103,7 +112,7 @@ struct AddedCell: View {
 
     var body: some View {
         let date = box.row.job.createdAt
-        Text(Format.added(date))
+        Text(Format.added(date, now: RelativeClock.shared.now))
             .lineLimit(1)
             .help(date.formatted(date: .long, time: .shortened))
     }

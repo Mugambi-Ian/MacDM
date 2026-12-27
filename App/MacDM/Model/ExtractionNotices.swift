@@ -7,4 +7,11 @@ extension NotificationService {
             extracted(folder: extraction.folder.path(percentEncoded: false), setID: extraction.setID)
         }
     }
+
+    /// Tells of each archive that was to be extracted after its download and was not.
+    func follow(_ failures: AsyncStream<PostProcessor.ExtractionFailure>) async {
+        for await failure in failures {
+            extractionFailed(failure.message, setID: failure.setID, jobID: failure.jobID)
+        }
+    }
 }

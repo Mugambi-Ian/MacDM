@@ -31,9 +31,9 @@ private struct RecordingSystem: MacDMModels.SystemActions {
 }
 
 @MainActor
-private func afterDownload(_ fixture: DesktopFixture, tools: NoTools = NoTools()) -> AfterDownloadModel {
+private func afterDownload(_ fixture: DesktopFixture, tools: NoTools = NoTools(), unpacksRar: Bool = true) -> AfterDownloadModel {
     fixture.model.support.secrets = MemorySecretStore()
-    return AfterDownloadModel(app: fixture.model, tools: tools)
+    return AfterDownloadModel(app: fixture.model, tools: tools, unpacksRar: { _ in unpacksRar })
 }
 
 @MainActor
@@ -88,18 +88,22 @@ private func afterDownload(_ fixture: DesktopFixture, tools: NoTools = NoTools()
         #expect(!fixture.model.settings.webhook.hasURL && !fixture.model.settings.webhook.enabled)
     }
 
-    @Test func P10_theInstallHintShowsWhenThereIsNoExtractor() async {
+    @Test func P10_aMissingSevenZipIsSaidAndHomebrewIsNotOfferedForRar() async {
         let fixture = DesktopFixture()
         let missing = afterDownload(fixture)
         await missing.lookForExtractor()
-        #expect(missing.needsSevenZip)
-        #expect(missing.extractor == "7-Zip not installed")
+        #expect(missing.sevenZip == .missing)
+        #expect(missing.extractor == "7-Zip not found")
         missing.copyInstallCommand()
         #expect(fixture.system.copied == "brew install sevenzip")
 
         let present = afterDownload(fixture, tools: NoTools(found: [.sevenZip: "/opt/homebrew/bin/7zz"]))
         await present.lookForExtractor()
-        #expect(!present.needsSevenZip)
+        #expect(present.sevenZip == .fine)
+
+        let homebrew = afterDownload(fixture, tools: NoTools(found: [.sevenZip: "/opt/homebrew/bin/7zz"]), unpacksRar: false)
+        await homebrew.lookForExtractor()
+        #expect(homebrew.sevenZip == .withoutRar)
     }
 
     @Test func aPasswordQuestionGoesToThePresenterAndTestsNeverShowOne() async {

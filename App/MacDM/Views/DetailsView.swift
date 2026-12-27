@@ -207,7 +207,7 @@ struct DetailsView: View {
     private var location: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Location").font(.headline)
-            PathControl(path: job.finalPath.map { URL(filePath: $0).deletingLastPathComponent().path(percentEncoded: false) }
+            FolderLabel(path: job.finalPath.map { URL(filePath: $0).deletingLastPathComponent().path(percentEncoded: false) }
                 ?? job.destinationDirectory)
             Button("Show in Finder") { model.perform(.showInFinder, on: [job.id]) }
         }
@@ -311,6 +311,11 @@ struct DetailsView: View {
                     }
                 }
                 ForEach(Array(job.warnings.enumerated()), id: \.offset) { Text($0.element) }
+                if row.hasExtractionProblem {
+                    // The message is among the warnings, and stays there.
+                    Button("Dismiss Warning in the List") { model.dismissExtractionProblem(job.id) }
+                        .accessibilityIdentifier("details.dismissExtraction")
+                }
             }
             .textSelection(.enabled)
         }

@@ -47,6 +47,8 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
     public var completedAt: Date?
     public var lastError: JobError?
     public var warnings: [String]
+    /// What came of extracting the downloaded archive. nil when it was not to be extracted.
+    public var extraction: ExtractionResult?
 
     public init(
         id: UUID = UUID(), kind: JobKind = .http, name: String, explicitName: Bool = false, sources: [Source],
@@ -57,7 +59,7 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
         verification: VerificationState = .none, origin: JobOrigin = .manual, archiveSetID: String? = nil,
         postActions: PostActionOverride? = nil, media: MediaSelection? = nil, torrent: TorrentState? = nil,
         createdAt: Date = Date.now.roundedToMilliseconds, startedAt: Date? = nil, completedAt: Date? = nil,
-        lastError: JobError? = nil, warnings: [String] = []
+        lastError: JobError? = nil, warnings: [String] = [], extraction: ExtractionResult? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -88,6 +90,7 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
         self.completedAt = completedAt
         self.lastError = lastError
         self.warnings = warnings
+        self.extraction = extraction
     }
 
     /// Requires `id`, `name`, `sources`, and `destinationDirectory`; everything else has a default.
@@ -123,6 +126,7 @@ public struct Job: Codable, Sendable, Identifiable, Equatable {
         completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
         lastError = try c.decodeIfPresent(JobError.self, forKey: .lastError)
         warnings = try c.value(.warnings, or: [])
+        extraction = try c.decodeIfPresent(ExtractionResult.self, forKey: .extraction)
     }
 
     public var primaryURL: URL? { sources.first?.url }
@@ -508,5 +512,18 @@ public struct JobsDocument: Codable, Sendable, Equatable {
         schemaVersion = try c.value(.schemaVersion, or: Self.currentSchemaVersion)
         // Required: a file without it is damaged, not empty.
         jobs = try c.decode([Job].self, forKey: .jobs)
+    }
+}
+
+/// The outcome of extracting an archive after its download, or on request.
+public struct ExtractionResult: Codable, Sendable, Hashable {
+    /// The folder the files are in. nil when nothing was extracted.
+    public var folder: String?
+    /// For the owner: why nothing was extracted, or with a folder, what was left out of it.
+    public var problem: String?
+
+    public init(folder: String? = nil, problem: String? = nil) {
+        self.folder = folder
+        self.problem = problem
     }
 }

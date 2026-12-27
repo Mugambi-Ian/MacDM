@@ -17,6 +17,9 @@
         }
       }
     },
+    "%@ downloaded" : {
+
+    },
     "%@ free" : {
 
     },
@@ -169,10 +172,19 @@
         }
       }
     },
+    "%lld hr ago" : {
+
+    },
     "%lld links" : {
 
     },
+    "%lld min ago" : {
+
+    },
     "%lld missing" : {
+
+    },
+    "%lld missing pieces are at none of them" : {
 
     },
     "%lld not wanted" : {
@@ -220,6 +232,9 @@
           }
         }
       }
+    },
+    "%lld sec ago" : {
+
     },
     "%lld seconds" : {
 
@@ -280,7 +295,7 @@
     "7-Zip at %@" : {
 
     },
-    "7-Zip not installed" : {
+    "7-Zip not found" : {
 
     },
     "A SHA-256 has 64 characters, 0 to 9 and a to f." : {
@@ -299,6 +314,18 @@
 
     },
     "A new token could not be made. The old one still works." : {
+
+    },
+    "Add Trackers" : {
+
+    },
+    "Add…" : {
+
+    },
+    "All Torrents" : {
+
+    },
+    "All Torrents; Seeding, Downloading and Paused torrents" : {
 
     },
     "API key" : {
@@ -451,10 +478,19 @@
     "Apps" : {
 
     },
+    "Archive Not Extracted" : {
+
+    },
     "Archives" : {
 
     },
     "Archives after extracting" : {
+
+    },
+    "Ask this tracker earlier" : {
+
+    },
+    "Ask this tracker later" : {
 
     },
     "Ask Trackers for More Peers" : {
@@ -481,6 +517,9 @@
     "At most (MB)" : {
 
     },
+    "At no connected peer" : {
+
+    },
     "Authorization header" : {
 
     },
@@ -490,10 +529,22 @@
     "Automatic (%@)" : {
 
     },
+    "Availability" : {
+
+    },
     "Being tried out for a while" : {
 
     },
+    "BitTorrent version 1" : {
+
+    },
+    "BitTorrent version 2" : {
+
+    },
     "Blocked Sites" : {
+
+    },
+    "Both BitTorrent versions" : {
 
     },
     "Browser Integration" : {
@@ -595,6 +646,9 @@
     "Command" : {
 
     },
+    "Comment" : {
+
+    },
     "Compact rows" : {
 
     },
@@ -602,6 +656,9 @@
 
     },
     "Completed" : {
+
+    },
+    "Completed On" : {
 
     },
     "Connected (last seen %@)" : {
@@ -661,6 +718,9 @@
 
     },
     "Copy" : {
+
+    },
+    "Copy %@" : {
 
     },
     "Copy (needs %@ free)" : {
@@ -729,6 +789,9 @@
     "Diagnostics list versions, settings without passwords, and numbers of downloads. They contain no links, cookies, or tokens." : {
 
     },
+    "Direction" : {
+
+    },
     "Disable" : {
 
     },
@@ -736,6 +799,9 @@
 
     },
     "Dismiss" : {
+
+    },
+    "Dismiss Warning in the List" : {
 
     },
     "Do nothing" : {
@@ -783,6 +849,9 @@
     "Download Immediately" : {
 
     },
+    "Download Limit" : {
+
+    },
     "Download Schedule" : {
 
     },
@@ -810,6 +879,9 @@
     "Downloading %@" : {
 
     },
+    "Downloading, %@" : {
+
+    },
     "Downloads" : {
 
     },
@@ -835,6 +907,9 @@
 
     },
     "Download…" : {
+
+    },
+    "Each piece is at %lld connected peers" : {
 
     },
     "Edit…" : {
@@ -873,6 +948,12 @@
     "Enter an address such as http://proxy.example.com:8080 or socks5://127.0.0.1:1080." : {
 
     },
+    "Enter at least one tracker address." : {
+
+    },
+    "Errored" : {
+
+    },
     "Every paired browser stops working until you paste the new token into its extension." : {
 
     },
@@ -888,10 +969,16 @@
     "Extract" : {
 
     },
+    "Extract Again" : {
+
+    },
     "Extract archives automatically" : {
 
     },
     "Extracted" : {
+
+    },
+    "Extracted to “%@”" : {
 
     },
     "Extractor" : {
@@ -933,6 +1020,9 @@
     "Find" : {
 
     },
+    "Find peers on the local network" : {
+
+    },
     "Find peers without a tracker (DHT)" : {
 
     },
@@ -954,10 +1044,16 @@
     "Force Re-announce" : {
 
     },
+    "Format" : {
+
+    },
     "Forward the port automatically" : {
 
     },
     "Forwarded by your router (%@)" : {
+
+    },
+    "Found through" : {
 
     },
     "Fraction Done" : {
@@ -1012,6 +1108,9 @@
 
     },
     "Hide" : {
+
+    },
+    "Hide Address" : {
 
     },
     "Hide pairing token" : {
@@ -1099,10 +1198,16 @@
     "Info hash" : {
 
     },
-    "Install 7-Zip to extract RAR archives" : {
+    "Info hash, version 1" : {
+
+    },
+    "Info hash, version 2" : {
 
     },
     "Integrity" : {
+
+    },
+    "It connected here" : {
 
     },
     "It runs with your own rights. Only allow a command you understand." : {
@@ -1127,6 +1232,9 @@
 
     },
     "Keyboard Shortcuts" : {
+
+    },
+    "Known from before" : {
 
     },
     "Large torrents show several pieces in one square." : {
@@ -1192,6 +1300,9 @@
     "Load Sample Data" : {
 
     },
+    "Local discovery" : {
+
+    },
     "Location" : {
 
     },
@@ -1199,6 +1310,15 @@
 
     },
     "Low" : {
+
+    },
+    "MacDM’s own copy of 7-Zip is missing or damaged. Install MacDM again to restore it: RAR archives need it." : {
+
+    },
+    "Made on" : {
+
+    },
+    "Made with" : {
 
     },
     "MB/s" : {
@@ -1282,6 +1402,9 @@
     "Move %lld files to the Trash and remove them from the list?" : {
 
     },
+    "Move Down" : {
+
+    },
     "Move to Bottom" : {
 
     },
@@ -1292,6 +1415,9 @@
 
     },
     "Move to Trash" : {
+
+    },
+    "Move Up" : {
 
     },
     "Move “%@” to the Trash and remove it from the list?" : {
@@ -1360,6 +1486,9 @@
     "No Search Sources" : {
 
     },
+    "No Speeds Yet" : {
+
+    },
     "No Torrent Selected" : {
 
     },
@@ -1397,6 +1526,9 @@
 
     },
     "Normal" : {
+
+    },
+    "Not needed now" : {
 
     },
     "Not Now" : {
@@ -1444,6 +1576,9 @@
     "Not selected" : {
 
     },
+    "Not used any more" : {
+
+    },
     "Not verified" : {
 
     },
@@ -1471,6 +1606,9 @@
     "Notifications are turned off in System Settings" : {
 
     },
+    "now" : {
+
+    },
     "OK" : {
 
     },
@@ -1478,6 +1616,9 @@
 
     },
     "On" : {
+
+    },
+    "One address on each line. Trackers on neighbouring lines share a tier; an empty line starts the next one." : {
 
     },
     "Only %@ are free on that disk." : {
@@ -1598,10 +1739,26 @@
     "Peers from other peers" : {
 
     },
+    "Piece" : {
+
+    },
     "Piece map" : {
 
     },
     "Pieces" : {
+
+    },
+    "Pieces are at %lld to %lld connected peers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Pieces are at %1$lld to %2$lld connected peers"
+          }
+        }
+      }
+    },
+    "Pieces being downloaded" : {
 
     },
     "Play a sound" : {
@@ -1721,6 +1878,9 @@
     "Reading…" : {
 
     },
+    "Received" : {
+
+    },
     "Recent" : {
 
     },
@@ -1776,6 +1936,9 @@
 
     },
     "Remove this window" : {
+
+    },
+    "Remove Trackers" : {
 
     },
     "Remove window %lld" : {
@@ -1851,6 +2014,9 @@
 
     },
     "Run after each download" : {
+
+    },
+    "Search Files" : {
 
     },
     "SHA-256" : {
@@ -1961,6 +2127,9 @@
     "Show %@ in Finder" : {
 
     },
+    "Show Address" : {
+
+    },
     "Show Extension Folder" : {
 
     },
@@ -2054,6 +2223,9 @@
     "Speed limit for all downloads" : {
 
     },
+    "Speed over the last 30 minutes" : {
+
+    },
     "Speed over the last minute" : {
 
     },
@@ -2097,6 +2269,9 @@
 
     },
     "System proxy" : {
+
+    },
+    "Tells other BitTorrent apps on your network which torrents you have. macOS may ask for access to the local network." : {
 
     },
     "Test" : {
@@ -2180,7 +2355,13 @@
     "The file matches." : {
 
     },
+    "The full address can contain a key that identifies you to the tracker" : {
+
+    },
     "The import did not finish. Try again." : {
+
+    },
+    "The last 30 minutes, since MacDM was opened." : {
 
     },
     "The lower limit applies while both do." : {
@@ -2267,6 +2448,12 @@
     "The torrent file could not be saved." : {
 
     },
+    "The torrent has these trackers already." : {
+
+    },
+    "The trackers of a private torrent can’t be changed." : {
+
+    },
     "The webhook accepted the test message." : {
 
     },
@@ -2274,6 +2461,9 @@
 
     },
     "These settings arrive in a later update." : {
+
+    },
+    "They are recorded while the torrent downloads or seeds" : {
 
     },
     "This Mac lets the peer download" : {
@@ -2333,6 +2523,9 @@
     "Torrents" : {
 
     },
+    "Torrents: %@" : {
+
+    },
     "Torznab address" : {
 
     },
@@ -2343,6 +2536,12 @@
 
     },
     "Tracker" : {
+
+    },
+    "Tracker addresses" : {
+
+    },
+    "Tracker Change" : {
 
     },
     "Trackers" : {
@@ -2358,6 +2557,15 @@
 
     },
     "Turn on MacDM, then allow it on every website. Paste the pairing token in its options." : {
+
+    },
+    "Until then, 7-Zip from Homebrew can extract other kinds of archives, but not RAR." : {
+
+    },
+    "Upload" : {
+
+    },
+    "Upload %@" : {
 
     },
     "URL" : {
@@ -2429,10 +2637,16 @@
     "Use https. Plain http is allowed only for this Mac and private network addresses." : {
 
     },
+    "Use uTP where a peer supports it" : {
+
+    },
     "User name" : {
 
     },
     "User-Agent" : {
+
+    },
+    "uTP slows down when other traffic needs the connection. Without it, only TCP is used." : {
 
     },
     "Value" : {
@@ -2495,7 +2709,13 @@
     "Waiting to seed" : {
 
     },
+    "Waiting to try again" : {
+
+    },
     "Watch the clipboard for download links" : {
+
+    },
+    "Web Seeds" : {
 
     },
     "Webhook" : {

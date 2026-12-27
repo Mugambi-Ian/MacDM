@@ -95,7 +95,7 @@ struct SearchView: View {
             }
             .width(ideal: 65)
             TableColumn("Age", value: \.age) { row in
-                Text(verbatim: row.result.published.map(Format.added) ?? Format.none)
+                Text(verbatim: row.result.published.map { Format.added($0, now: RelativeClock.shared.now) } ?? Format.none)
             }
             .width(ideal: 100)
             TableColumn("Source", value: \.source) { row in

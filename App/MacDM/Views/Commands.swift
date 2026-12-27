@@ -46,9 +46,10 @@ struct MacDMCommands: Commands {
                 }
             }
             Divider()
-            ForEach(Array(SidebarItem.library.enumerated()), id: \.element) { index, item in
-                Button(item.title) { model.sidebar = item }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+            ForEach(Array(SidebarItem.filters.enumerated()), id: \.element) { index, item in
+                Button(SidebarItem.torrentGroup.contains(item) && item != .torrents
+                       ? String(localized: "Torrents: \(item.title)") : item.title) { model.sidebar = item }
+                    .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(index + 1)"))) : nil)
             }
             Divider()
         }

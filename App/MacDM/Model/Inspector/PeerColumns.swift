@@ -4,7 +4,7 @@ import MacDMModels
 typealias PeerValue = TorrentProgress.PeerRow
 
 enum PeerColumn: String, CaseIterable, Sendable {
-    case address, client, flags, progress, download, upload, encrypted, connection
+    case address, client, flags, progress, download, upload, encrypted, connection, source
 
     var title: String {
         switch self {
@@ -16,6 +16,7 @@ enum PeerColumn: String, CaseIterable, Sendable {
         case .upload: String(localized: "Up")
         case .encrypted: String(localized: "Encrypted")
         case .connection: String(localized: "Connection")
+        case .source: String(localized: "Found through")
         }
     }
 
@@ -32,6 +33,21 @@ enum PeerColumn: String, CaseIterable, Sendable {
         case .upload: order(a.uploadBytesPerSecond, b.uploadBytesPerSecond)
         case .encrypted: order(a.isEncrypted ? 1 : 0, b.isEncrypted ? 1 : 0)
         case .connection: PeerColumn.connectionText(a).localizedStandardCompare(PeerColumn.connectionText(b))
+        case .source: PeerColumn.sourceText(a).localizedStandardCompare(PeerColumn.sourceText(b))
+        }
+    }
+
+    /// How this Mac learned of the peer.
+    static func sourceText(_ peer: PeerValue) -> String {
+        switch peer.source {
+        case .tracker: String(localized: "Tracker")
+        case .magnet: String(localized: "Magnet link")
+        case .dht: String(localized: "DHT")
+        case .exchange: String(localized: "Peer exchange")
+        case .local: String(localized: "Local discovery")
+        case .incoming: String(localized: "It connected here")
+        case .resume: String(localized: "Known from before")
+        case nil: Format.none
         }
     }
 

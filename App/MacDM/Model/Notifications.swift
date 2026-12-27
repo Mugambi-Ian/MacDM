@@ -191,6 +191,14 @@ final class NotificationService {
             body: URL(filePath: folder).lastPathComponent, category: .extracted, path: folder))
     }
 
+    /// The download is complete, but not what the owner wanted of it. Counts as a failure in the settings.
+    func extractionFailed(_ problem: String, setID: String, jobID: Job.ID) {
+        guard settings().notifyOnFailure else { return }
+        post(NotificationMessage(
+            identifier: setID, title: String(localized: "Archive Not Extracted"), body: Self.hostsOnly(problem),
+            category: .showInApp, jobID: jobID), isFailure: true)
+    }
+
     /// For the after-all stage (WP23). Always shown, even with the window in front.
     func sleepCountdown(_ action: AfterAll = .sleep) {
         let title = switch action {
