@@ -316,7 +316,9 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
             await clock.advance(by: .milliseconds(250))
             try? await Task.sleep(for: .milliseconds(5))
             // Not only accepted: the client must have seen the handshake before the clock moves on.
-            return await !hasPeer || client.client.session(job.id)?.known.values.contains(where: \.hasConnected) == true
+            guard hasPeer else { return true }
+            let known = await client.client.session(job.id)?.known
+            return known?.values.contains(where: \.hasConnected) == true
         }
         await clock.advance(by: .seconds(590))
         #expect(!log.isOver)
