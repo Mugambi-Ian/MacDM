@@ -109,13 +109,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hasReplied = true
             sender.reply(toApplicationShouldTerminate: true)
         }
+        func startPatience() -> Task<Void, Never> {
+            Task { if (try? await Task.sleep(for: Self.quitPatience)) != nil { reply() } }
+        }
+        var patience = startPatience()
         Task {
             await model.shutDown()
-            while let problem = await model.saveBeforeQuitting(), !hasReplied, wantsAnotherTry(problem) {}
-            reply()
-        }
-        Task {
-            try? await Task.sleep(for: Self.quitPatience)
+            while let problem = await model.saveBeforeQuitting(), !hasReplied {
+                // The owner may take a while to free some space; each try then gets its own time.
+                patience.cancel()
+                guard wantsAnotherTry(problem) else { break }
+                patience = startPatience()
+            }
             reply()
         }
         return .terminateLater
