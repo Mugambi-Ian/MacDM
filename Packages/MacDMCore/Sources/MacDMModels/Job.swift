@@ -384,13 +384,16 @@ public enum JobOrigin: Codable, Sendable, Equatable {
     case hyperDM(adopted: Bool)
     /// From a browser's own list of downloads. `adopted`: continues the browser's partial file.
     case browserHistory(name: String, adopted: Bool)
+    /// From the list of another download manager or torrent app. Files that were complete there are
+    /// still that app's too, so nothing happens to them without a command from the owner.
+    case otherApp(name: String)
     case feed(id: UUID, itemGUID: String)
 
     /// Handed over by another program rather than typed by the owner. Such a job never overwrites
     /// an existing file (spec/07 section 3 rule 9).
     public var isCaptured: Bool {
         switch self {
-        case .clipboard, .urlScheme, .service, .shortcut, .browser, .browserHistory: true
+        case .clipboard, .urlScheme, .service, .shortcut, .browser, .browserHistory, .otherApp: true
         case .manual, .dragDrop, .hyperDM, .feed: false
         }
     }
@@ -425,6 +428,7 @@ public enum JobOrigin: Codable, Sendable, Equatable {
         case "hyperDM": self = .hyperDM(adopted: try c.value(.adopted, or: false))
         case "browserHistory":
             self = .browserHistory(name: try c.value(.name, or: ""), adopted: try c.value(.adopted, or: false))
+        case "otherApp": self = .otherApp(name: try c.value(.name, or: ""))
         case "feed": self = .feed(id: try c.decode(UUID.self, forKey: .id), itemGUID: try c.value(.itemGUID, or: ""))
         default: throw c.unknownType(.type, type)
         }
@@ -449,6 +453,9 @@ public enum JobOrigin: Codable, Sendable, Equatable {
             try c.encode("browserHistory", forKey: .type)
             try c.encode(name, forKey: .name)
             try c.encode(adopted, forKey: .adopted)
+        case .otherApp(let name):
+            try c.encode("otherApp", forKey: .type)
+            try c.encode(name, forKey: .name)
         case .feed(let id, let itemGUID):
             try c.encode("feed", forKey: .type)
             try c.encode(id, forKey: .id)

@@ -7,6 +7,8 @@ public struct AppPaths: Sendable, Equatable {
     public static let hyperDMDirectoryVariable = "MACDM_HYPERDM_DIR"
     /// Stands in for `~/Library/Application Support` when looking for browsers.
     public static let browserDirectoryVariable = "MACDM_BROWSER_DIR"
+    /// Stands in for the home folder when looking for other download managers and torrent apps.
+    public static let importHomeVariable = "MACDM_IMPORT_HOME"
 
     public var dataDirectory: URL
     public var hyperDMDirectory: URL

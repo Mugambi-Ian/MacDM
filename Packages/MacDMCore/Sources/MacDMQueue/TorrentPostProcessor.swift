@@ -31,6 +31,7 @@ public struct TorrentPostProcessor: PostProcessing {
         }
         var job = job
         job.name = file.lastPathComponent
+        if case .otherApp = job.origin { return finishInPlace(job, at: file) }
         guard info.st_mode & S_IFMT == S_IFREG else { return finishFolder(job, at: file) }
 
         var attempt = 0
@@ -44,6 +45,19 @@ public struct TorrentPostProcessor: PostProcessing {
         }
         // It stays where it is, which is a finished download all the same.
         return Self.stream([.done(Self.completed(job, at: file))])
+    }
+
+    /// An imported torrent can turn out to be complete where the other app has it. That app still knows
+    /// it by its name, so nothing here moves or renames it.
+    private func finishInPlace(_ job: Job, at file: URL) -> AsyncStream<PostEvent> {
+        let (stream, output) = AsyncStream<PostEvent>.makeStream()
+        Task {
+            await system.downloadFinished(file)
+            if (job.postActions?.afterEach ?? settings().afterEachDownload) != .none { await system.reveal([file]) }
+            output.yield(.done(Self.completed(job, at: file)))
+            output.finish()
+        }
+        return stream
     }
 
     private func runBase(_ job: Job, partPath: String, original: String) -> AsyncStream<PostEvent> {

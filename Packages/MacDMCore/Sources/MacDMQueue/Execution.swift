@@ -289,7 +289,7 @@ extension QueueController {
     private func createDestination(of job: Job) {
         var isWanted = job.destinationDirectory == settings.downloadDirectory
         switch job.origin {
-        case .hyperDM, .browserHistory: isWanted = true
+        case .hyperDM, .browserHistory, .otherApp: isWanted = true
         default: break
         }
         // A feed's own folder inside the default one.
