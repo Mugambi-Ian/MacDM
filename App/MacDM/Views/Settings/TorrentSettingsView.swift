@@ -163,7 +163,7 @@ struct TorrentSettingsView: View {
         Section("Blocklist") {
             Toggle("Block the addresses in a list", isOn: model.setting(\.torrentBlocklistEnabled))
             CommittedField(title: "Address", value: model.settings.torrentBlocklistURL, prompt: Text("None"),
-                           note: "With an address, the list is downloaded from there once a week.") { status.setBlocklistAddress($0) }
+                           note: Text("With an address, the list is downloaded from there once a week.")) { status.setBlocklistAddress($0) }
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(status.blocklistLines, id: \.self) { Text($0) }
             }
@@ -212,8 +212,10 @@ struct TorrentSettingsView: View {
 
     private var proxy: some View {
         Section("Proxy") {
-            Toggle("Use the proxy from Settings > Downloads for torrents", isOn: model.setting(\.torrentUseProxy))
-            if let text = model.settings.torrentProxyNote { note(text) }
+            Toggle(isOn: model.setting(\.torrentUseProxy)) {
+                Text("Use the proxy from Settings > Downloads for torrents")
+                if let text = model.settings.torrentProxyNote { Text(text) }
+            }
         }
     }
 

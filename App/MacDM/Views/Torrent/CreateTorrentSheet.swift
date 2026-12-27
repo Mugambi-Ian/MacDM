@@ -94,10 +94,13 @@ struct CreateTorrentSheet: View {
         }
     }
 
+    /// A placeholder does not dim, so there is none while the fields are disabled.
+    private var none: Text? { form.state == .editing ? Text("None") : nil }
+
     private var details: some View {
         Section {
-            TextField(text: $form.comment, prompt: Text("None")) { Text("Comment").dimsWhenDisabled() }
-            TextField(text: $form.sourceTag, prompt: Text("None")) { Text("Source tag").dimsWhenDisabled() }
+            TextField(text: $form.comment, prompt: none) { Text("Comment").dimsWhenDisabled() }
+            TextField(text: $form.sourceTag, prompt: none) { Text("Source tag").dimsWhenDisabled() }
             Toggle(isOn: $form.startSeeding) { Text("Start seeding").dimsWhenDisabled() }
         }
     }

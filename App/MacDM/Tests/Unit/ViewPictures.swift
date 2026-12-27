@@ -182,6 +182,8 @@ struct ViewPictures {
             $0.bandwidthWindows = [BandwidthWindow(days: [.monday, .tuesday, .wednesday, .thursday, .friday],
                                                    start: TimeOfDay(hour: 9, minute: 0)!, end: TimeOfDay(hour: 17, minute: 0)!, limit: 2_000_000)]
             $0.torrentWatchFolder = "/Users/sample/Torrents"
+            $0.proxy = "socks5://proxy.example.com:1080"
+            $0.torrentUseProxy = true
             $0.torrentBlocklistEnabled = true
             $0.torrentBlocklistURL = "https://lists.example.com/ranges.gz"
             $0.captureBlockedSites = ["intranet.example.com"]
