@@ -75,6 +75,8 @@ final class AppModel {
     var prompt: Prompt?
     var alertMessage: String?
     var isChoosingTorrent = false
+    /// Opens or fronts the torrent inspector window.
+    @ObservationIgnored var openInspector: (() -> Void)?
     var importSession: ImportSession?
 
     /// Menu bar, Dock, clipboard, notifications, login item. nil in tests that don't need them.
@@ -214,7 +216,8 @@ final class AppModel {
         case .jobRemoved(let id): drop(id)
         case .progress(let progress): receive(progress)
         case .activity(let id, let activity):
-            boxes[id]?.row.activity = activity
+            // A torrent reports every second; a row that has nothing new is not redrawn.
+            if let box = boxes[id], box.row.activity != activity { box.row.activity = activity }
             if activity.torrent != nil, sort.column?.isVolatile == true { scheduleResort() }
         case .summary(let new):
             if new != summary {

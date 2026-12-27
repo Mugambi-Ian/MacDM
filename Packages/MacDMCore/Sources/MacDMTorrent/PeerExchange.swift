@@ -116,7 +116,7 @@ final class PeerExchange: PeerExtension {
         guard let message = PeerExchangeMessage(payload) else { return false }
         guard let sender = host.remote(of: peer) else { return true }
         // `dropped` only says that the sender lost the connection, which is no reason for us not to try.
-        host.addPeers(message.added.filter { $0.address.maySpread(with: sender) })
+        host.addPeers(message.added.filter { $0.address.maySpread(with: sender) }, from: peer)
         return true
     }
 
@@ -136,6 +136,7 @@ final class PeerExchange: PeerExtension {
                 var flags: PeerExchangeFlags = []
                 if other.isSeed { flags.insert(.isSeed) }
                 if other.isOutgoing { flags.insert(.isReachable) }
+                flags.formUnion(host.transportFlags(of: other.id))
                 current[address] = flags
             }
             let added = current.filter { !state.told.contains($0.key) }.prefix(PeerExchangeMessage.maximumSent)

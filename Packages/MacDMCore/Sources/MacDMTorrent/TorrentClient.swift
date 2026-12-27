@@ -40,7 +40,9 @@ public struct TorrentEnvironment: Sendable {
         self.clock = clock
         self.configureSession = configureSession
         self.sharedDownloadLimiter = sharedDownloadLimiter
-        extensions = [{ PeerExchange { settings().torrentPEXEnabled } }]
+        let punchLimiter = HolePunchLimiter()
+        // Their order decides their message ids. Private torrents have neither.
+        extensions = [{ HolePunch(limiter: punchLimiter) { settings().torrentUTPEnabled } }, { PeerExchange { settings().torrentPEXEnabled } }]
     }
 }
 
@@ -76,6 +78,7 @@ public final class TorrentClient: TorrentDownloading {
     /// The UDP side of the torrent port. Closed until a handler registers.
     let udp: UDPPort
     let dht: DHTService?
+    let utp: UTPService
 
     public init(environment: TorrentEnvironment) {
         self.environment = environment
@@ -88,8 +91,6 @@ public final class TorrentClient: TorrentDownloading {
         globalUpload = TokenBucket(rate: settings.torrentUploadLimit, time: time)
         let networkQueue = DispatchQueue(label: "local.macdm.torrent.network")
         let encryption: @Sendable () -> TorrentEncryption = { environment.settings().torrentEncryption }
-        dialer = PeerDialer(connector: environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue), time: time,
-                            encryption: encryption)
         tracker = environment.tracker ?? TrackerClient(session: environment.configureSession, policy: environment.network, time: time,
                                                        userAgent: settings.userAgent)
         state = Mutex(State(port: PortStatus(configured: Self.port(settings))))
@@ -101,11 +102,16 @@ public final class TorrentClient: TorrentDownloading {
                        isEnabled: settings.torrentDHTEnabled, port: Self.port(settings))
         }
         let route = RouteBox()
-        listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue, encryption: encryption, torrents: {
+        let listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue, encryption: encryption, torrents: {
             route.client.withLock { $0.value }?.wireHashes ?? []
         }) { hash, stream, handshake in
             route.client.withLock { $0.value }?.route(hash, stream, handshake) ?? false
         }
+        self.listener = listener
+        let utp = UTPService(udp: udp, policy: environment.network, time: time) { stream in listener.post { $0.accept(stream) } }
+        self.utp = utp
+        dialer = PeerDialer(connector: environment.connector ?? TCPConnector(policy: environment.network, queue: networkQueue), time: time,
+                            encryption: encryption, utp: { environment.settings().torrentUTPEnabled ? utp : nil })
         forwarder = PortForwarder(network: environment.forwarding ?? (environment.network.loopbackOnly ? nil : .live), time: time) { external in
             route.client.withLock { $0.value }?.routerMapped(external)
         }
@@ -249,6 +255,7 @@ public final class TorrentClient: TorrentDownloading {
             for session in sessions { group.addTask { await session.end(.pause) } }
         }
         await listener.stop()
+        await utp.shutDown()
         await dht?.shutDown()
         await removal
     }
@@ -323,7 +330,7 @@ public final class TorrentClient: TorrentDownloading {
     }
 
     /// Another external port than before, or none.
-    private func routerMapped(_ external: UInt16?) {
+    func routerMapped(_ external: UInt16?) {
         let sessions = state.withLock { state in
             let before = state.port.announced
             state.port.mapped = external
@@ -344,6 +351,8 @@ public final class TorrentClient: TorrentDownloading {
         } else {
             await listener.stop()
         }
+        // Peers are told one port, so uTP uses the one of the listener.
+        await utp.apply(isEnabled: settings.torrentUTPEnabled, accepts: listening != nil, port: listening ?? Self.port(settings))
         let (status, sessions) = state.withLock { state in
             let isNew = isInUse && !state.hasWarnedAboutPort
             state.hasWarnedAboutPort = isInUse

@@ -120,6 +120,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var torrentUploadSlots: Int = 4
     public var torrentSeedPolicy: SeedPolicy = .default
     public var torrentEncryption: TorrentEncryption = .prefer
+    /// Peer connections over UDP that give way to other traffic, beside TCP.
+    public var torrentUTPEnabled: Bool = true
     /// Ask the router to forward `torrentPort`. Only while `torrentListenEnabled` is on.
     public var torrentPortForwarding: Bool = true
 
@@ -151,7 +153,7 @@ public struct Settings: Codable, Sendable, Equatable {
             playSound, verifyChecksums, autoExtract, afterExtract, afterEachDownload, afterAllDownloads,
             postCommand, webhook, ffmpegPath, preferredVideoHeight, mediaContainer, feeds, torrentPort,
             torrentListenEnabled, torrentMaxPeersPerTorrent, torrentMaxPeersTotal, torrentDHTEnabled,
-            torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, torrentEncryption,
+            torrentPEXEnabled, torrentUploadLimit, torrentUploadSlots, torrentSeedPolicy, torrentEncryption, torrentUTPEnabled,
             torrentPortForwarding, schemaVersion
         case searchSources
     }
@@ -227,6 +229,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&torrentUploadSlots, .torrentUploadSlots)
         try c.read(&torrentSeedPolicy, .torrentSeedPolicy)
         try c.read(&torrentEncryption, .torrentEncryption)
+        try c.read(&torrentUTPEnabled, .torrentUTPEnabled)
         try c.read(&torrentPortForwarding, .torrentPortForwarding)
         try c.read(&schemaVersion, .schemaVersion)
         try c.read(&searchSources, .searchSources)
@@ -301,6 +304,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(torrentUploadSlots, forKey: .torrentUploadSlots)
         try c.encode(torrentSeedPolicy, forKey: .torrentSeedPolicy)
         try c.encode(torrentEncryption, forKey: .torrentEncryption)
+        try c.encode(torrentUTPEnabled, forKey: .torrentUTPEnabled)
         try c.encode(torrentPortForwarding, forKey: .torrentPortForwarding)
         try c.encode(schemaVersion, forKey: .schemaVersion)
         try c.encode(searchSources, forKey: .searchSources)
