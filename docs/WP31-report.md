@@ -55,6 +55,7 @@ Transfer tests are in `Version2TransferTests`, the others in `Version2FormatTest
 | `Torrents.swift` (test support) | `ScriptedSeeder` answers for the hash it is asked for, can refuse others and answer hash requests |
 | `FormatTests.swift`, `CodingTests.swift` | Version 2 is accepted now; the new model fields |
 | `Harness.swift`, `TransferTests.swift` | Waits give up after 2 minutes instead of 30 s; T9 no longer counts blocks still on their way to the killed leecher |
+| `DiscoveryTests.swift` | `magnetGivesUpAfterTenMinutes` waits for the handshake before it moves the clock |
 | Models | See `docs/contract-changes.md` |
 
 ## Left for the integrator, outside this package's files

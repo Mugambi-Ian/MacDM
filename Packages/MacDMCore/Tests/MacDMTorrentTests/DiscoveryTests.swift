@@ -310,11 +310,13 @@ private func peerID(_ index: Int) -> String { "-XX0001-" + String(format: "%012d
         let silent = try await ScriptedMetadataPeer.start(infoHash: metadata.hash, peerID: peerID(1), size: metadata.info.count, .silent)
         let client = try TestClient(clock: clock, environment: noTracker)
         // Port 9 refuses: an address, but nobody there.
-        let log = EventLog(client.client.start(try await magnetJob(client, metadata.hex, peers: [hasPeer ? silent.port : 9]), resume: false))
+        let job = try await magnetJob(client, metadata.hex, peers: [hasPeer ? silent.port : 9])
+        let log = EventLog(client.client.start(job, resume: false))
         await eventually {
             await clock.advance(by: .milliseconds(250))
             try? await Task.sleep(for: .milliseconds(5))
-            return !hasPeer || silent.connectionCount == 1
+            // Not only accepted: the client must have seen the handshake before the clock moves on.
+            return await !hasPeer || client.client.session(job.id)?.known.values.contains(where: \.hasConnected) == true
         }
         await clock.advance(by: .seconds(590))
         #expect(!log.isOver)
