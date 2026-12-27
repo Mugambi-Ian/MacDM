@@ -616,4 +616,22 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         #expect(log.lastState?.seeding == .stopped(.damaged))
         await client.client.shutDown()
     }
+
+    /// The pause of a speed limit was counted from when its task began to sleep.
+    @Test func aPauseThatIsOverEndsAtOnce() async throws {
+        let clock = ManualClock()
+        let client = try TestClient(clock: clock) { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        let job = try await client.job(pair)
+        _ = client.client.start(job, resume: false)
+        let session = try #require(client.client.session(job.id))
+        let start = await session.now
+        await clock.advance(by: .seconds(5))
+        let isOver = Mutex(false)
+        await session.after(.seconds(1), since: start) { _ in isOver.withLock { $0 = true } }
+        // The clock stands still.
+        await eventually { isOver.withLock { $0 } }
+        async let end: Void = client.client.shutDown()
+        for _ in 0..<5 { await clock.advance(by: .seconds(1)) }
+        await end
+    }
 }

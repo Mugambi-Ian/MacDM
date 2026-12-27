@@ -205,10 +205,12 @@ actor TorrentSession: QueueActor {
 
     func emit(_ event: JobEvent) { output?.yield(event) }
 
-    /// Runs `body` on this session after a delay, unless the session is gone.
-    func after(_ delay: Duration, _ body: @escaping @Sendable (isolated TorrentSession) -> Void) {
+    /// Runs `body` on this session after a delay, unless the session is gone. `start`: read before the
+    /// delay was worked out, so that a pause is never longer than it should be, however busy this Mac is.
+    func after(_ delay: Duration, since start: Duration, _ body: @escaping @Sendable (isolated TorrentSession) -> Void) {
+        let end = start + delay
         Task { [weak self, time = services.time] in
-            guard (try? await time.sleep(delay)) != nil else { return }
+            guard (try? await time.sleepUntil(end)) != nil else { return }
             self?.post(body)
         }
     }

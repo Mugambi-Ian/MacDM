@@ -387,11 +387,12 @@ extension TorrentSession {
             for other in peers.values where other.id != id { requestMore(other) }
         }
 
+        let start = now
         let delay = payload > 0 ? SessionLimits.delay(limits.download, payload) : .zero
         guard delay > .zero else { return read(peer) }
         // Not reading fills the peer's window: that is what slows it down.
         peer.isThrottled = true
-        after(delay) { session in
+        after(delay, since: start) { session in
             guard let peer = session.peers[id] else { return }
             peer.isThrottled = false
             peer.lastBlock = session.now
@@ -701,10 +702,11 @@ extension TorrentSession {
                 do throws(StorageError) { result = .success(try storage.readForUpload(block)) } catch { result = .failure(error) }
                 self?.post { $0.uploadRead(id, block, result) }
             }
+            let start = now
             let delay = SessionLimits.delay(limits.upload, block.length)
             if delay > .zero {
                 peer.isUploadDelayed = true
-                after(delay) { [id = peer.id] session in
+                after(delay, since: start) { [id = peer.id] session in
                     guard let peer = session.peers[id] else { return }
                     peer.isUploadDelayed = false
                     session.upload(to: peer)

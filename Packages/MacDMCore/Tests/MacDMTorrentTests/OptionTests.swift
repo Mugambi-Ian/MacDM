@@ -145,10 +145,8 @@ private let nowhere = [["http://127.0.0.1:9/a"]]
         while passed < 10 {
             await clock.advance(by: .milliseconds(200))
             passed += 0.2
-            // A pause that began while the clock moved on ends one step late. It is made good with the next.
-            let due = passed - 0.2
             let reached = await eventually(within: .seconds(60)) {
-                zip(zip(await moved(), start), rates).allSatisfy { Double($0.0 - $0.1) >= due * $1 * 0.95 - 32_768 }
+                zip(zip(await moved(), start), rates).allSatisfy { Double($0.0 - $0.1) >= passed * $1 * 0.95 - 32_768 }
             }
             guard reached else { return }
         }
