@@ -115,6 +115,7 @@ struct Rig {
     static let folder = "/nowhere/downloads"
 
     let engine = FakeEngine()
+    let media = FakeMedia()
     let post = FakePost()
     let clock = ManualClock()
     let conditions: FakeConditions
@@ -134,7 +135,7 @@ struct Rig {
         let time = TestTime(clock: clock, start: date(start), zone: zone)
         self.time = time
         queue = QueueController(
-            engine: engine, media: FakeMedia(), post: post, jobs: MemoryJobStore(), resume: resume,
+            engine: engine, media: media, post: post, jobs: MemoryJobStore(), resume: resume,
             secrets: MemorySecretStore(), settings: settings, system: conditions, clock: clock,
             environment: QueueEnvironment(now: { time.now }, calendar: { time.calendar }, sleep: sleep))
         try await queue.start()

@@ -53,6 +53,8 @@ actor MediaRun {
     private var startedAt: Duration = .zero
     private var lastCheckpoint: Duration = .zero
     private var isDirty = false
+    /// At most one at a time, so that an older state never replaces a newer one.
+    private var saving: Task<Void, Never>?
     private var averageSpeed = 0.0
 
     private struct Worker {
@@ -111,6 +113,12 @@ actor MediaRun {
         await main?.value
     }
 
+    /// Records finished pieces now instead of within the next two seconds. The job goes on.
+    func recordProgress() async {
+        guard ending == nil else { return }
+        await checkpoint()
+    }
+
     private func isCancel(_ ending: Ending) -> Bool { if case .cancelled = ending { true } else { false } }
 
     // MARK: - Life cycle
@@ -137,7 +145,14 @@ actor MediaRun {
         await stopWorkers()
         let ending = self.ending ?? .paused
         if case .cancelled(let deletes) = ending {
-            if deletes { Self.deleteFiles(directory) } else { await checkpoint() }
+            if deletes {
+                while let saving { await saving.value }
+                // Nothing may be written into the folder again.
+                isDirty = false
+                Self.deleteFiles(directory)
+            } else {
+                await checkpoint()
+            }
         } else if case .finished = ending {} else {
             await checkpoint()
         }
@@ -230,6 +245,7 @@ actor MediaRun {
               recipe.tracks.map(\.id) == saved.tracks.map(\.id) else { return nil }
         let sizes = saved.tracks.map { track in track.pieces.map { doneSize($0, in: track) } }
         guard sizes.allSatisfy({ !$0.contains(nil) }),
+              zip(recipe.tracks, saved.tracks).allSatisfy({ $0.parts?.isValid(for: $1.pieces.count) ?? true }),
               recipe.tracks.allSatisfy({ !$0.isPlaylist || LocalPlaylist.problem($0.input, in: directory.url) == nil }) else { return nil }
         if recipe.container != .mkv || requested.container == .mkv { recipe.container = requested.container }
         selection = saved.selection
@@ -350,7 +366,7 @@ actor MediaRun {
             case .webVTT: input = "\(track.folder).vtt"
             }
             tracks.append(MergeRecipe.Track(id: track.id, kind: track.kind, input: input, isPlaylist: isPlaylist, codecs: track.codecs,
-                                            language: track.language, carriesAudio: track.carriesAudio))
+                                            language: track.language, carriesAudio: track.carriesAudio, parts: track.parts.isEmpty ? nil : track.parts))
         }
         if let container = plan.container, container != selection.container {
             events.yield(.warning(.media("This stream does not fit into \(selection.container.rawValue.uppercased()), so it is saved as \(container.rawValue.uppercased()).")))
@@ -573,10 +589,23 @@ actor MediaRun {
             if self.book?.isComplete == true { wake() }
             return .again
         case .failure(let failure):
+            if isAbsent(piece, failure), FileManager.default.createFile(atPath: file, contents: nil) {
+                self.book?.finish(reference, size: 0)
+                isDirty = true
+                if self.book?.isComplete == true { wake() }
+                return .again
+            }
             self.book?.giveBack(reference)
             guard ending == nil else { return .close }
             return settle(failure, reference, piece, id: id, now)
         }
+    }
+
+    /// Whether a last piece that was only calculated turns out not to exist. Some stores say 403 for
+    /// that; it counts once other addresses have worked.
+    private func isAbsent(_ piece: PiecePlan, _ failure: FetchFailure) -> Bool {
+        guard piece.isOptional, ending == nil, case .http(let status, _) = failure else { return false }
+        return status == 404 || (status == 403 && hasDeliveredSinceRefresh)
     }
 
     /// Decides what a failure means (spec/01 section 8).
@@ -688,6 +717,18 @@ actor MediaRun {
 
     /// The pieces it names were made durable before they got their names.
     private func checkpoint() async {
+        while let saving { await saving.value }
+        guard isDirty else { return }
+        let task = Task {
+            await self.saveState()
+            // Here and not by the caller: whoever waited must find it gone.
+            self.saving = nil
+        }
+        saving = task
+        await task.value
+    }
+
+    private func saveState() async {
         guard isDirty, let book else { return }
         isDirty = false
         let state = state(book)
@@ -736,9 +777,7 @@ actor MediaRun {
         let duration = recipe.duration
         let events = self.events
         let last = Mutex(ContinuousClock.now - .seconds(1))
-        let written = Mutex(0.0)
-        try await merger.merge(recipe, container: container, to: output) { time in
-            written.withLock { $0 = max($0, time) }
+        let seconds = try await merger.merge(recipe, container: container, to: output) { time in
             let now = ContinuousClock.now
             let isDue = last.withLock { last in
                 guard now - last >= .milliseconds(250) else { return false }
@@ -750,8 +789,7 @@ actor MediaRun {
         try await onDisk { try OutputFile.sync(output) }
         guard let bytes = WorkingDirectory.size(output), bytes > 0 else { throw Merger.Failure(isIncompatible: false, detail: "ffmpeg wrote nothing") }
         // ffmpeg passes over what it cannot read and still reports success.
-        let seconds = written.withLock { $0 }
-        if duration > 1, seconds < duration * 0.9 {
+        if duration > 1, let seconds, seconds < duration * 0.9 {
             events.yield(.warning(.media("The saved video is shorter than the stream: \(Int(seconds)) of \(Int(duration)) seconds.")))
         }
         // From here on the file is complete, even if a pause comes in between.
@@ -766,22 +804,46 @@ actor MediaRun {
     private func assemble(_ recipe: inout MergeRecipe) async throws {
         var unusable: Set<String> = []
         let directory = directory
+        try checkSpaceForAssembly(recipe)
         for track in recipe.tracks where !track.isPlaylist {
             try Task.checkCancellation()
             let folder = TrackPlan.folder(kind: track.kind, id: track.id)
             guard let files = book?.states().first(where: { $0.id == track.id && $0.kind == track.kind })?.pieces.map({ directory.file("\(folder)/\($0.file)") }) else { continue }
             let target = directory.file(track.input)
             if track.kind == .subtitle {
-                let isUsable = try await onDisk { try Assembly.joinSubtitles(files, into: target) }
+                let isUsable = try await onDisk { try Assembly.joinSubtitles(files, parts: track.parts ?? [], into: target) }
                 if !isUsable {
                     unusable.insert(track.id)
                     events.yield(.warning(.media("The subtitles “\(track.language ?? track.id)” could not be read and were left out.")))
                 }
             } else {
-                try await onDisk { try Assembly.concatenate(files, into: target) }
+                var rest = files[...]
+                for (index, part) in (track.parts ?? [MediaPart(pieces: files.count, start: 0)]).enumerated() {
+                    let target = track.parts == nil ? target : directory.file(track.input(part: index))
+                    try await concatenate(Array(rest.prefix(part.pieces)), into: target)
+                    rest = rest.dropFirst(part.pieces)
+                }
             }
         }
         recipe.tracks.removeAll { $0.kind == .subtitle && unusable.contains($0.id) }
+    }
+
+    /// In steps, so that a pause or cancel need not wait for gigabytes to be copied.
+    private func concatenate(_ files: [URL], into target: URL) async throws {
+        try await onDisk { try Assembly.concatenate([], into: target) }
+        for start in stride(from: 0, to: files.count, by: 16) {
+            try Task.checkCancellation()
+            try await onDisk { try Assembly.append(files[start..<min(files.count, start + 16)], to: target) }
+        }
+    }
+
+    /// Tracks that are appended piece by piece exist twice for a while, and in parts three times.
+    private func checkSpaceForAssembly(_ recipe: MergeRecipe) throws {
+        let ids = Set(recipe.tracks.filter { !$0.isPlaylist && $0.kind != .subtitle }.map { "\($0.kind.rawValue) \($0.id)" })
+        let bytes = book?.states().filter { ids.contains("\($0.kind.rawValue) \($0.id)") }.flatMap(\.pieces).reduce(0) { $0 + ($1.size ?? 0) } ?? 0
+        let needed = bytes * (recipe.partCount > 1 ? 2 : 1)
+        guard needed > 0, let free = session?.freeSpace(directory.url.deletingLastPathComponent().path(percentEncoded: false)), needed > free else { return }
+        throw PauseError(reason: .diskFull(needed: needed, available: free))
     }
 
     // MARK: - Progress
@@ -882,8 +944,13 @@ enum Assembly {
 
     static func concatenate(_ files: [URL], into target: URL) throws {
         guard FileManager.default.createFile(atPath: target.path(percentEncoded: false), contents: nil) else { throw POSIXError(.EIO) }
+        try append(files[...], to: target)
+    }
+
+    static func append(_ files: ArraySlice<URL>, to target: URL) throws {
         let output = try FileHandle(forWritingTo: target)
         defer { try? output.close() }
+        try output.seekToEnd()
         for file in files {
             let input = try FileHandle(forReadingFrom: file)
             defer { try? input.close() }
@@ -892,13 +959,14 @@ enum Assembly {
     }
 
     /// False when they are not WebVTT, or are absurdly long.
-    static func joinSubtitles(_ files: [URL], into target: URL) throws -> Bool {
+    static func joinSubtitles(_ files: [URL], parts: [MediaPart] = [], into target: URL) throws -> Bool {
         var joiner = WebVTTJoiner()
         var total = 0
-        for file in files {
+        let offsets = parts.flatMap { Array(repeating: Int(($0.start * 1000).rounded()), count: $0.pieces) }
+        for (index, file) in files.enumerated() {
             let data = try Data(contentsOf: file)
             total += data.count
-            guard total <= maximumSubtitleBytes, joiner.add(data) else { return false }
+            guard total <= maximumSubtitleBytes, joiner.add(data, offset: index < offsets.count ? offsets[index] : 0) else { return false }
         }
         guard !joiner.isEmpty else { return false }
         try Data(joiner.text.utf8).write(to: target)

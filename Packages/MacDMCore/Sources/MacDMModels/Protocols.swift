@@ -66,6 +66,12 @@ public protocol MediaDownloading: Sendable {
     func start(_ job: Job, selection: MediaSelection, resume: MediaResumeState?) -> AsyncStream<JobEvent>
     func pause(_ id: Job.ID) async
     func cancel(_ id: Job.ID, deleteWorkingFiles: Bool) async
+    /// Persists every running job without stopping it: used before sleep.
+    func checkpoint() async
+}
+
+extension MediaDownloading {
+    public func checkpoint() async {}
 }
 
 /// Implemented by `PostProcessor` (MacDMPost).

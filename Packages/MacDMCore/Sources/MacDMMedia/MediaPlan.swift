@@ -29,7 +29,7 @@ protocol ManifestFormat: Sendable {
 }
 
 enum ManifestFormats {
-    static let all: [any ManifestFormat.Type] = [HLSFormat.self]
+    static let all: [any ManifestFormat.Type] = [HLSFormat.self, DASHFormat.self]
 
     static func format(of document: ManifestDocument) throws(EngineError) -> any ManifestFormat.Type {
         guard let format = all.first(where: { $0.recognises(document) }) else { throw .manifestInvalid("not a stream playlist") }
@@ -47,6 +47,19 @@ struct ManifestDocument: Sendable {
 protocol ManifestLoading: Sendable {
     /// At most `MediaLimits.manifestBytes`. Throws `EngineError`.
     func load(_ url: URL) async throws -> ManifestDocument
+    /// What a byte range of a file reveals about all of it. nil when the server does not serve ranges.
+    /// Throws `EngineError`.
+    func facts(about url: URL) async throws -> FileFacts?
+}
+
+extension ManifestLoading {
+    func facts(about url: URL) async throws -> FileFacts? { nil }
+}
+
+struct FileFacts: Sendable, Equatable {
+    var size: Int64
+    /// What the server says to tell versions of the file apart.
+    var validator: String?
 }
 
 struct MediaPlan: Sendable {
@@ -76,6 +89,8 @@ struct TrackPlan: Sendable {
     var language: String?
     /// A video track that also carries the sound.
     var carriesAudio = false
+    /// The periods of a DASH stream, when there are several. Each has a beginning of its own.
+    var parts: [MediaPart] = []
 
     enum Assembly: Sendable, Equatable {
         /// ffmpeg reads the pieces through this local playlist, which names local files only.
@@ -98,6 +113,20 @@ struct TrackPlan: Sendable {
     }
 }
 
+/// Consecutive pieces of a track that belong to one period.
+struct MediaPart: Codable, Sendable, Equatable {
+    var pieces: Int
+    /// Seconds from the beginning of the stream.
+    var start: Double
+}
+
+extension [MediaPart] {
+    /// Whether they account for every piece, when read from a file.
+    func isValid(for pieces: Int) -> Bool {
+        !isEmpty && allSatisfy { (0...pieces).contains($0.pieces) && (0...MediaLimits.duration).contains($0.start) } && reduce(0) { $0 + $1.pieces } == pieces
+    }
+}
+
 struct PiecePlan: Sendable, Equatable {
     var url: URL
     /// nil: the whole address.
@@ -106,6 +135,8 @@ struct PiecePlan: Sendable, Equatable {
     var file: String
     /// Seconds; 0 for an initialisation segment.
     var duration: Double
+    /// A last piece of a moment's length that may not exist: 404 then means that the track is complete.
+    var isOptional = false
 }
 
 struct KeyPlan: Sendable, Equatable {

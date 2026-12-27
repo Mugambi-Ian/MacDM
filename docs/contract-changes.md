@@ -32,3 +32,8 @@ Mechanical edits in other modules:
 | MacDMTestSupport | `Process.waitByPolling(milliseconds:)` | `RangeServer.stop()` cannot hang. |
 | Package.swift | `MacDMTestSupport` is a library product | The app's unit tests use it. |
 | MacDMModels | `SettingsStoring.save(_:)` is replaced by `update(_:) async throws -> Settings` | Settings have several writers. A change is applied to what is stored, in one step, and the result comes back. It throws when the stored settings cannot be read. |
+
+## WP19: checkpoint of media jobs, granted in its brief
+
+- `MediaDownloading.checkpoint() async`, with a default that does nothing. The queue calls it before
+  sleep, beside `DownloadEngine.checkpointAll()`.

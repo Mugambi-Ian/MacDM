@@ -30,7 +30,7 @@ enum HLSFormat: ManifestFormat {
         return manifest
     }
 
-    private static func title(_ url: URL) -> String? {
+    static func title(_ url: URL) -> String? {
         // Playlists are usually called "master" or "index"; the folder says more.
         let folder = url.deletingLastPathComponent().lastPathComponent
         let name = folder.isEmpty || folder == "/" ? url.deletingPathExtension().lastPathComponent : folder

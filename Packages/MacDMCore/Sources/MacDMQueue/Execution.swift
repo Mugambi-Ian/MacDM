@@ -249,6 +249,7 @@ extension QueueController {
             engineDidPause(run, state)
         case .finished(let finished):
             run.finished = finished
+            applyContainer(of: finished, to: id)
             change(id) {
                 $0.receivedBytes = finished.bytes
                 $0.totalBytes = finished.bytes
@@ -323,6 +324,23 @@ extension QueueController {
             if let total = probe.total, total >= 0 { $0.totalBytes = total }
         }
         if name != job.name { assignArchiveSets(in: job.destinationDirectory) }
+    }
+
+    /// A stream may end up in another container than its name says, for example after the fallback
+    /// from MP4 to MKV. Only the part file's own extension tells.
+    private func applyContainer(of finished: FinishedDownload, to id: Job.ID) {
+        guard let job = jobs[id], job.kind == .hls || job.kind == .dash,
+              let container = MediaContainer(rawValue: (finished.partPath as NSString).pathExtension.lowercased()) else { return }
+        let name = job.name as NSString
+        let current = name.pathExtension.lowercased()
+        guard current != container.rawValue else { return }
+        // Anything else after a dot is part of the title.
+        let isExtension = ["mp4", "mkv", "m4v", "mov", "webm"].contains(current)
+        let fixed = FileName.sanitise("\(isExtension ? name.deletingPathExtension : job.name).\(container.rawValue)")
+        change(id) {
+            $0.name = fixed
+            if $0.autoCategory { $0.category = .classify(fileName: fixed) }
+        }
     }
 
     private func addWarning(_ text: String, to id: Job.ID) {

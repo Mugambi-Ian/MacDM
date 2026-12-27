@@ -7,27 +7,14 @@ import MacDMTestSupport
 import Synchronization
 import Testing
 
-/// One at a time: many encoders at once would slow down the timing tests of other modules.
-@Suite(.needsFFmpeg, .serialized) struct HLSAcceptanceTests {
+extension FFmpegTests {
+@Suite struct HLSAcceptanceTests {
     private let server: TestServer
     private let fixture: Fixture
 
     init() async throws {
         server = try await TestServer()
         fixture = Fixture(server: server)
-    }
-
-    private func check(_ outcome: Outcome, _ harness: Harness, kinds: [String] = ["video", "audio"], seconds: Double = Fixture.seconds,
-                       sourceLocation: SourceLocation = #_sourceLocation) async throws -> Probe {
-        let file = try #require(outcome.finished, "\(outcome.events.suffix(2))", sourceLocation: sourceLocation)
-        let probe = try await Probe(file.partPath)
-        #expect(probe.kinds.sorted() == kinds.sorted(), sourceLocation: sourceLocation)
-        #expect(abs(probe.duration - seconds) < 0.5, "\(probe.duration) s", sourceLocation: sourceLocation)
-        #expect(file.bytes == WorkingDirectory.size(file.partPath), sourceLocation: sourceLocation)
-        #expect(!harness.hasWork, sourceLocation: sourceLocation)
-        #expect(outcome.isMerging, sourceLocation: sourceLocation)
-        #expect(harness.outputs == [(file.partPath as NSString).lastPathComponent], sourceLocation: sourceLocation)
-        return probe
     }
 
     @Test func V1_transportStreamWithThreeVariants() async throws {
@@ -101,6 +88,7 @@ import Testing
         #expect(probe.streams.last?.codec_name == (container == .mp4 ? "mov_text" : "webvtt"))
         #expect(probe.streams.filter { $0.codec_type == "audio" }.compactMap { $0.tags?["language"] } == ["fra", "eng"])
         #expect(outcome.finished?.partPath.hasSuffix(".macdmpart.\(container.rawValue)") == true)
+        #expect(outcome.warnings.isEmpty, "\(outcome.warnings)")
         // The cue that is in both pieces is there once, and the times are the original ones.
         let path = try #require(outcome.finished?.partPath)
         let text = try await Tools.run(try #require(Tools.ffmpeg), ["-v", "error", "-nostdin", "-i", path, "-map", "0:s:0", "-f", "webvtt", "-"], in: harness.directory.url)
@@ -468,27 +456,6 @@ import Testing
         #expect(try server.requests().count == count)
     }
 
-    /// Stands in for ffmpeg: says who it is and then hangs.
-    private func hangingTool(_ directory: TemporaryDirectory) throws -> (tool: FixedTool, pid: URL) {
-        let script = directory.url.appending(path: "slow-tool")
-        let pid = directory.url.appending(path: "pid")
-        try Data("#!/bin/sh\necho $$ > '\(pid.path(percentEncoded: false))'\nexec sleep 60\n".utf8).write(to: script)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path(percentEncoded: false))
-        return (FixedTool(path: script.path(percentEncoded: false)), pid)
-    }
-
-    private func runUntilMerging(_ harness: Harness, pid: URL, then action: @escaping @Sendable () async -> Void) async throws -> (Outcome, pid_t) {
-        let outcome = await harness.run { event in
-            guard case .merging = event else { return }
-            Task {
-                while (try? String(contentsOf: pid, encoding: .utf8))?.hasSuffix("\n") != true { try? await Task.sleep(for: .milliseconds(5)) }
-                await action()
-            }
-        }
-        let number = try #require(pid_t(try String(contentsOf: pid, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
-        return (outcome, number)
-    }
-
     @Test func pauseAndCancelDuringTheMergeEndTheTool() async throws {
         try await fixture.ts("g")
         let folder = try TemporaryDirectory()
@@ -583,4 +550,5 @@ import Testing
         #expect(outcome.paused != nil)
         await harness.downloader.pause(UUID())
     }
+}
 }

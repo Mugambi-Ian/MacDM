@@ -43,6 +43,8 @@ public enum MediaDefaults {
         guard manifest.kind == .dash else { return options.first(where: \.isDefault) ?? options.first }
         let language = locale.language.languageCode?.identifier
         let matching = options.filter { $0.language.flatMap { Locale.Language(identifier: $0).languageCode?.identifier } == language && language != nil }
+        // The manifest has several adaptation sets for some languages; the right one is marked.
+        if let marked = (matching.isEmpty ? options.filter { $0.language == options.first?.language } : matching).first(where: \.isDefault) { return marked }
         let first = matching.isEmpty ? options.filter { $0.language == options.first?.language } : matching
         return first.reduce(nil as AudioOption?) { best, option in (option.bitrate ?? 0) > (best?.bitrate ?? -1) ? option : best }
     }
