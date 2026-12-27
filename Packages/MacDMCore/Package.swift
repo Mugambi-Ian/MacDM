@@ -19,6 +19,7 @@ let modules: [(name: String, dependencies: [Target.Dependency])] = [
     ("MacDMImport", throughEngine),
     ("MacDMCapture", throughEngine),
     ("MacDMTorrent", throughStore),
+    ("MacDMSearch", throughStore + ["MacDMFeeds"]),
     ("MacDMQueue", throughEngine + middle),
 ]
 
