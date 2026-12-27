@@ -1,0 +1,296 @@
+import Foundation
+import MacDMModels
+import Observation
+import SwiftUI
+
+/// The app's state, fed by the queue's event stream (spec/05 section 1).
+@Observable @MainActor
+final class AppModel {
+    // MARK: Jobs
+
+    private(set) var boxes: [Job.ID: RowBox] = [:]
+    /// Every job in queue order.
+    private(set) var order: [Job.ID] = []
+    private(set) var summary = QueueSummary()
+    /// Ids per sidebar item, in queue order. Recomputed when membership changes, never on a progress tick.
+    private(set) var membership: [SidebarItem: [Job.ID]] = [:]
+    private(set) var badges: [SidebarItem: Int] = [:]
+    /// The rows the table shows.
+    private(set) var visible: [RowBox] = []
+    /// The last 60 speed samples per running job, one a second.
+    private(set) var speedHistory: [Job.ID: [Double]] = [:]
+
+    // MARK: View state
+
+    var sidebar: SidebarItem = .all {
+        didSet {
+            guard sidebar != oldValue else { return }
+            defaults?.set(sidebar.rawValue, forKey: "sidebarSelection")
+            refreshVisible()
+        }
+    }
+    var sort = TableSort.queueOrder {
+        didSet {
+            guard sort != oldValue else { return }
+            defaults?.set(sort.rawValue, forKey: "tableSort")
+            refreshVisible()
+        }
+    }
+    /// Column order, widths, and visibility. One copy, shared by the table and the View menu.
+    var columns = TableColumnCustomization<RowBox>() {
+        didSet {
+            if let data = try? JSONEncoder().encode(columns) { defaults?.set(data, forKey: TableColumnID.storageKey) }
+        }
+    }
+    var searchText = "" {
+        didSet { if searchText != oldValue { refreshVisible() } }
+    }
+    var selection: Set<Job.ID> = [] {
+        didSet { if selection != oldValue { refreshSelectionItems() } }
+    }
+    private(set) var selectionItems: [ActionItem] = []
+    var isSearchPresented = false
+    var isTableFocused = false
+    var settings: Settings
+
+    // MARK: Presentation
+
+    var addRequest: AddRequest?
+    var detailsID: Job.ID?
+    var detailsAnchoredToRow = true
+    var quickLookURL: URL?
+    var quickLookURLs: [URL] = []
+    var removal: Removal?
+    var fileRemoval: Removal?
+    var prompt: Prompt?
+    var alertMessage: String?
+
+    @ObservationIgnored var visibleRowIDs: Set<Job.ID> = []
+    @ObservationIgnored weak var undoManager: UndoManager?
+
+    // MARK: Plumbing
+
+    @ObservationIgnored let services: AppServices
+    var queue: any QueueFacade { services.queue }
+    @ObservationIgnored let system: any SystemActing
+    @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored private let now: () -> ContinuousClock.Instant
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var rebuildScheduled = false
+    @ObservationIgnored private var changes = 0
+    @ObservationIgnored private var resortScheduled = false
+    @ObservationIgnored private var flushScheduled = false
+    @ObservationIgnored private var lastApplied: [Job.ID: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var lastSample: [Job.ID: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var pending: [Job.ID: JobProgress] = [:]
+
+    static let progressInterval = Duration.milliseconds(250)
+
+    /// `defaults: nil` keeps view state in memory, for tests.
+    init(services: AppServices = QueueFactory.make(), defaults: UserDefaults? = .standard,
+         system: any SystemActing = WorkspaceActions(),
+         now: @escaping () -> ContinuousClock.Instant = { ContinuousClock().now }) {
+        self.services = services
+        self.defaults = defaults
+        self.system = system
+        self.now = now
+        settings = services.initialSettings
+        sidebar = defaults?.string(forKey: "sidebarSelection").flatMap(SidebarItem.init(rawValue:)) ?? .all
+        sort = TableSort(rawValue: defaults?.string(forKey: "tableSort") ?? "")
+        if let data = defaults?.data(forKey: TableColumnID.storageKey),
+           let stored = try? JSONDecoder().decode(TableColumnCustomization<RowBox>.self, from: data) {
+            columns = stored
+        }
+    }
+
+    func start() async {
+        guard eventTask == nil else { return }
+        if let loaded = try? await services.settings.load() { settings = loaded }
+        let stream = await queue.events()
+        eventTask = Task { [weak self] in
+            for await event in stream {
+                guard let self else { return }
+                self.handle(event)
+            }
+        }
+        do {
+            try await queue.start()
+        } catch {
+            alertMessage = String(localized: "The download list could not be loaded. \(error.localizedDescription)")
+        }
+    }
+
+    func shutDown() async {
+        await queue.shutDown()
+    }
+
+    // MARK: Events
+
+    func handle(_ event: QueueEvent) {
+        switch event {
+        case .jobChanged(let job): apply(job)
+        case .jobRemoved(let id): drop(id)
+        case .progress(let progress): receive(progress)
+        case .activity(let id, let activity): boxes[id]?.row.activity = activity
+        case .summary(let new): if new != summary { summary = new }
+        }
+    }
+
+    private func apply(_ job: Job) {
+        guard let box = boxes[job.id] else {
+            boxes[job.id] = RowBox(JobRow(job: job))
+            setNeedsRebuild()
+            return
+        }
+        let old = box.row.job
+        box.row.job = job
+        if job.status != .running {
+            box.row.progress = nil
+            pending[job.id] = nil
+            lastApplied[job.id] = nil
+            speedHistory[job.id] = nil
+        }
+        if job.status != .waiting && job.status != .processing { box.row.activity = JobActivity() }
+        let membershipChanged = old.status != job.status || old.category != job.category
+            || old.priority != job.priority || old.queueIndex != job.queueIndex
+        // Anything the search or the sort reads.
+        let orderChanged = old.name != job.name || old.sources != job.sources || old.totalBytes != job.totalBytes
+        if membershipChanged || orderChanged { setNeedsRebuild() }
+        if selection.contains(job.id), ActionItem(old) != ActionItem(job) { refreshSelectionItems() }
+    }
+
+    private func drop(_ id: Job.ID) {
+        boxes[id] = nil
+        pending[id] = nil
+        lastApplied[id] = nil
+        lastSample[id] = nil
+        speedHistory[id] = nil
+        if detailsID == id { detailsID = nil }
+        setNeedsRebuild()
+    }
+
+    /// At most one update per job per 250 ms; the latest one waits its turn.
+    private func receive(_ progress: JobProgress) {
+        let id = progress.jobID
+        guard boxes[id] != nil else { return }
+        let instant = now()
+        if let last = lastApplied[id], instant - last < Self.progressInterval {
+            pending[id] = progress
+            scheduleFlush()
+        } else {
+            apply(progress, at: instant)
+        }
+    }
+
+    private func apply(_ progress: JobProgress, at instant: ContinuousClock.Instant) {
+        let id = progress.jobID
+        guard let box = boxes[id], box.row.job.status == .running else { return }
+        pending[id] = nil
+        lastApplied[id] = instant
+        box.row.progress = progress
+        if lastSample[id].map({ instant - $0 >= .seconds(1) }) ?? true {
+            lastSample[id] = instant
+            speedHistory[id] = Array(((speedHistory[id] ?? []) + [progress.bytesPerSecond]).suffix(60))
+        }
+        if sort.column?.isVolatile == true { scheduleResort() }
+    }
+
+    func flushPending() {
+        let instant = now()
+        for (id, progress) in pending where lastApplied[id].map({ instant - $0 >= Self.progressInterval }) ?? true {
+            apply(progress, at: instant)
+        }
+        if !pending.isEmpty { scheduleFlush() }
+    }
+
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.progressInterval)
+            self?.flushScheduled = false
+            self?.flushPending()
+        }
+    }
+
+    // MARK: Derived collections
+
+    /// Waits for a burst of changes to settle, so that loading a long list updates the table once,
+    /// but never longer than half a second.
+    private func setNeedsRebuild() {
+        changes += 1
+        guard !rebuildScheduled else { return }
+        rebuildScheduled = true
+        Task { [weak self] in
+            var seen = 0
+            for _ in 0..<16 {
+                guard let self, seen != self.changes else { break }
+                seen = self.changes
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            self?.rebuild()
+        }
+    }
+
+    private func scheduleResort() {
+        guard !resortScheduled else { return }
+        resortScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.resortScheduled = false
+            self?.refreshVisible()
+        }
+    }
+
+    /// Recomputes the cached collections now.
+    func rebuild() {
+        rebuildScheduled = false
+        let jobs = boxes.values.map(\.row.job).sorted(by: TableSort.startsBefore)
+        order = jobs.map(\.id)
+        var members: [SidebarItem: [Job.ID]] = [:]
+        var counts: [SidebarItem: Int] = [:]
+        for job in jobs {
+            for item in SidebarItem.library where item.contains(job) { members[item, default: []].append(job.id) }
+            members[.category(job.category), default: []].append(job.id)
+            if job.status != .completed { counts[.category(job.category), default: 0] += 1 }
+        }
+        for item in [SidebarItem.all, .active, .queued, .failed] { counts[item] = members[item]?.count ?? 0 }
+        membership = members
+        badges = counts
+        refreshVisible()
+        selection.formIntersection(boxes.keys)
+        refreshSelectionItems()
+    }
+
+    private func refreshVisible() {
+        var rows = (membership[sidebar] ?? []).compactMap { boxes[$0] }
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty { rows = rows.filter { JobSearch.matches($0.row.job, query) } }
+        if sort.column != nil { rows.sort { sort.areInOrder($0.row, $1.row) } }
+        if rows.map(\.id) != visible.map(\.id) { visible = rows }
+    }
+
+    private func refreshSelectionItems() {
+        let items = items(for: selection)
+        if items != selectionItems { selectionItems = items }
+    }
+
+    func items(for ids: Set<Job.ID>) -> [ActionItem] {
+        orderedIDs(ids).compactMap { boxes[$0].map { ActionItem($0.row.job) } }
+    }
+
+    /// The given ids in queue order.
+    func orderedIDs(_ ids: Set<Job.ID>) -> [Job.ID] {
+        ids.count == 1 ? Array(ids) : order.filter(ids.contains)
+    }
+
+    func jobs(_ ids: [Job.ID]) -> [Job] {
+        ids.compactMap { id in
+            boxes[id].map { box in
+                var job = box.row.job
+                job.receivedBytes = box.row.received
+                return job
+            }
+        }
+    }
+}

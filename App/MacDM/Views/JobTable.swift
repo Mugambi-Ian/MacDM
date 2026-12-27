@@ -1,0 +1,251 @@
+import MacDMModels
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Only tells the table which header is sorted; the model does the sorting.
+struct ColumnSort: SortComparator {
+    var column: SortColumn
+    var order: SortOrder = .forward
+
+    func compare(_ lhs: RowBox, _ rhs: RowBox) -> ComparisonResult {
+        MainActor.assumeIsolated { TableSort.compare(lhs.row, rhs.row, by: column) }
+    }
+}
+
+/// The columns as the View menu and the persisted customisation know them.
+enum TableColumnID {
+    static let storageKey = "tableColumns"
+
+    static func isDefaultVisible(_ column: SortColumn) -> Bool {
+        ![.connections, .category, .host, .priority].contains(column)
+    }
+
+    static func title(_ column: SortColumn) -> String {
+        switch column {
+        case .name: String(localized: "Name")
+        case .size: String(localized: "Size")
+        case .progress: String(localized: "Progress")
+        case .speed: String(localized: "Speed")
+        case .timeLeft: String(localized: "Time Left")
+        case .connections: String(localized: "Connections")
+        case .added: String(localized: "Added")
+        case .category: String(localized: "Category")
+        case .host: String(localized: "Host")
+        case .priority: String(localized: "Priority")
+        }
+    }
+}
+
+struct JobTable: View {
+    @Bindable var model: AppModel
+    @FocusState private var focused: Bool
+
+    private var sortOrder: Binding<[ColumnSort]> {
+        Binding {
+            model.sort.column.map { [ColumnSort(column: $0, order: model.sort.ascending ? .forward : .reverse)] } ?? []
+        } set: { new in
+            model.sort = new.first.map { TableSort(column: $0.column, ascending: $0.order == .forward) } ?? .queueOrder
+        }
+    }
+
+    var body: some View {
+        table
+            .controlSize(model.settings.compactRows ? .small : .regular)
+            .focused($focused)
+            .onChange(of: focused) { model.isTableFocused = focused }
+            .contextMenu(forSelectionType: Job.ID.self) { ids in
+                if ids.isEmpty {
+                    Button("New Download…") { model.showAddSheet() }
+                    Button("Add from Clipboard") { model.addFromClipboard() }
+                } else {
+                    DownloadMenuItems(model: model, ids: ids, items: model.items(for: ids), inMenuBar: false)
+                }
+            } primaryAction: { ids in
+                model.activate(ids)
+            }
+            .onKeyPress(.return) {
+                guard !model.selection.isEmpty else { return .ignored }
+                model.activate(model.selection)
+                return .handled
+            }
+            .onKeyPress(.space) {
+                guard !model.selection.isEmpty else { return .ignored }
+                model.preview(model.selection)
+                return .handled
+            }
+            .onDeleteCommand { if !model.selection.isEmpty { model.requestRemove(model.selection) } }
+            .onPasteCommand(of: [.url, .plainText]) { providers in
+                Task { model.receive(await LinkInput.urls(from: providers), origin: .manual) }
+            }
+            .onDrop(of: LinkInput.dropTypes, isTargeted: nil, perform: drop)
+            .overlay { emptyState }
+            .overlay(alignment: .topTrailing) {
+                // The popover's anchor when the row is off screen.
+                Color.clear.frame(width: 1, height: 1)
+                    .popover(isPresented: detailsBinding, arrowEdge: .bottom) { details }
+            }
+            .accessibilityLabel("Downloads")
+            .accessibilityIdentifier("jobTable")
+    }
+
+    private var table: some View {
+        Table(of: RowBox.self, selection: $model.selection, sortOrder: sortOrder, columnCustomization: $model.columns) {
+            TableColumn(TableColumnID.title(.name), sortUsing: ColumnSort(column: .name)) { box in
+                NameCell(box: box, model: model)
+            }
+            .width(min: 220, ideal: 300)
+            .customizationID(SortColumn.name.rawValue)
+            .disabledCustomizationBehavior(.visibility)
+
+            TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { box in
+                TextCell(box: box) { Format.size($0) }
+            }
+            .width(min: 70, ideal: 110)
+            .customizationID(SortColumn.size.rawValue)
+
+            TableColumn(TableColumnID.title(.progress), sortUsing: ColumnSort(column: .progress)) { box in
+                ProgressCell(box: box)
+            }
+            .width(min: 100, ideal: 170)
+            .customizationID(SortColumn.progress.rawValue)
+
+            TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { box in
+                TextCell(box: box) { Format.speed($0.speed) }
+            }
+            .width(min: 60, ideal: 90)
+            .customizationID(SortColumn.speed.rawValue)
+
+            TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { box in
+                TextCell(box: box) { Format.timeLeft($0.timeLeft) }
+            }
+            .width(min: 60, ideal: 90)
+            .customizationID(SortColumn.timeLeft.rawValue)
+
+            TableColumn(TableColumnID.title(.connections), sortUsing: ColumnSort(column: .connections)) { box in
+                TextCell(box: box, text: Self.connections)
+            }
+            .width(min: 50, ideal: 90)
+            .customizationID(SortColumn.connections.rawValue)
+            .defaultVisibility(.hidden)
+
+            TableColumn(TableColumnID.title(.added), sortUsing: ColumnSort(column: .added)) { box in
+                AddedCell(box: box)
+            }
+            .width(min: 80, ideal: 120)
+            .customizationID(SortColumn.added.rawValue)
+
+            TableColumn(TableColumnID.title(.category), sortUsing: ColumnSort(column: .category)) { box in
+                TextCell(box: box) { $0.job.category.title }
+            }
+            .width(min: 60, ideal: 90)
+            .customizationID(SortColumn.category.rawValue)
+            .defaultVisibility(.hidden)
+
+            TableColumn(TableColumnID.title(.host), sortUsing: ColumnSort(column: .host)) { box in
+                TextCell(box: box) { $0.job.host ?? Format.none }
+            }
+            .width(min: 80, ideal: 140)
+            .customizationID(SortColumn.host.rawValue)
+            .defaultVisibility(.hidden)
+
+            TableColumn(TableColumnID.title(.priority), sortUsing: ColumnSort(column: .priority)) { box in
+                TextCell(box: box) { Format.priority($0.job.priority) }
+            }
+            .width(min: 50, ideal: 70)
+            .customizationID(SortColumn.priority.rawValue)
+            .defaultVisibility(.hidden)
+        } rows: {
+            ForEach(model.visible) { box in
+                TableRow(box).itemProvider { Self.itemProvider(for: box.row.job) }
+            }
+            .onInsert(of: [.macdmJob]) { index, providers in
+                reorder(providers, at: index)
+            }
+        }
+    }
+
+    private static func connections(_ row: JobRow) -> String {
+        guard let active = row.connections else { return Format.none }
+        if let target = row.progress?.connectionsTarget, target > active {
+            return String(localized: "\(active) of \(target)")
+        }
+        return active.formatted()
+    }
+
+    // MARK: Drag and drop
+
+    /// Completed rows carry their file, so they can be dragged out; every row carries its id for reordering.
+    static func itemProvider(for job: Job) -> NSItemProvider {
+        let provider: NSItemProvider
+        if job.status == .completed, let path = job.finalPath, FileManager.default.fileExists(atPath: path) {
+            provider = NSItemProvider(object: URL(filePath: path) as NSURL)
+            provider.suggestedName = job.name
+        } else {
+            provider = NSItemProvider()
+        }
+        let id = Data(job.id.uuidString.utf8)
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.macdmJob.identifier, visibility: .ownProcess) { done in
+            done(id, nil)
+            return nil
+        }
+        return provider
+    }
+
+    private func reorder(_ providers: [NSItemProvider], at index: Int) {
+        guard model.sort.column == nil else { return }
+        Task {
+            var ids: [Job.ID] = []
+            for provider in providers {
+                if let id = await Self.jobID(provider) { ids.append(id) }
+            }
+            model.drop(ids, at: index)
+        }
+    }
+
+    private static func jobID(_ provider: NSItemProvider) async -> Job.ID? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.macdmJob.identifier) { data, _ in
+                continuation.resume(returning: data.flatMap { UUID(uuidString: String(decoding: $0, as: UTF8.self)) })
+            }
+        }
+    }
+
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        // A row of this table dropped back on it is not a new download.
+        guard !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.macdmJob.identifier) }) else {
+            return false
+        }
+        let immediately = NSEvent.modifierFlags.contains(.option)
+        Task {
+            let urls = await LinkInput.urls(from: providers)
+            model.receive(urls, origin: .dragDrop, immediately: immediately)
+        }
+        return true
+    }
+
+    // MARK: Empty and details
+
+    @ViewBuilder private var emptyState: some View {
+        if model.visible.isEmpty {
+            if !model.searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                ContentUnavailableView.search(text: model.searchText)
+            } else if model.sidebar == .failed {
+                ContentUnavailableView("Nothing Failed", systemImage: "checkmark.circle")
+            } else {
+                ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
+                                       description: Text("Paste a link, drag one here, or click +"))
+            }
+        }
+    }
+
+    private var detailsBinding: Binding<Bool> {
+        Binding(get: { model.detailsID != nil && !model.detailsAnchoredToRow },
+                set: { if !$0 && !model.detailsAnchoredToRow { model.detailsID = nil } })
+    }
+
+    @ViewBuilder private var details: some View {
+        if let id = model.detailsID, let box = model.boxes[id] {
+            DetailsView(model: model, box: box).id(id)
+        }
+    }
+}

@@ -1,0 +1,70 @@
+import MacDMModels
+import QuickLook
+import SwiftUI
+
+struct MainWindow: View {
+    @Bindable var model: AppModel
+    @Environment(\.undoManager) private var undoManager
+
+    var body: some View {
+        NavigationSplitView {
+            Sidebar(model: model)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
+        } detail: {
+            JobTable(model: model)
+                .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar(model: model) }
+        }
+        .frame(minWidth: 720, minHeight: 420)
+        .searchable(text: $model.searchText, isPresented: $model.isSearchPresented, placement: .toolbar,
+                    prompt: Text("Search"))
+        .toolbar(id: "main") { MainToolbar(model: model) }
+        .quickLookPreview($model.quickLookURL, in: model.quickLookURLs)
+        .onAppear { model.undoManager = undoManager }
+        .onChange(of: undoManager) { model.undoManager = undoManager }
+        .sheet(item: $model.addRequest) { request in AddSheet(model: model, request: request) }
+        .sheet(item: $model.prompt) { prompt in PromptSheet(model: model, prompt: prompt) }
+        .modifier(RemovalAlerts(model: model))
+        .alert("MacDM", isPresented: Binding(get: { model.alertMessage != nil },
+                                             set: { if !$0 { model.alertMessage = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(model.alertMessage ?? "")
+        }
+    }
+}
+
+private struct RemovalAlerts: ViewModifier {
+    @Bindable var model: AppModel
+    @State private var keepPartFiles = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert(RemovalWording.title(model.removal?.ids.count ?? 0),
+                   isPresented: Binding(get: { model.removal != nil }, set: { if !$0 { model.removal = nil } }),
+                   presenting: model.removal) { removal in
+                Button("Remove", role: .destructive) { model.confirmRemove(removal, keepPartFiles: keepPartFiles) }
+                Button("Cancel", role: .cancel) {}
+            } message: { removal in
+                if removal.affected.count == 1 {
+                    Text("The partial file will be deleted.")
+                } else {
+                    Text("Partial files will be deleted.")
+                }
+            }
+            .dialogSuppressionToggle("Keep partial files", isSuppressed: $keepPartFiles)
+            .onChange(of: model.removal) { keepPartFiles = false }
+            .background {
+                // A second alert needs its own view.
+                Color.clear.alert(
+                    RemovalWording.deleteTitle(model.fileRemoval?.affected ?? []),
+                    isPresented: Binding(get: { model.fileRemoval != nil }, set: { if !$0 { model.fileRemoval = nil } }),
+                    presenting: model.fileRemoval
+                ) { removal in
+                    Button("Move to Trash", role: .destructive) { Task { await model.confirmRemoveAndDelete(removal) } }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("You can get files back from the Trash.")
+                }
+            }
+    }
+}
