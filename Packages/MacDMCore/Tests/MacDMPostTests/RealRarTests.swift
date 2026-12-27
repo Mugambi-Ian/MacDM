@@ -122,7 +122,8 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
 
 // MARK: Archives that are in order
 
-@Suite(needsSevenZip) struct RealRarTests {
+/// One at a time: these start many unpackers, and other suites run beside them.
+@Suite(needsSevenZip, .serialized) struct RealRarTests {
     @Test func theFixturesAreAllThere() {
         #expect(Fixture.all.count == 107)
         #expect(RealRar.valid.count == 30)
