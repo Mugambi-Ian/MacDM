@@ -196,6 +196,14 @@ extension RecordingInserter {
         #expect(await harness.inserter.jobs.isEmpty)
     }
 
+    @Test func aFolderInPlaceOfTheFileIsNotTheDownload() async throws {
+        try FileManager.default.createDirectory(atPath: fixture.downloads + "/photos", withIntermediateDirectories: true)
+        try fixture.addChrome([.init(links: link("photos"), target: "photos")])
+        let harness = Harness(fixture)
+        #expect(try await harness.importAll().leftOut == [.unusable: 1])
+        #expect(await harness.inserter.jobs.isEmpty)
+    }
+
     // MARK: Repeats
 
     @Test func aSecondImportAddsNothing() async throws {

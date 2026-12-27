@@ -193,6 +193,8 @@ struct HistorySorter {
                 kind = .finished
                 // The owner may have changed the file since.
                 size = present
+            } else if target.isTaken {
+                return .leftOut(.unusable)
             } else {
                 kind = .missingFile
                 size = row.total ?? (row.received > 0 ? row.received : nil)
@@ -301,6 +303,12 @@ struct HistorySorter {
         var fileSize: Int64? {
             var info = stat()
             return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? info.st_size : nil
+        }
+
+        /// Something is there, whatever it is.
+        var isTaken: Bool {
+            var info = stat()
+            return lstat(path, &info) == 0
         }
     }
 }
