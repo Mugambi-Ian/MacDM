@@ -75,6 +75,20 @@ struct WelcomeTests {
         #expect(fixture.model.openWelcome(control: control) == nil)
     }
 
+    @Test func theWelcomeWindowWaitsForAnOpenSheet() async throws {
+        offerHyperDM()
+        let welcome = try open()
+        await goToImport(welcome)
+        // From the menu, while the welcome window is open.
+        fixture.model.showBrowserImport()
+        #expect(fixture.model.browserImport != nil)
+        await welcome.startImport()
+        #expect(hyperDM[\.committed].isEmpty && browsers[\.imported].isEmpty && !welcome.didImport)
+        fixture.model.browserImport = nil
+        await welcome.startImport()
+        #expect(hyperDM[\.committed].count == 1 && browsers[\.imported].count == 1)
+    }
+
     // MARK: Steps
 
     @Test func passingOverEverythingChangesNothing() async throws {

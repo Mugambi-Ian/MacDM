@@ -123,7 +123,7 @@ struct WelcomeView: View {
             }
             switch welcome.action {
             case .next: Button("Continue") { welcome.next() }.keyboardShortcut(.defaultAction)
-            case .startImport: Button("Import") { Task { await welcome.startImport() } }.keyboardShortcut(.defaultAction)
+            case .startImport: Button("Import") { Task { await welcome.startImport() } }.keyboardShortcut(.defaultAction).disabled(welcome.isBlocked)
             case .stop: Button("Stop", role: .cancel) { welcome.browsers.cancel() }.keyboardShortcut(.cancelAction)
             case .wait: Button("Continue") {}.disabled(true)
             case .finish: Button("Done") { close() }.keyboardShortcut(.defaultAction)

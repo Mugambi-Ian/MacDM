@@ -55,6 +55,8 @@ final class WelcomeModel {
     }
 
     var isImporting: Bool { hyperDM?.phase == .committing || browsers.phase == .importing }
+    /// An import sheet is open in the main window. Both at once could add the same download.
+    var isBlocked: Bool { app.importSession != nil || app.browserImport != nil }
     private var wantsHyperDM: Bool { importsHyperDM && hyperDM?.canImport == true }
     var canImport: Bool { wantsHyperDM || browsers.canImport }
 
@@ -86,10 +88,10 @@ final class WelcomeModel {
 
     /// HyperDM first: its list says more about a download that both have.
     func startImport() async {
-        guard action == .startImport else { return }
+        guard action == .startImport, !isBlocked else { return }
         didImport = true
         if wantsHyperDM { await hyperDM?.commit() }
-        guard !isClosed, browsers.canImport else { return }
+        guard !isClosed, !isBlocked, browsers.canImport else { return }
         await browsers.startImport()
     }
 
