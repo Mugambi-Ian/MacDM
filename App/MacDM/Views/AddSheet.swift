@@ -1,4 +1,5 @@
 import MacDMModels
+import MacDMPost
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -7,11 +8,15 @@ struct AddSheet: View {
     @State private var form: AddForm
     @State private var links: AttributedString
     @State private var linkSelection = AttributedTextSelection()
-    @State private var choosingFolder = false
+    @State private var choosing: Choice?
+    @State private var freeSpace: Int64?
     @State private var showAdvanced = false
+    @State private var showFiles = true
     @State private var submitting = false
     @AppStorage(RecentFolders.key) private var recentFolders = ""
     @Environment(\.dismiss) private var dismiss
+
+    private enum Choice { case folder, torrent }
 
     init(model: AppModel, request: AddRequest) {
         self.model = model
@@ -24,6 +29,7 @@ struct AddSheet: View {
         VStack(spacing: 0) {
             Form {
                 linkSection
+                if form.torrentURL != nil { torrentSection }
                 destinationSection
                 advancedSection
             }
@@ -32,7 +38,7 @@ struct AddSheet: View {
             buttons
                 .padding(16)
         }
-        .frame(width: 540, height: showAdvanced ? 640 : 520)
+        .frame(width: 540, height: showAdvanced || form.torrentURL != nil ? 680 : 520)
         .onChange(of: String(links.characters)) { _, text in
             form.linkText = text
             form.duplicates = []
@@ -41,8 +47,18 @@ struct AddSheet: View {
         }
         .onAppear(perform: underlineInvalidLines)
         .task(id: form.probeTarget) { await form.runProbe(model.queue) }
-        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { choose(url.path(percentEncoded: false)) }
+        .task(id: form.torrentLook) { await form.runTorrent(model.queue, existing: model.torrentJob) }
+        .task(id: form.directory) { freeSpace = StatusBar.freeSpace(form.directory) }
+        .onDisappear { form.torrent.close(model.queue) }
+        .fileImporter(isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+                      allowedContentTypes: choosing == .torrent ? [.torrent] : [.folder]) { [choosing] result in
+            guard case .success(let url) = result else { return }
+            if choosing == .torrent {
+                let lines = form.linkText.isEmpty ? url.absoluteString : form.linkText + "\n" + url.absoluteString
+                links = AttributedString(lines)
+            } else {
+                choose(url.path(percentEncoded: false))
+            }
         }
     }
 
@@ -55,8 +71,10 @@ struct AddSheet: View {
                 .frame(height: 72)
                 .accessibilityLabel("Links, one per line")
                 .accessibilityIdentifier("add.links")
+            Button("Choose Torrent File…") { choosing = .torrent }
+                .controlSize(.small)
             if !form.invalidLines.isEmpty {
-                Text("Not web links: \(form.invalidLines.prefix(3).joined(separator: ", "))")
+                Text("Not web or magnet links: \(form.invalidLines.prefix(3).joined(separator: ", "))")
                     .font(.caption)
                     .foregroundStyle(.red)
                     .lineLimit(2)
@@ -128,6 +146,58 @@ struct AddSheet: View {
         }
     }
 
+    private var torrentSection: some View {
+        Section("Torrent") {
+            let torrent = form.torrent
+            if let name = torrent.name {
+                LabeledContent("Name") { Text(name).lineLimit(2).textSelection(.enabled) }
+            }
+            if let total = torrent.totalBytes {
+                LabeledContent("Total size") { Text(Format.bytes(total)).monospacedDigit() }
+            }
+            switch torrent.status {
+            case .idle, .ready: EmptyView()
+            case .reading: busy("Reading the torrent…")
+            case .nameOnly:
+                HStack {
+                    Text("This link came from another app or a web page. Nobody has been asked about it. MacDM can ask peers and trackers for its files now, or when it starts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Get Information") { form.mayCheck = true }
+                        .accessibilityIdentifier("add.getInformation")
+                }
+            case .gettingInformation:
+                busy("Getting torrent information… You can add it without waiting.")
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+            }
+            if torrent.existing != nil {
+                Text("This torrent is already in your list. You can add its trackers to the one you have.")
+                    .font(.caption)
+            } else if !torrent.files.files.isEmpty {
+                DisclosureGroup("Files", isExpanded: $showFiles) {
+                    TorrentFileList(files: torrent.files).frame(height: 170)
+                }
+                TorrentSelectionSummary(files: torrent.files)
+                if let freeSpace, torrent.files.selectedBytes > freeSpace {
+                    Label("Only \(Format.bytes(freeSpace)) are free on that disk.", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .onChange(of: form.torrent.files.files.count, initial: true) { _, count in showFiles = count > 1 }
+    }
+
+    private func busy(_ text: LocalizedStringKey) -> some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text(text)
+        }
+        .font(.caption)
+    }
+
     private var destinationSection: some View {
         Section {
             LabeledContent("Save to") {
@@ -140,7 +210,7 @@ struct AddSheet: View {
                     }
                     .fixedSize()
                     .disabled(recentFolders.isEmpty)
-                    Button("Choose…") { choosingFolder = true }
+                    Button("Choose…") { choosing = .folder }
                 }
             }
             if form.isSingle {
@@ -150,8 +220,10 @@ struct AddSheet: View {
                 Text("Automatic").tag(Category?.none)
                 ForEach(Category.allCases, id: \.self) { Text($0.title).tag(Category?.some($0)) }
             }
-            Picker("Connections", selection: $form.connections) {
-                ForEach(ConnectionChoice.all, id: \.self) { Text($0.title).tag($0) }
+            if form.torrentURL == nil {
+                Picker("Connections", selection: $form.connections) {
+                    ForEach(ConnectionChoice.all, id: \.self) { Text($0.title).tag($0) }
+                }
             }
             Toggle("Start immediately", isOn: $form.startImmediately)
                 .toggleStyle(.checkbox)
@@ -159,40 +231,19 @@ struct AddSheet: View {
     }
 
     private var namePrompt: Text {
-        if case .result(let result) = form.probe { Text(verbatim: result.fileName) } else { Text("From the server") }
+        if case .result(let result) = form.probe { return Text(verbatim: result.fileName) }
+        if form.torrentURL != nil { return form.torrent.name.map { Text(verbatim: $0) } ?? Text("From the torrent") }
+        return Text("From the server")
     }
 
     private var advancedSection: some View {
         Section {
             DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
-                TextField("Referer", text: $form.referer)
-                TextField("User-Agent", text: $form.userAgent)
-                LabeledContent("Headers") {
-                    VStack(alignment: .trailing) {
-                        ForEach($form.headers) { $header in
-                            HStack {
-                                TextField("Header name", text: $header.name, prompt: Text("Name"))
-                                TextField("Header value", text: $header.value, prompt: Text("Value"))
-                                Button("Remove Header", systemImage: "minus.circle") {
-                                    form.headers.removeAll { $0.id == header.id }
-                                }
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.borderless)
-                            }
-                            .labelsHidden()
-                        }
-                        Button("Add Header") { form.headers.append(AddForm.Header()) }
-                    }
-                }
-                SecureField("Cookie", text: $form.cookie)
-                TextField("User name", text: $form.user)
-                SecureField("Password", text: $form.password)
-                SecureField("Authorization header", text: $form.authorizationHeader, prompt: Text("Raw header instead"))
-                if form.isSingle, Features.verifiesChecksums {
-                    TextField("SHA-256", text: $form.sha256)
-                    if !form.isHashValid {
-                        Text("A SHA-256 has 64 hexadecimal characters.").font(.caption).foregroundStyle(.red)
-                    }
+                if form.torrentURL == nil {
+                    connectionFields
+                } else {
+                    SeedingPicker(title: "Seeding", choice: Binding(
+                        get: { form.torrent.seeding }, set: { form.torrent.seeding = $0 }))
                 }
                 LabeledContent("Speed limit") {
                     HStack {
@@ -211,6 +262,38 @@ struct AddSheet: View {
         }
     }
 
+    @ViewBuilder private var connectionFields: some View {
+        TextField("Referer", text: $form.referer)
+        TextField("User-Agent", text: $form.userAgent)
+        LabeledContent("Headers") {
+            VStack(alignment: .trailing) {
+                ForEach($form.headers) { $header in
+                    HStack {
+                        TextField("Header name", text: $header.name, prompt: Text("Name"))
+                        TextField("Header value", text: $header.value, prompt: Text("Value"))
+                        Button("Remove Header", systemImage: "minus.circle") {
+                            form.headers.removeAll { $0.id == header.id }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                    }
+                    .labelsHidden()
+                }
+                Button("Add Header") { form.headers.append(AddForm.Header()) }
+            }
+        }
+        SecureField("Cookie", text: $form.cookie)
+        TextField("User name", text: $form.user)
+        SecureField("Password", text: $form.password)
+        SecureField("Authorization header", text: $form.authorizationHeader, prompt: Text("Raw header instead"))
+        if form.isSingle, Checksum.isActive(model.settings) {
+            TextField("SHA-256", text: $form.sha256)
+            if !form.isHashValid {
+                Text("A SHA-256 has 64 hexadecimal characters.").font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
     private var buttons: some View {
         HStack {
             if let first = form.duplicates.first {
@@ -224,8 +307,10 @@ struct AddSheet: View {
                     dismiss()
                 }
                 .accessibilityHint(Text(first.draft.url.host() ?? ""))
-                Button("Download Again") {
-                    submit { await form.downloadAgain(model.queue) }
+                if form.torrentURL == nil {
+                    Button("Download Again") {
+                        submit { await form.downloadAgain(model.queue) }
+                    }
                 }
             } else if let rejection = form.rejection {
                 Text(rejection).foregroundStyle(.red).lineLimit(2)
@@ -233,7 +318,7 @@ struct AddSheet: View {
             Spacer()
             Button("Cancel", role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
-            Button("Add") {
+            Button(form.torrent.existing == nil ? "Add" : "Add Its Trackers") {
                 let drafts = form.drafts()
                 submit { await form.submit(drafts, to: model.queue) }
             }

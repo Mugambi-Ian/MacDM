@@ -2,6 +2,7 @@ import Foundation
 import MacDMModels
 import MacDMQueue
 import MacDMStore
+import MacDMTorrent
 import os
 
 /// Something the owner has to know about what was found at launch.
@@ -45,6 +46,8 @@ actor LiveQueue: QueueFacade {
             notices.append(.settingsReset(file: file))
             stack.snapshot.value = try await stack.settings.load()
         }
+        // It was made before the settings were read.
+        await stack.torrents.settingsDidChange()
         try await controller.start()
 
         let notice = await stack.jobs.notice()
@@ -57,6 +60,9 @@ actor LiveQueue: QueueFacade {
             } catch {
                 Self.log.error("Old resume files were not deleted: \(error, privacy: .private)")
             }
+            let torrents = await controller.allJobs().filter { $0.kind == .torrent }
+            stack.torrentFiles.deleteOrphans(keeping: Set(torrents.compactMap(\.torrent?.infoHash)),
+                                             fetching: torrents.contains { $0.torrent == nil })
         case .startedEmpty, .readOnlyNewerSchema:
             // The list is not the real one, so the sidecars may still be wanted.
             break
@@ -114,5 +120,20 @@ actor LiveQueue: QueueFacade {
     nonisolated func pauseAll() async { await controller.pauseAll() }
     nonisolated func resumeAll() async { await controller.resumeAll() }
     nonisolated func withdraw(_ id: Job.ID) async -> Bool { await controller.withdraw(id) }
+    nonisolated func inspectTorrent(_ draft: JobDraft) async throws -> TorrentPreview { try await controller.inspectTorrent(draft) }
+    nonisolated func fetchMetadata(_ preview: TorrentPreview) async throws -> TorrentPreview {
+        try await controller.fetchMetadata(preview)
+    }
+    nonisolated func forgetPreview(_ infoHash: String) async { await controller.forgetPreview(infoHash) }
+    nonisolated func setSeeding(_ ids: [Job.ID], active: Bool) async { await controller.setSeeding(ids, active: active) }
+    nonisolated func recheck(_ ids: [Job.ID]) async { await controller.recheck(ids) }
+    nonisolated func reannounce(_ ids: [Job.ID]) async { await controller.reannounce(ids) }
+    nonisolated func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { await controller.torrentSnapshot(id) }
+    nonisolated func portForwarding() async -> PortForwardingStatus? { stack.torrents.portForwardingStatus }
+    nonisolated func keepAnyway(_ id: Job.ID) async { await controller.keepAnyway(id) }
+    nonisolated func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> {
+        guard let job = await controller.allJobs().first(where: { $0.id == id }) else { return AsyncStream { $0.finish() } }
+        return stack.post.extract(job)
+    }
     nonisolated func probe(_ request: JobRequest) async throws -> ProbeResult { try await stack.engine.probe(request) }
 }

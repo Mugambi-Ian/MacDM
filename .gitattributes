@@ -1,1 +1,4 @@
 docs/contract-changes.md merge=union
+Packages/MacDMCore/Tests/Fixtures/rar/* binary
+Packages/MacDMCore/Tests/Fixtures/rar/README.md text
+Packages/MacDMCore/Tests/Fixtures/rar/COPYING.libarchive text

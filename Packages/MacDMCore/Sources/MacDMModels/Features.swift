@@ -5,9 +5,6 @@ import Foundation
 public enum Features {
     /// HLS and DASH. To turn it on, also give `CoreStack` the real `MediaDownloader`.
     public static let streamingVideo = false
-    /// Whether finished downloads are compared with a given SHA-256. The post-processor's checksum
-    /// stage does nothing yet, so the fields for one are not shown: set this when it works.
-    public static let verifiesChecksums = false
 }
 
 extension JobKind {

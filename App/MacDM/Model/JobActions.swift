@@ -12,6 +12,13 @@ struct ActionItem: Equatable, Sendable {
     var finalPath: String?
     var speedLimit: Int64?
     var connectionPolicy: ConnectionPolicy
+    var seeding: Seeding?
+    /// The file names of a magnet link have arrived.
+    var hasTorrentFiles: Bool
+    var isArchive: Bool
+    var isChecksumMismatch: Bool
+
+    enum Seeding: Equatable, Sendable { case on, off }
 
     init(_ job: Job) {
         id = job.id
@@ -23,7 +30,19 @@ struct ActionItem: Equatable, Sendable {
         finalPath = job.status == .completed ? job.finalPath : nil
         speedLimit = job.speedLimit
         connectionPolicy = job.connectionPolicy
+        hasTorrentFiles = job.torrent?.metadataComplete ?? false
+        seeding = job.torrent.map { torrent in
+            job.status == .completed ? (job.isSeeding ? .on : .off) : torrent.seedPolicy == .stopWhenComplete ? .off : .on
+        }
+        let path = job.status == .completed ? job.finalPath : nil
+        isArchive = job.kind == .http && path.map { Category.classify(fileName: ($0 as NSString).lastPathComponent) == .archives } == true
+        isChecksumMismatch = job.isChecksumMismatch
     }
+}
+
+extension Job {
+    /// The part file is kept, and "Keep Anyway" can finish it.
+    var isChecksumMismatch: Bool { status == .failed && lastError?.code == "checksumMismatch" }
 }
 
 /// The commands of the Download menu and the context menu, which are built from the same view.
@@ -34,7 +53,8 @@ enum JobAction: CaseIterable, Sendable {
     case updateLink, addMirror, speedLimit, connections
     case priority, moveTop, moveBottom
     case category
-    case verify, extract
+    case verify, extract, keepAnyway
+    case startSeeding, stopSeeding, copyMagnet, copyInfoHash, chooseFiles, recheck, reannounce
     case downloadAgain, remove, removeAndDelete
 
     func isEnabled(for items: [ActionItem]) -> Bool {
@@ -50,10 +70,20 @@ enum JobAction: CaseIterable, Sendable {
         case .startNow: return any([.queued, .waiting, .paused, .failed])
         case .retry: return any([.failed])
         case .getInfo: return single != nil
+        case .updateLink where single?.kind == .torrent: return false
         case .updateLink: return single.map { unfinished.contains($0.status) } ?? false
         case .addMirror: return single.map { unfinished.contains($0.status) && $0.kind == .http } ?? false
-        case .speedLimit, .connections: return any(unfinished)
-        case .verify, .extract: return false  // M3
+        case .speedLimit: return any(unfinished)
+        case .connections: return items.contains { unfinished.contains($0.status) && $0.kind != .torrent }
+        case .verify: return single?.finalPath != nil && single?.kind == .http
+        case .extract: return items.contains(where: \.isArchive)
+        case .keepAnyway: return items.contains(where: \.isChecksumMismatch)
+        case .startSeeding: return items.contains { $0.seeding == .off && ($0.status != .completed || $0.finalPath != nil) }
+        case .stopSeeding: return items.contains { $0.seeding == .on }
+        case .copyMagnet, .copyInfoHash: return items.contains { $0.seeding != nil }
+        case .chooseFiles: return single.map { $0.hasTorrentFiles && $0.status != .completed && $0.status != .processing } ?? false
+        case .recheck: return items.contains { $0.hasTorrentFiles }
+        case .reannounce: return items.contains { $0.seeding != nil && ($0.status == .running || $0.status == .completed && $0.seeding == .on) }
         case .downloadAgain: return any([.completed, .failed])
         }
     }

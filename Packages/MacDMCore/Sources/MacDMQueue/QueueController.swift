@@ -11,6 +11,9 @@ public actor QueueController: DraftAccepting, JobInserting {
     let engine: any Downloading
     let media: any MediaDownloading
     let post: any PostProcessing
+    /// nil: torrents are refused.
+    let torrents: (any TorrentDownloading)?
+    let torrentFiles: (any TorrentFileStoring)?
     let jobStore: any JobStoring
     let resumeStore: any ResumeStoring
     let secretStore: any SecretStoring
@@ -53,6 +56,18 @@ public actor QueueController: DraftAccepting, JobInserting {
     var retries: [Job.ID: Task<Void, Never>] = [:]
     var automaticallyRetried: Set<Job.ID> = []
 
+    /// Completed torrents that are seeding now.
+    var seeds: [Job.ID: Seed] = [:]
+    /// Seeding that ended by itself: not tried again until something changes.
+    var seedHolds: Set<Job.ID> = []
+    /// Magnet links that the Add sheet is asking about, by info-hash.
+    var previews: [String: Preview] = [:]
+    /// Metainfo of torrents taken off the list, for undo.
+    var removedMetainfo: [(hash: String, data: Data)] = []
+    /// The part of the global limit that torrents have.
+    var pushedTorrentShare: Int64?
+    var torrentChain: Task<Void, Never>?
+
     var subscribers: [UUID: AsyncStream<QueueEvent>.Continuation] = [:]
     var summaryCooldown: Task<Void, Never>?
     var summaryIsStale = false
@@ -67,16 +82,20 @@ public actor QueueController: DraftAccepting, JobInserting {
                 jobs: any JobStoring, resume: any ResumeStoring, secrets: any SecretStoring,
                 settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>,
                 now: @escaping @Sendable () -> Date = { Date.now },
-                calendar: @escaping @Sendable () -> Calendar = { Calendar.current }) {
+                calendar: @escaping @Sendable () -> Calendar = { Calendar.current },
+                torrents: (any TorrentDownloading)? = nil, torrentFiles: (any TorrentFileStoring)? = nil) {
         self.init(engine: engine, media: media, post: post, jobs: jobs, resume: resume, secrets: secrets,
                   settings: settings, system: system, clock: clock,
-                  environment: QueueEnvironment(now: now, calendar: calendar))
+                  environment: QueueEnvironment(now: now, calendar: calendar), torrents: torrents, torrentFiles: torrentFiles)
     }
 
     init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
          jobs: any JobStoring, resume: any ResumeStoring, secrets: any SecretStoring,
          settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>,
-         environment: QueueEnvironment) {
+         environment: QueueEnvironment, torrents: (any TorrentDownloading)? = nil,
+         torrentFiles: (any TorrentFileStoring)? = nil) {
+        self.torrents = torrents
+        self.torrentFiles = torrentFiles
         self.environment = environment
         self.engine = engine
         self.media = media
@@ -129,6 +148,7 @@ public actor QueueController: DraftAccepting, JobInserting {
                 job.status = .failed
                 job.lastError = .streamingUnavailable
             }
+            if saved == .processing { finishInterruptedTorrent(&job) }
             jobs[job.id] = job
             if job.status != saved { persist(job) }
         }
@@ -161,7 +181,10 @@ public actor QueueController: DraftAccepting, JobInserting {
             if jobs[id]?.status == .running { setStatus(id, .queued) }
             stopRun(run, .quit)
         }
+        for id in Array(seeds.keys) { stopSeed(id) }
         for task in Array(teardowns.values) { await task.value }
+        await torrentChain?.value
+        await torrents?.shutDown()
         await settle()
         try? await jobStore.flush()
         updatePower()
@@ -181,7 +204,13 @@ public actor QueueController: DraftAccepting, JobInserting {
     }
 
     public func submit(_ drafts: [JobDraft]) async -> [AddOutcome] {
-        let outcomes = drafts.map { accept($0) }
+        var outcomes: [AddOutcome] = []
+        for draft in drafts {
+            switch await resolveTorrent(draft) {
+            case .success(let draft): outcomes.append(accept(draft))
+            case .failure(let refusal): outcomes.append(.rejected(refusal.error))
+            }
+        }
         reschedule()
         await settle()
         return outcomes
@@ -200,6 +229,7 @@ public actor QueueController: DraftAccepting, JobInserting {
             usedIndexes.insert(job.queueIndex)
             nextIndex = max(nextIndex, job.queueIndex + 1)
             jobs[job.id] = job
+            restoreMetainfo(of: job)
             added.append(job)
         }
         for job in added {
@@ -289,6 +319,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     /// Takes a job off the list. Its sidecar and secrets go with it.
     @discardableResult
     func drop(_ job: Job, deletePartFile: Bool) -> Task<Void, Never> {
+        if !deletePartFile { rememberMetainfo(of: job) }
         forget(job.id)
         automaticallyRetried.remove(job.id)
         activities[job.id] = nil
@@ -320,6 +351,12 @@ public actor QueueController: DraftAccepting, JobInserting {
                 $0.lastError = nil
                 $0.warnings = []
                 $0.verification = .none
+                if $0.torrent != nil {
+                    $0.torrent?.seeding = .notStarted
+                    $0.torrent?.uploadedBytes = 0
+                    $0.torrent?.downloadedBytes = 0
+                    if $0.torrent?.metadataComplete == true { $0.totalBytes = $0.torrent?.wantedBytes }
+                }
             }
             if job.status != .queued { setStatus(id, .queued) }
         }
@@ -403,6 +440,8 @@ public actor QueueController: DraftAccepting, JobInserting {
     public func settingsDidChange() async {
         guard let loaded = try? await settingsStore.load(), !isShutDown else { return }
         settings = loaded
+        seedHolds = []
+        tellTorrents { await $0.settingsDidChange() }
         refreshSchedule()
         await settle()
     }

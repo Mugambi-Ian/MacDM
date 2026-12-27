@@ -1,4 +1,5 @@
 import MacDMModels
+import MacDMPost
 import SwiftUI
 
 /// The popover for one download (spec/05 section 8).
@@ -29,19 +30,23 @@ struct DetailsView: View {
                 if row.isRunning, let samples = model.speedHistory[job.id] {
                     SpeedChart(samples: samples)
                 }
-                if row.isRunning, row.progress?.resumable == false {
+                if row.isRunning, row.progress?.resumable == false, job.kind != .torrent {
                     Label("This server does not support resume. Pausing will restart the download.",
                           systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 }
                 Divider()
-                sources
+                if job.kind == .torrent, job.torrent != nil {
+                    TorrentDetails(model: model, job: job, row: row)
+                } else {
+                    sources
+                }
                 Divider()
                 location
                 Divider()
                 options
                 Divider()
-                if Features.verifiesChecksums { integrity }
+                if job.kind == .http, showsIntegrity { integrity }
                 messages
                 advanced
             }
@@ -52,6 +57,10 @@ struct DetailsView: View {
         .frame(width: 380, height: min(contentHeight, 560))
         .onAppear(perform: load)
         .accessibilityIdentifier("details")
+    }
+
+    private var showsIntegrity: Bool {
+        Checksum.isActive(model.settings) || job.expectedSHA256 != nil || job.verification != .none
     }
 
     private func load() {
@@ -119,7 +128,7 @@ struct DetailsView: View {
                     Text(verbatim: "\(Format.speed(row.speed)) · \(Format.timeLeft(row.timeLeft))")
                 }
             }
-            if let progress = row.progress, row.isRunning {
+            if let progress = row.progress, row.isRunning, job.kind != .torrent {
                 if case .adaptive(let maximum) = job.connectionPolicy {
                     Text("\(progress.connectionsActive) connections (adaptive, up to \(maximum))")
                 } else {
@@ -213,7 +222,7 @@ struct DetailsView: View {
                 set: { model.update(job.id, .connectionPolicy($0.policy)) })) {
                 ForEach(ConnectionChoice.all, id: \.self) { Text($0.title).tag($0) }
             }
-            .disabled(isComplete)
+            .disabled(isComplete || job.kind == .torrent)
             LabeledContent("Speed limit") {
                 HStack {
                     TextField("Speed limit", text: $limit, prompt: Text("None"))
@@ -293,6 +302,10 @@ struct DetailsView: View {
                 Text("Messages").font(.headline)
                 if let error = job.lastError {
                     Text(error.message).foregroundStyle(.red)
+                    if job.isChecksumMismatch {
+                        Button("Keep Anyway") { model.perform(.keepAnyway, on: [job.id]) }
+                            .accessibilityIdentifier("details.keepAnyway")
+                    }
                     if let detail = error.detail {
                         Text(detail).font(.callout).foregroundStyle(.secondary)
                     }

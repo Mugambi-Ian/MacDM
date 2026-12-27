@@ -2,6 +2,28 @@ import Foundation
 import MacDMModels
 import Observation
 
+extension Job {
+    /// A complete torrent that is uploading, or will as soon as the client has started.
+    var isSeeding: Bool {
+        guard status == .completed, finalPath != nil, let torrent else { return false }
+        if case .stopped = torrent.seeding { return false }
+        return true
+    }
+
+    /// The magnet link that the torrent was added with, or one made from what is known. A private
+    /// torrent's trackers are left out: their addresses can be the owner's own.
+    var magnetLink: String? {
+        guard let torrent else { return nil }
+        if let magnet = torrent.magnet { return magnet }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        func field(_ name: String, _ value: String) -> String {
+            "&\(name)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
+        }
+        let trackers = torrent.isPrivate ? [] : Array(torrent.trackers.joined())
+        return "magnet:?xt=urn:btih:\(torrent.infoHash)" + field("dn", name) + trackers.map { field("tr", $0) }.joined()
+    }
+}
+
 /// One table row: the job plus the latest progress.
 struct JobRow: Identifiable, Equatable, Sendable {
     var job: Job
@@ -15,6 +37,16 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var speed: Double? { isRunning ? progress?.bytesPerSecond : nil }
     var timeLeft: Duration? { isRunning ? progress?.eta : nil }
     var connections: Int? { isRunning ? progress?.connectionsActive : nil }
+
+    var torrent: TorrentActivity? { activity.torrent }
+    var uploadSpeed: Double? { torrent?.uploadBytesPerSecond }
+    var uploaded: Int64? { job.torrent.map { torrent?.uploadedBytes ?? $0.uploadedBytes } }
+    var ratio: Double? {
+        guard let state = job.torrent else { return nil }
+        if let torrent { return torrent.ratio }
+        let size = state.wantedBytes
+        return size > 0 ? Double(state.uploadedBytes) / Double(size) : nil
+    }
 
     var fraction: Double? {
         if job.status == .completed { return 1 }
@@ -45,7 +77,21 @@ struct JobRow: Identifiable, Equatable, Sendable {
             }
         case .processing: activity.stage?.label ?? String(localized: "Processing…")
         case .failed: job.lastError?.message
-        default: nil
+        case .running, .completed: torrentNote
+        case .queued, .paused: nil
+        }
+    }
+
+    private var torrentNote: String? {
+        guard let torrent else { return nil }
+        switch torrent.phase {
+        case .gettingMetadata: return String(localized: "Getting torrent information…")
+        case .checking(let fraction): return String(localized: "Checking files… \(Format.percent(min(max(fraction, 0), 1)))")
+        case .stopping: return String(localized: "Stopping…")
+        case .downloading: return torrent.peersConnected == 0 ? String(localized: "No peers") : nil
+        case .seeding:
+            if torrent.isQueuedForSeeding { return String(localized: "Waiting to seed") }
+            return String(localized: "Seeding — ratio \(Format.ratio(torrent.ratio))")
         }
     }
 
