@@ -102,8 +102,11 @@ final class FakeMedia: MediaDownloading {
         var paused: [Job.ID] = []
         var cancelled: [Job.ID] = []
         var streams: [Job.ID: AsyncStream<JobEvent>.Continuation] = [:]
+        var checkpoints = 0
     }
     let state = Mutex(State())
+
+    func checkpoint() async { state.withLock { $0.checkpoints += 1 } }
 
     func inspect(_ url: URL, context: RequestContext, secrets: JobSecrets) async throws -> MediaManifest {
         throw EngineError.manifestInvalid("not scripted")

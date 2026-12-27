@@ -280,6 +280,38 @@ import Testing
     #expect(await h.engine.paused.isEmpty)
 }
 
+/// The media downloader may fall back from MP4 to MKV; the part file's extension says what it is.
+@Test(arguments: [
+    ("show.mp4", "show.macdmpart.mkv", "show.mkv"), ("show.mkv", "show.macdmpart.mp4", "show.mp4"), ("Show.MKV", "Show.macdmpart.mkv", "Show.MKV"),
+    ("show", "show.macdmpart.mp4", "show.mp4"), ("Vol. 2", "Vol. 2.macdmpart.mkv", "Vol. 2.mkv"),
+    // Not something the media downloader makes: the name stays.
+    ("show.mp4", "show.mp4.macdmpart", "show.mp4"), ("show.mp4", "show.macdmpart.sh", "show.mp4"),
+])
+func theNameTakesTheContainerOfTheFinishedFile(name: String, part: String, expected: String) async throws {
+    let h = try await Harness.started()
+    var show = draft("show.mpd")
+    show.name = name
+    let id = await h.queue.add([show])[0]
+    await eventually { h.media.state.withLock { !$0.started.isEmpty } }
+    #expect(await h.job(id)?.kind == .dash)
+    h.media.send(.finished(FinishedDownload(jobID: id, partPath: "/nowhere/\(part)", bytes: 9)), to: id)
+    h.media.end(id)
+    await eventually { await h.status(id) == .completed }
+    // Post-processing got the right name, too: it is the one that names the file.
+    #expect(h.post.state.withLock { $0.ran.map(\.job.name) } == [expected])
+    #expect(await h.job(id)?.name == expected)
+    #expect(await h.job(id)?.category == .video)
+}
+
+@Test func anOrdinaryDownloadKeepsItsName() async throws {
+    let h = try await Harness.started()
+    let id = await h.queue.add([draft("odd.mp4")])[0]
+    await h.expectActive([id])
+    await h.engine.end(id, with: .finished(FinishedDownload(jobID: id, partPath: "/nowhere/odd.macdmpart.mkv", bytes: 9)))
+    await eventually { await h.status(id) == .completed }
+    #expect(await h.job(id)?.name == "odd.mp4")
+}
+
 @Test func torrentJobsFailCleanlyUntilTheyAreWired() async throws {
     let h = try await Harness.started()
     var torrent = draft("t.torrent")

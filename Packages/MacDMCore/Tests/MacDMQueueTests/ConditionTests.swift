@@ -414,6 +414,7 @@ private let offline = NetworkState(satisfied: false)
     await h.expectActive([id])
     h.conditions.send(.willSleep)
     await eventually { await h.engine.checkpoints == 1 }
+    await eventually { h.media.state.withLock { $0.checkpoints } == 1 }
 
     await h.setNetwork(offline)
     await h.advance(20)

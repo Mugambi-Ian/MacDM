@@ -98,6 +98,7 @@ extension QueueController {
         switch event {
         case .willSleep:
             tellEngine { await $0.checkpointAll() }
+            Task { [media] in await media.checkpoint() }
             let previous = storeChain
             storeChain = Task { [jobStore] in
                 await previous?.value

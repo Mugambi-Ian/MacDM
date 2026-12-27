@@ -18,3 +18,8 @@ Mechanical edits in other modules:
 - `MacDMQueue/Commands.swift`: a torrent job gets no `MediaSelection`.
 - `MacDMQueueTests/BehaviourTests.swift`: one test of the above.
 - `MacDMModelsTests/CodingTests.swift`: the "every field changed" fixtures include the new fields.
+
+## WP19: checkpoint of media jobs, granted in its brief
+
+- `MediaDownloading.checkpoint() async`, with a default that does nothing. The queue calls it before
+  sleep, beside `DownloadEngine.checkpointAll()`.
