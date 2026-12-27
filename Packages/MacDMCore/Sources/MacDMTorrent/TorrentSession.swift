@@ -488,7 +488,11 @@ actor TorrentSession: QueueActor {
         for attempt in 0..<1_000 {
             let candidate = FileName.partFileName(for: name, attempt: attempt)
             let path = directory + "/" + candidate
-            if !others.contains(where: { $0[0] != infoHash.hex && $0[1] == path }), !services.isPathInUse(path, job.id) { return candidate }
+            guard !others.contains(where: { $0[0] != infoHash.hex && $0[1] == path }), !services.isPathInUse(path, job.id) else { continue }
+            // What is there without a record is taken for ours and checked, unless another download has it.
+            var information = stat()
+            if lstat(path, &information) == 0, await Self.offQueue({ [id = job.id] in files.isPartialFileOfOther(path, than: id) }) { continue }
+            return candidate
         }
         throw EngineError.permissionDenied(path: directory)
     }

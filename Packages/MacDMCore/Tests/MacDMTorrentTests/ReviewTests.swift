@@ -214,6 +214,27 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
         await seeder.client.shutDown()
     }
 
+    /// A download from the web with the same name, in the same folder, was taken for the torrent's own.
+    @Test func thePartialFileOfAnotherDownloadIsLeftAlone() async throws {
+        let fixture = TorrentFixture.single("same.iso", size: Int64(blockSize), pieceLength: blockSize, trackers: nowhere)
+        let client = try TestClient(clock: ManualClock(), environment: { $0.tracker = FakeTracker.peers { [] } })
+        let other = client.downloads.appending(path: "same.iso.macdmpart")
+        let content = Data("somebody else's".utf8)
+        try content.write(to: other)
+        try FileResumeStore(paths: client.folder.paths).save(ResumeState(jobID: UUID(), partPath: other.path(percentEncoded: false), total: 40_000, segments: []))
+        let job = try await client.job(fixture)
+        let log = EventLog(client.client.start(job, resume: false))
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .downloading }
+        let session = try #require(client.client.session(job.id))
+        let peer = PlayedStream(2)
+        await session.connect(peer, fixture)
+        peer.say(ScriptedPeer.frame(5, Data([0x80])) + ScriptedPeer.frame(1))
+        await eventually { peer.messages.contains { $0.id == 6 } }
+        peer.say(ScriptedPeer.frame(7, payload(0, 0) + fixture.data(offset: 0, length: blockSize)))
+        await log.finish()
+        #expect(try Data(contentsOf: other) == content)
+        await client.client.shutDown()
+    }
 }
 
 /// A device on the local network could end the app with one answer.

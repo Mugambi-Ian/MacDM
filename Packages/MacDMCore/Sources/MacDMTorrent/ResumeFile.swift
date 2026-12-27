@@ -34,8 +34,11 @@ struct TorrentResume: Codable, Sendable, Equatable {
 /// Metainfo and resume files in the data directory.
 struct TorrentFiles: Sendable {
     let directory: URL
+    /// Records of the other downloads.
+    private let others: URL
 
     init(paths: AppPaths) {
+        others = paths.resumeDirectory
         directory = paths.dataDirectory.appending(path: "torrents", directoryHint: .isDirectory)
     }
 
@@ -76,6 +79,18 @@ struct TorrentFiles: Sendable {
     func allResumes() -> [TorrentResume] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         return names.filter { $0.hasSuffix(".resume") }.compactMap { Self.decode(url($0)) }
+    }
+
+    /// Whether a download that is no torrent has its partial file at `path`. It may be of the same name.
+    func isPartialFileOfOther(_ path: String, than job: Job.ID) -> Bool {
+        struct Record: Decodable { var jobID: UUID; var partPath: String }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: others.path(percentEncoded: false))) ?? []
+        return names.contains { name in
+            guard name.hasSuffix(".json"), let data = Self.read(others.appending(path: name, directoryHint: .notDirectory), limit: 16 * 1024 * 1024),
+                  let record = try? JSONDecoder().decode(Record.self, from: data)
+            else { return false }
+            return record.jobID != job && record.partPath == path
+        }
     }
 
     private static func decode(_ url: URL) -> TorrentResume? {
