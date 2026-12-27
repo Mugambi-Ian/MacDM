@@ -11,6 +11,17 @@ enum ExtractorFailure: Error, Equatable {
     case diskFull
     /// The tool cannot take a password; 7-Zip is needed.
     case needsSevenZip
+    /// Only a 7-Zip with RAR decompression can, and there is none.
+    case needsRarSevenZip(RarNeed)
+    /// The tool does not know how the content was compressed.
+    case unsupportedMethod
+    /// What came out does not match the archive's headers, or nothing more came out. Either the
+    /// archive is damaged or bsdtar reads it wrongly; there is no telling which.
+    case unconfirmed
+    /// A volume could not be read from the disk.
+    case unreadable
+
+    enum RarNeed: Sendable, Equatable { case password, method }
 }
 
 /// One of the tools of spec/09 section 5.3 and the exact way it is called. Every call is an argument
@@ -23,6 +34,11 @@ struct Extractor: Sendable {
     var kind: Kind
     var path: String
     var clock: any Clock<Duration>
+    /// 7-Zip only: whether it has RAR decompression.
+    var unpacksRar = true
+    /// 7-Zip only: when it is given up on. Its patience is longer than bsdtar's, since a test shows its
+    /// progress only by the percentages and by what is read from the disk.
+    var watch: ProcessRunner.Watch?
 
     static let sandbox = "/usr/bin/sandbox-exec"
     static let listingLimit = 32 * 1024 * 1024
@@ -36,6 +52,7 @@ struct Extractor: Sendable {
         func find(_ tool: ExternalTool, _ kind: Kind) async -> Extractor? {
             await tools.locate(tool, preferredPath: nil).map { Extractor(kind: kind, path: $0.path, clock: clock) }
         }
+        if source.format == .rar { return await chooseForRar(tools: tools, clock: clock) }
         let isSingle = source.style == nil
         // 7-Zip would give back only the `.tar` inside a `.tar.gz`, so tar files go to bsdtar.
         if source.format == .tar { return await find(.bsdtar, .bsdtar) }
@@ -50,6 +67,33 @@ struct Extractor: Sendable {
         case .sevenZip: return await find(.bsdtar, .bsdtar)
         case .rar, .tar: return nil
         }
+    }
+
+    /// Where a 7-Zip may be besides the first one found. Homebrew's comes first and has no RAR
+    /// decompression, so one the owner put elsewhere for that purpose would otherwise go unnoticed.
+    static let sevenZipPlaces = ["/opt/homebrew/bin/7zz", "/usr/local/bin/7zz"]
+
+    /// A 7-Zip that can decompress RAR, else unar, else a 7-Zip that cannot: it still lists the
+    /// archive, and `RarPlan` says who unpacks it.
+    static func chooseForRar(
+        tools: any ToolLocating, clock: any Clock<Duration>, places: [String] = sevenZipPlaces
+    ) async -> Extractor? {
+        var first: Extractor?
+        if let found = await tools.locate(.sevenZip, preferredPath: nil) {
+            let extractor = Extractor(kind: .sevenZip, path: found.path, clock: clock)
+            if await SevenZipCapability.shared.unpacksRar(extractor) { return extractor }
+            for place in places where place != found.path {
+                guard let other = await tools.locate(.sevenZip, preferredPath: place), other.path == place else { continue }
+                let extractor = Extractor(kind: .sevenZip, path: place, clock: clock)
+                if await SevenZipCapability.shared.unpacksRar(extractor) { return extractor }
+            }
+            first = extractor
+            first?.unpacksRar = false
+        }
+        if let unar = await tools.locate(.unar, preferredPath: nil) {
+            return Extractor(kind: .unar, path: unar.path, clock: clock)
+        }
+        return first
     }
 
     // MARK: Running
@@ -72,17 +116,21 @@ struct Extractor: Sendable {
         return result + [executable] + arguments
     }
 
-    private func run(
+    func run(
         _ executable: String, _ arguments: [String], password: String, writable: String? = nil,
-        directory: String, outputLimit: Int = 64 * 1024, dataOnly: Bool = false,
+        directory: String, outputLimit: Int = 64 * 1024, dataOnly: Bool = false, timeout: Duration? = nil,
+        inputFiles: [String] = [], onInput: (@Sendable (Int64) -> Void)? = nil, watch: ProcessRunner.Watch? = nil,
         onOutput: (@Sendable (Data) -> Void)? = nil
     ) async throws -> ProcessRunner.Result {
         var request = ProcessRunner.Request(
             executable: Self.sandbox, arguments: Self.confined(executable, arguments, writable: writable),
             environment: Self.environment, directory: directory, input: Data((password + "\n").utf8))
         request.discardsErrors = dataOnly
+        request.inputFiles = inputFiles
+        request.onInput = onInput
+        request.watch = watch ?? self.watch
         do {
-            return try await ProcessRunner.run(request, outputLimit: outputLimit, clock: clock, onOutput: onOutput)
+            return try await ProcessRunner.run(request, outputLimit: outputLimit, timeout: timeout, clock: clock, onOutput: onOutput)
         } catch is ProcessRunner.LaunchError {
             throw ExtractorFailure.damaged
         }
@@ -108,6 +156,7 @@ struct Extractor: Sendable {
         }
         if lower.contains("unexpected end of archive"), source.style != nil { return .missingVolume(nil) }
         if lower.contains("no space left") || lower.contains("not enough space") { return .diskFull }
+        if lower.contains("unsupported method") { return .unsupportedMethod }
         return .damaged
     }
 
@@ -164,7 +213,10 @@ struct Extractor: Sendable {
                 password: password, directory: Self.folder(of: source), outputLimit: 4_096, dataOnly: true)
             guard result.status == 0, !result.truncated, !result.output.isEmpty,
                   let target = String(data: result.output, encoding: .utf8) else {
-                if result.status != 0 { throw ExtractorFailure.wrongPassword }
+                if result.status != 0 {
+                    // RAR says which entries need a password; for the others that is not the cause.
+                    throw source.format == .rar && !entries[index].isEncrypted ? ExtractorFailure.damaged : .wrongPassword
+                }
                 // Unreadable: left without a target, which counts as hostile.
                 continue
             }
@@ -200,6 +252,10 @@ struct Extractor: Sendable {
         }
     }
 
+    static let tarOptions = [
+        "--no-same-owner", "--no-same-permissions", "--no-acls", "--no-xattrs", "--no-fflags",
+    ]
+
     /// Extracts into `destination`, which is inside `staging`, the only folder the tool can write
     /// to. Returns false when the tool finished with warnings.
     func extract(
@@ -217,8 +273,7 @@ struct Extractor: Sendable {
             let secret = password.isEmpty ? [] : ["-password", password]
             arguments = ["-quiet", "-force-rename", "-no-directory", "-output-directory", destination] + secret + [file]
         case .bsdtar:
-            arguments = ["-x", "-f", file, "-C", destination, "--no-same-owner", "--no-same-permissions",
-                         "--no-acls", "--no-xattrs", "--no-fflags"]
+            arguments = ["-x", "-f", file, "-C", destination] + Self.tarOptions
         case .ditto:
             arguments = ["-x", "-k", file, destination]
         }

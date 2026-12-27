@@ -4,14 +4,18 @@ import MacDMModels
 /// The procedure of spec/09 section 5.4 for one archive.
 struct ArchiveExtraction: Sendable {
     enum Outcome: Sendable, Equatable {
-        /// `trashed` lists volumes moved to the Trash afterwards.
-        case extracted(folder: URL, trashed: Int, warnings: [String])
-        case tested
+        /// `trashed` counts volumes moved to the Trash afterwards. `verified`: every file was
+        /// checked against a checksum.
+        case extracted(folder: URL, trashed: Int, warnings: [String], verified: Bool)
+        case tested(verified: Bool)
         case missingPart(Int)
         case noExtractor
         case hostile
         case damaged
         case passwordNeeded
+        case needsRarSevenZip(ExtractorFailure.RarNeed)
+        /// bsdtar's result is not what the archive's headers say it should be.
+        case unconfirmed
         case diskFull(JobError)
         case failed(String)
     }
@@ -20,6 +24,8 @@ struct ArchiveExtraction: Sendable {
     var trash: PostProcessor.Trash
     /// Free bytes on the volume holding a folder.
     var availableSpace: @Sendable (URL) -> Int64?
+    /// When a bsdtar unpacking RAR is given up on; 7-Zip gets longer.
+    var rarWatch = ProcessRunner.Watch()
 
     static let stagingSuffix = ".macdm-extracting"
     static let maximumPrompts = 10
@@ -40,30 +46,46 @@ struct ArchiveExtraction: Sendable {
         let folder = source.first.deletingLastPathComponent()
         let zip = source.format == .zip && source.style == nil ? ZipPeek(source.first) : ZipPeek()
 
-        guard let extractor = await Extractor.choose(
+        guard var extractor = await Extractor.choose(
             for: source, encrypted: zip.isEncrypted, macMetadata: zip.hasMacMetadata, tools: environment.tools,
             clock: environment.clock)
         else { return .noExtractor }
+        if extractor.kind == .sevenZip { extractor.watch = rarWatch.patient }
 
         let stored = try? environment.secrets.get(.archivePassword(setID: key))
         var password = stored ?? ""
         var reply: ArchivePasswordReply?
         var prompts = 0
         var volumesRead: Int?
+        var listed: [ArchiveEntry]?
+        var usesBsdtarForRar = false
 
         while true {
             try Task.checkCancellation()
+            listed = nil
             do throws(ExtractorFailure) {
                 let listing = try await Self.typed { try await extractor.list(source, password: password) }
                 volumesRead = listing.volumes
+                listed = listing.entries
                 if let entries = listing.entries {
                     if ArchiveListing.isHostile(entries) { return .hostile }
+                    if source.format == .rar, !extractor.unpacksRar {
+                        switch RarPlan(entries) {
+                        case .sevenZip: break
+                        case .bsdtar: usesBsdtarForRar = true
+                        case .needsRarSevenZip(let need): return .needsRarSevenZip(need)
+                        }
+                    }
                     if !testOnly, let refusal = space(for: source, entries: entries, in: folder) { return refusal }
                 }
+                if usesBsdtarForRar { break }
                 try await Self.typed { try await extractor.test(source, password: password, progress: progress) }
                 break
             } catch {
                 guard error == .wrongPassword else { return try outcome(for: error, source) }
+                // Even its names are encrypted. Asking for the password of something that then turns
+                // out to be compressed would be asking for nothing.
+                if listed == nil, source.format == .rar, !extractor.unpacksRar { return .needsRarSevenZip(.password) }
                 guard prompts < Self.maximumPrompts, let answer = await environment.prompt.archivePassword(
                     archiveName: source.first.lastPathComponent, previousWasWrong: prompts > 0)
                 else {
@@ -80,8 +102,21 @@ struct ArchiveExtraction: Sendable {
         if let reply, reply.remember, !password.isEmpty {
             try? environment.secrets.set(password, for: .archivePassword(setID: key))
         }
-        if testOnly { return .tested }
-        return try await extract(source, with: extractor, password: password, volumesRead: volumesRead, progress: progress)
+        // Only what was read: a stray file that looks like a later volume is not part of it.
+        let volumes = Array(source.volumes.prefix(volumesRead ?? source.volumes.count))
+        if testOnly {
+            guard usesBsdtarForRar else { return .tested(verified: true) }
+            do throws(ExtractorFailure) {
+                let unchecked = try await Self.typed {
+                    try await extractor.testRar(volumes, entries: listed ?? [], watch: rarWatch, progress: progress)
+                }
+                return .tested(verified: unchecked == 0)
+            } catch {
+                return try outcome(for: error, source)
+            }
+        }
+        return try await extract(source, volumes: volumes, with: extractor, password: password, listed: listed ?? [],
+                                 usesBsdtarForRar: usesBsdtarForRar, progress: progress)
     }
 
     /// Keeps the typed error through a call that can also be cancelled.
@@ -104,6 +139,10 @@ struct ArchiveExtraction: Sendable {
         case .damaged: return .damaged
         case .diskFull: return .diskFull(EngineError.insufficientDiskSpace(needed: 0, available: 0).jobError())
         case .needsSevenZip: return .noExtractor
+        case .needsRarSevenZip(let need): return .needsRarSevenZip(need)
+        case .unsupportedMethod: return .failed("It is compressed in a way that this copy of 7-Zip cannot unpack.")
+        case .unconfirmed: return .unconfirmed
+        case .unreadable: return .failed("Its files could not be read from the disk.")
         }
     }
 
@@ -125,8 +164,8 @@ struct ArchiveExtraction: Sendable {
     }
 
     private func extract(
-        _ source: ArchiveSource, with extractor: Extractor, password: String, volumesRead: Int?,
-        progress: @escaping @Sendable (Double) -> Void
+        _ source: ArchiveSource, volumes: [URL], with extractor: Extractor, password: String, listed: [ArchiveEntry],
+        usesBsdtarForRar: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Outcome {
         let folder = source.first.deletingLastPathComponent()
         let name = Self.folderName(source.base)
@@ -139,10 +178,18 @@ struct ArchiveExtraction: Sendable {
         guard mkdir(content, 0o755) == 0 else { return .failed("The folder to extract into could not be made.") }
 
         var warnings: [String] = []
+        var verified = true
         do {
-            let clean = try await extractor.extract(
-                source, password: password, into: content, staging: staging, progress: progress)
-            if !clean { warnings.append("7-Zip reported problems; check the extracted files.") }
+            if usesBsdtarForRar {
+                // The rest of the bar is for the check.
+                let clean = try await extractor.extractRar(
+                    volumes, entries: listed, into: content, staging: staging, watch: rarWatch) { progress($0 * 0.9) }
+                if !clean { warnings.append("The unpacker reported problems; check the extracted files.") }
+            } else {
+                let clean = try await extractor.extract(
+                    source, password: password, into: content, staging: staging, progress: progress)
+                if !clean { warnings.append("7-Zip reported problems; check the extracted files.") }
+            }
         } catch let failure as ExtractorFailure {
             return try outcome(for: failure, source)
         }
@@ -152,6 +199,24 @@ struct ArchiveExtraction: Sendable {
         let mark = Quarantine.read(source.first)
         guard around == ["content"], ExtractedTree.secure(URL(filePath: content, directoryHint: .isDirectory), quarantine: mark)
         else { return .hostile }
+        if usesBsdtarForRar {
+            switch try RarVerification.check(content, listed, progress: { progress(0.9 + $0 * 0.1) }) {
+            case .correct(let unchecked):
+                if unchecked > 0 {
+                    verified = false
+                    warnings.append("Extracted files whose size is right but whose checksum could not be confirmed: \(unchecked).")
+                }
+            case .collision: return .failed("Two of its files have names that this disk cannot tell apart.")
+            case .wrong: return .unconfirmed
+            }
+        }
+        if extractor.kind == .sevenZip {
+            let lost = listed.count { entry in
+                var info = stat()
+                return entry.isSymbolicLink && lstat(content + "/" + entry.path, &info) != 0
+            }
+            if lost > 0 { warnings.append("Links in the archive that were left out: \(lost).") }
+        }
         guard (try? FileManager.default.contentsOfDirectory(atPath: content))?.isEmpty == false else {
             return .failed("The archive had nothing that could be extracted.")
         }
@@ -161,8 +226,7 @@ struct ArchiveExtraction: Sendable {
 
         var trashed = 0
         if environment.settings().afterExtract == .trash, warnings.isEmpty {
-            // Only what was read: a stray file that looks like a later volume stays.
-            for volume in source.volumes.prefix(volumesRead ?? source.volumes.count) {
+            for volume in volumes {
                 do {
                     try await trash(volume)
                     trashed += 1
@@ -171,7 +235,7 @@ struct ArchiveExtraction: Sendable {
                 }
             }
         }
-        return .extracted(folder: destination, trashed: trashed, warnings: warnings)
+        return .extracted(folder: destination, trashed: trashed, warnings: warnings, verified: verified)
     }
 
     // MARK: Folders

@@ -335,6 +335,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         let rogue = try world.write("rogue.sh", Data("""
         #!/bin/sh
         case "$1" in
+        i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
         l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
         t) exit 0;;
         x) echo x > '\(outside)'; echo x > ../../escaped2; for a in "$@"; do case "$a" in -o*) echo ok > "${a#-o}/fine";; esac; done;;
@@ -493,6 +494,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         let slow = try world.write("slow.sh", Data("""
         #!/bin/sh
         case "$1" in
+        i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
         l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
         x) for a in "$@"; do case "$a" in -o*) echo part > "${a#-o}/partial";; esac; done; echo ' 1%'; /bin/sleep 600;;
         esac

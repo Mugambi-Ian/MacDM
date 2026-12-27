@@ -11,5 +11,8 @@ self-extracting archive of each format, and many deliberately damaged archives.
 - Licence: `COPYING.libarchive` in this folder
 
 Treat every file here as hostile input: open them only through the confined extractor or in a
-temporary folder. The password of the protected archives is `password`, except for
-`rar_encryption_header.rar`, whose password is not known here.
+temporary folder.
+
+Passwords: `12345678` for `rar_encryption_data`, `rar_encryption_partially` and
+`rar_encryption_header`; `password` for the others, except that `d.txt` in `rar4_encrypted` and
+`rar5_encrypted` has `password2`.
