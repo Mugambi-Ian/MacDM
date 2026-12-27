@@ -45,24 +45,30 @@ struct TorrentDetails: View {
                     Label("Private torrent", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            LabeledContent("Downloaded", value: Format.bytes(live?.downloadedBytes ?? job.torrent?.downloadedBytes ?? 0))
-            LabeledContent("Uploaded", value: Format.bytes(row.uploaded ?? 0))
-            LabeledContent("Ratio", value: Format.ratio(row.ratio))
-            if let live {
-                LabeledContent("Upload speed", value: Format.speed(live.uploadBytesPerSecond))
-                LabeledContent("Peers", value: String(
-                    localized: "\(live.peersConnected) connected, \(live.seedsConnected) of them complete, \(live.peersKnown) known"))
-                if job.status != .completed {
-                    LabeledContent("Complete copies", value: Format.ratio(live.availability))
-                }
-                if live.peersFromDHT > 0 { LabeledContent("Peers from DHT", value: live.peersFromDHT.formatted()) }
-                if live.peersFromExchange > 0 {
-                    LabeledContent("Peers from other peers", value: live.peersFromExchange.formatted())
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                value("Downloaded", Format.bytes(live?.downloadedBytes ?? job.torrent?.downloadedBytes ?? 0))
+                value("Uploaded", Format.bytes(row.uploaded ?? 0))
+                value("Ratio", Format.ratio(row.ratio))
+                if let live {
+                    value("Upload speed", Format.speed(live.uploadBytesPerSecond))
+                    value("Peers", String(
+                        localized: "\(live.peersConnected) connected, \(live.seedsConnected) of them complete, \(live.peersKnown) known"))
+                    if job.status != .completed { value("Complete copies", Format.ratio(live.availability)) }
+                    if live.peersFromDHT > 0 { value("Peers from DHT", live.peersFromDHT.formatted()) }
+                    if live.peersFromExchange > 0 { value("Peers from other peers", live.peersFromExchange.formatted()) }
                 }
             }
         }
         .monospacedDigit()
         .font(.callout)
+    }
+
+    private func value(_ title: LocalizedStringKey, _ text: String) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var seeding: some View {

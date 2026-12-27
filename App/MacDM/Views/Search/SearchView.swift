@@ -89,11 +89,11 @@ struct SearchView: View {
             TableColumn("Seeders", value: \.seeders) { row in
                 Text(verbatim: row.result.seeders?.formatted() ?? Format.none).monospacedDigit()
             }
-            .width(ideal: 65)
+            .width(min: 60, ideal: 82)
             TableColumn("Leechers", value: \.leechers) { row in
                 Text(verbatim: row.result.leechers?.formatted() ?? Format.none).monospacedDigit()
             }
-            .width(ideal: 65)
+            .width(min: 60, ideal: 82)
             TableColumn("Age", value: \.age) { row in
                 Text(verbatim: row.result.published.map { Format.added($0, now: RelativeClock.shared.now) } ?? Format.none)
             }

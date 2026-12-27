@@ -89,8 +89,8 @@ struct CreateTorrentSheet: View {
 
     private var details: some View {
         Section {
-            TextField("Comment", text: $form.comment)
-            TextField("Source tag", text: $form.sourceTag)
+            TextField("Comment", text: $form.comment, prompt: Text("None"))
+            TextField("Source tag", text: $form.sourceTag, prompt: Text("None"))
             Toggle("Start seeding", isOn: $form.startSeeding)
         }
     }
@@ -99,7 +99,12 @@ struct CreateTorrentSheet: View {
         LabeledContent(title) {
             TextEditor(text: text)
                 .font(.body)
+                .multilineTextAlignment(.leading)
                 .autocorrectionDisabled()
+                .scrollContentBackground(.hidden)
+                .padding(4)
+                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
                 .frame(width: 330, height: height)
                 .accessibilityLabel(Text(title))
         }
@@ -130,7 +135,7 @@ struct CreateTorrentSheet: View {
             case .done(let file, let seeds):
                 Label(seeds ? "The torrent file is ready, and MacDM is seeding it." : "The torrent file is ready.", systemImage: "checkmark.circle")
                 Spacer()
-                Button("Reveal in Finder") { model.system.reveal([file]) }
+                Button("Show in Finder") { model.system.reveal([file]) }
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }

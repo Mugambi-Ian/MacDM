@@ -17,7 +17,7 @@ struct AdvancedSettingsView: View {
                 Text("A download that receives no data for this long is reported as stalled.")
             }
             Section {
-                Button("Reveal Data Folder") { model.revealDataFolder() }
+                Button("Show Data Folder in Finder") { model.revealDataFolder() }
                 Button("Reset Host Profiles") {
                     Task {
                         await model.support.hostProfiles.reset()

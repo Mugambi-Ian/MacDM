@@ -22,15 +22,10 @@ struct TorrentFileList: View {
         let mark = files.mark(node)
         return HStack(spacing: 6) {
             if isEditable {
-                Toggle(isOn: Binding(get: { mark == .all }, set: { set(wanted: $0, node) })) { Text(node.name) }
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
+                FileCheckbox(name: node.name, mark: mark) { set(wanted: $0, node) }
                     .accessibilityLabel(mark == .some ? String(localized: "\(node.name), partly selected") : node.name)
-                    .opacity(mark == .some ? 0.6 : 1)
             }
-            Image(systemName: node.children == nil ? "doc" : "folder")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            FileSymbol(isFolder: node.children != nil)
             Text(node.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -75,6 +70,33 @@ struct TorrentFileList: View {
         guard progress.count == files.files.count, node.length > 0 else { return nil }
         let received = node.indices.reduce(0.0) { $0 + Double(progress[$1].received) }
         return min(1, max(0, received / Double(node.length)))
+    }
+}
+
+/// A folder of which some files are chosen shows a dash; a click then chooses them all.
+struct FileCheckbox: View {
+    let name: String
+    let mark: TorrentFiles.Mark
+    let set: (Bool) -> Void
+
+    var body: some View {
+        // A checkbox is mixed when its sources differ. The second one only says that they do.
+        let first = Binding(get: { mark != .none }, set: { set($0) })
+        Toggle(sources: mark == .some ? [first, .constant(false)] : [first], isOn: \.self) { Text(name) }
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+    }
+}
+
+/// As wide for a file as for a folder, so that the names line up.
+struct FileSymbol: View {
+    let isFolder: Bool
+
+    var body: some View {
+        Image(systemName: isFolder ? "folder" : "doc")
+            .foregroundStyle(.secondary)
+            .frame(width: 18)
+            .accessibilityHidden(true)
     }
 }
 

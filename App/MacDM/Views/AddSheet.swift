@@ -10,7 +10,7 @@ struct AddSheet: View {
     @State private var linkSelection = AttributedTextSelection()
     @State private var choosing: Choice?
     @State private var freeSpace: Int64?
-    @State private var showAdvanced = false
+    @State private var showAdvanced: Bool
     @State private var showFiles = true
     @State private var submitting = false
     @AppStorage(RecentFolders.key) private var recentFolders = ""
@@ -18,10 +18,11 @@ struct AddSheet: View {
 
     private enum Choice { case folder, torrent }
 
-    init(model: AppModel, request: AddRequest) {
+    init(model: AppModel, request: AddRequest, showsAdvanced: Bool = false) {
         self.model = model
         let form = AddForm(request: request, defaultDirectory: model.settings.downloadDirectory)
         _form = State(initialValue: form)
+        _showAdvanced = State(initialValue: showsAdvanced)
         _links = State(initialValue: AttributedString(form.linkText))
     }
 
@@ -38,7 +39,7 @@ struct AddSheet: View {
             buttons
                 .padding(16)
         }
-        .frame(width: 540, height: showAdvanced || form.torrentURL != nil ? 680 : 520)
+        .frame(width: 540, height: showAdvanced || form.torrentURL != nil ? 680 : 560)
         .onChange(of: String(links.characters)) { _, text in
             form.linkText = text
             form.duplicates = []
@@ -242,7 +243,9 @@ struct AddSheet: View {
 
     private var advancedSection: some View {
         Section {
-            DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+            // The fields are rows of their own, so that the form lays them out like the others.
+            DisclosureGroup("Advanced", isExpanded: $showAdvanced) { EmptyView() }
+            if showAdvanced {
                 if form.torrentURL == nil {
                     connectionFields
                 } else {
@@ -274,8 +277,8 @@ struct AddSheet: View {
     }
 
     @ViewBuilder private var connectionFields: some View {
-        TextField("Referer", text: $form.referer)
-        TextField("User-Agent", text: $form.userAgent)
+        TextField("Referer", text: $form.referer, prompt: Text("None"))
+        TextField("User-Agent", text: $form.userAgent, prompt: Text("Default"))
         LabeledContent("Headers") {
             VStack(alignment: .trailing) {
                 ForEach($form.headers) { $header in
@@ -293,12 +296,12 @@ struct AddSheet: View {
                 Button("Add Header") { form.headers.append(AddForm.Header()) }
             }
         }
-        SecureField("Cookie", text: $form.cookie)
-        TextField("User name", text: $form.user)
-        SecureField("Password", text: $form.password)
+        SecureField("Cookie", text: $form.cookie, prompt: Text("None"))
+        TextField("User name", text: $form.user, prompt: Text("None"))
+        SecureField("Password", text: $form.password, prompt: Text("None"))
         SecureField("Authorization header", text: $form.authorizationHeader, prompt: Text("Raw header instead"))
         if form.isSingle, Checksum.isActive(model.settings) {
-            TextField("SHA-256", text: $form.sha256)
+            TextField("SHA-256", text: $form.sha256, prompt: Text("None"))
             if !form.isHashValid {
                 Text("A SHA-256 has 64 hexadecimal characters.").font(.caption).foregroundStyle(.red)
             }

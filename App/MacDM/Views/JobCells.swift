@@ -11,7 +11,7 @@ struct NameCell: View {
         let compact = model.settings.compactRows
         let note = row.statusNote(resumesAt: row.job.status == .waiting ? model.downloadsResumeAt : nil)
         HStack(spacing: 6) {
-            Image(nsImage: FileIcon.icon(forName: row.job.name))
+            Image(nsImage: FileIcon.icon(for: row.job))
                 .resizable()
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)
@@ -53,6 +53,8 @@ struct NameCell: View {
                 }
             }
         }
+        // Rows with and without a second line are equally high.
+        .frame(minHeight: compact ? nil : 30)
         .controlSize(compact ? .small : .regular)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(note.map { "\(row.job.name), \($0)" } ?? row.job.name)
@@ -80,12 +82,23 @@ struct NameCell: View {
 enum FileIcon {
     private static var cache: [String: NSImage] = [:]
 
+    /// A torrent of several files is a folder.
+    static func icon(for job: Job) -> NSImage {
+        job.torrent.map { $0.files.count > 1 } == true ? NSWorkspace.shared.icon(for: .folder) : icon(forName: job.name)
+    }
+
     static func icon(forName name: String) -> NSImage {
         let pathExtension = (name as NSString).pathExtension.lowercased()
         if let icon = cache[pathExtension] { return icon }
-        let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: pathExtension) ?? .data)
+        let icon = NSWorkspace.shared.icon(for: type(of: name, pathExtension))
         if cache.count < 500 { cache[pathExtension] = icon }
         return icon
+    }
+
+    /// Without an app for it, an archive would have the icon of a blank page.
+    private static func type(of name: String, _ pathExtension: String) -> UTType {
+        let type = UTType(filenameExtension: pathExtension) ?? .data
+        return type.isDynamic && Category.classify(fileName: name) == .archives ? .zip : type
     }
 }
 
@@ -108,11 +121,12 @@ struct SpeedCell: View {
 
     var body: some View {
         if box.row.job.status == .completed, let torrent = box.row.torrent, torrent.phase == .seeding {
-            Label(Format.speed(torrent.uploadBytesPerSecond), systemImage: "arrow.up")
-                .labelStyle(.titleAndIcon)
-                .monospacedDigit()
-                .lineLimit(1)
+            HStack(spacing: 2) {
+                Image(systemName: "arrow.up").imageScale(.small)
+                Text(Format.speed(torrent.uploadBytesPerSecond)).monospacedDigit().lineLimit(1)
+            }
                 .foregroundStyle(.secondary)
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Upload speed \(Format.speed(torrent.uploadBytesPerSecond))")
         } else {
             TextCell(box: box) { Format.speed($0.speed) }
@@ -141,7 +155,7 @@ struct ProgressCell: View {
             Label("Seeding", systemImage: "arrow.up.circle").foregroundStyle(.secondary).lineLimit(1)
         case .completed where row.torrent?.isQueuedForSeeding == true: status(String(localized: "Queued for seeding"))
         case .completed: status(String(localized: "Completed"))
-        case .failed: status(String(localized: "Failed")).foregroundStyle(.red)
+        case .failed: Text("Failed").foregroundStyle(.red).lineLimit(1)
         case .queued: status(String(localized: "Queued"))
         case .waiting: status(String(localized: "Waiting"))
         case .paused where row.received == 0: status(String(localized: "Paused"))

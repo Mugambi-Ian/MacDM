@@ -31,7 +31,7 @@ struct InspectorFilesTab: View {
                     .disabled(!inspector.canRename(inspector.fileSelection))
                 Button("Open") { inspector.openFiles(inspector.fileSelection) }
                     .disabled(!inspector.canReveal(inspector.fileSelection))
-                Button("Reveal in Finder") { inspector.revealFiles(inspector.fileSelection) }
+                Button("Show in Finder") { inspector.revealFiles(inspector.fileSelection) }
                     .disabled(!inspector.canReveal(inspector.fileSelection))
             }
             .padding(8)
@@ -44,17 +44,11 @@ struct InspectorFilesTab: View {
         return Table(of: FileNode.self, selection: $inspector.fileSelection) {
             TableColumn("Name") { node in
                 HStack(spacing: 6) {
-                    Toggle(isOn: Binding(get: { node.mark == .all },
-                                         set: { inspector.setWanted($0, [node.id]) })) { Text(node.name) }
-                        .toggleStyle(.checkbox)
-                        .labelsHidden()
+                    FileCheckbox(name: node.name, mark: node.mark) { inspector.setWanted($0, [node.id]) }
                         .disabled(!editable)
-                        .opacity(node.mark == .some ? 0.6 : 1)
                         .accessibilityLabel(String(localized: "Download \(node.name)"))
                         .accessibilityValue(Self.spoken(node.mark))
-                    Image(systemName: node.children == nil ? "doc" : "folder")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                    FileSymbol(isFolder: node.children != nil)
                     if inspector.renamedFile == node.id {
                         TextField("Name", text: $inspector.newFileName)
                             .labelsHidden()
@@ -95,7 +89,7 @@ struct InspectorFilesTab: View {
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Download") { inspector.setWanted(true, ids) }
                 .disabled(!editable || ids.isEmpty)
-            Button("Don't Download") { inspector.setWanted(false, ids) }
+            Button("Don’t Download") { inspector.setWanted(false, ids) }
                 .disabled(!editable || ids.isEmpty)
             Menu("Priority") { priorityChoices(ids, current: nil) }
                 .disabled(!editable || ids.isEmpty)
@@ -104,7 +98,7 @@ struct InspectorFilesTab: View {
             Divider()
             Button("Open") { inspector.openFiles(ids) }
                 .disabled(!inspector.canReveal(ids))
-            Button("Reveal in Finder") { inspector.revealFiles(ids) }
+            Button("Show in Finder") { inspector.revealFiles(ids) }
                 .disabled(!inspector.canReveal(ids))
         } primaryAction: { ids in
             inspector.openFiles(ids)
@@ -142,7 +136,7 @@ struct FileProgressCell: View {
             HStack(spacing: 6) {
                 ProgressView(value: fraction)
                     .accessibilityHidden(true)
-                Text(Format.percent(fraction)).monospacedDigit()
+                Text(Format.percent(fraction)).monospacedDigit().frame(width: 38, alignment: .trailing)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Progress")

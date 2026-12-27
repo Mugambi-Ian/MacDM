@@ -103,7 +103,7 @@ struct PeerFlagLegend: View {
             ForEach(PeerFlags.order, id: \.self) { flag in
                 GridRow {
                     Text(PeerFlags.letter(flag)).monospaced().bold()
-                    Text(PeerFlags.meaning(flag))
+                    Text(PeerFlags.meaning(flag)).fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
             }

@@ -61,6 +61,10 @@ enum Format {
     }
 
     /// In a sentence: "2 minutes ago", "in 3 hours", "now".
+    /// For something that has happened: never "in 2 seconds", though the clock of the views is up to
+    /// ten seconds behind.
+    static func ago(_ date: Date, now: Date) -> String { relative(min(date, now), now: now) }
+
     static func relative(_ date: Date, now: Date) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
