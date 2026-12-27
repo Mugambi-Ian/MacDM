@@ -97,7 +97,7 @@ Probe timeout: `settings.connectTimeout` (default 15 s) to first byte.
 | `connectionProxyDictionary` | from settings if a proxy is set, else system default |
 | `httpAdditionalHeaders` | `Accept-Encoding: identity` |
 
-3. `Accept-Encoding: identity` is mandatory on ranged requests. A compressed response would make byte offsets meaningless.
+3. `Accept-Encoding: identity` is mandatory on ranged requests. A compressed response would make byte offsets meaningless. A server that compresses anyway is treated as one without ranges and of unknown size: its `Content-Length`, total, and ranges count compressed bytes, while what is saved, counted, and checked against a checksum is the file after decompression. A file that is itself a `.gz` or `.tgz` (by the name in the response) is saved as it is, even if the server calls its compression a `Content-Encoding`. Any other type labelled that way, such as `.svgz`, is saved decompressed, as browsers do.
 4. Data arrives through `URLSessionDataDelegate.urlSession(_:dataTask:didReceive:)` on a serial `OperationQueue` owned by the connection. `URLSession.bytes` is not used (too slow per byte).
 5. A connection handles one segment at a time. When its segment ends it asks the planner for more work (section 5) and reuses its session.
 6. Idle connections with no work are invalidated with `finishTasksAndInvalidate()`.

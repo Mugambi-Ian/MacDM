@@ -210,4 +210,47 @@ private final class JumpingClock: Clock, Sendable {
         ending.settle(.paused)
         #expect(ending == .paused)
     }
+
+    /// The bytes that are saved are those of the file, however they travel.
+    @Test(arguments: ["a.tar", "a.tar.gz", "a.tgz", "a"], [true, false]) func aCompressedReplyGivesTheFileItself(name: String, isChunked: Bool) async throws {
+        let server = try await TestServer()
+        let harness = try Harness()
+        let plain = RangeContent(seed: 1, size: 3 * MiB).data(0..<3 * MiB)
+        let raw = server.staticDirectory.appending(path: "a.tar")
+        try plain.write(to: raw)
+        let gzip = Process()
+        gzip.executableURL = URL(filePath: "/usr/bin/gzip")
+        gzip.arguments = ["-k", raw.path(percentEncoded: false)]
+        try gzip.run()
+        try #require(try await gzip.exited())
+        // Some servers call the compression of the file itself an encoding.
+        let isArchive = name != "a.tar"
+        if isArchive, name != "a.tar.gz" {
+            try FileManager.default.moveItem(at: server.staticDirectory.appending(path: "a.tar.gz"), to: server.staticDirectory.appending(path: name))
+        }
+        var options = ["gzip": isArchive ? "label" : "1"]
+        if name == "a" { options["disposition"] = "attachment; filename=a.tar.gz" }
+        if isChunked { options["chunked"] = "1" }
+        let outcome = await harness.run(harness.request(server.staticURL(name, options), policy: .fixed(4)))
+        let done = try #require(outcome.finished, "\(String(describing: outcome.failure))")
+        let saved = try Data(contentsOf: URL(filePath: done.partPath))
+        let file = try Data(contentsOf: server.staticDirectory.appending(path: name))
+        // Not inside the expectation, which would look for the differences between millions of bytes.
+        let isSame = saved == file
+        #expect(isSame, "\(saved.count) bytes, the file has \(file.count)")
+        #expect(done.bytes == Int64(saved.count))
+        #expect(outcome.progress.allSatisfy { $0.total == nil || $0.total == done.bytes })
+        #expect(try server.requests().allSatisfy { $0.headers["accept-encoding"] == "identity" })
+    }
+
+    /// Half of a compressed reply is not the file, whatever could be made of it.
+    @Test(arguments: [true, false]) func aCompressedReplyCutOffIsNotComplete(isChunked: Bool) async throws {
+        let server = try await TestServer()
+        let harness = try Harness(clock: JumpingClock(skipsLongSleeps: true))
+        var options = ["gzip": "1", "dropafter": "\(MiB)"]
+        if isChunked { options["chunked"] = "1" }
+        let outcome = await harness.run(harness.request(server.url("a.bin", size: 3 * MiB, options)))
+        #expect(outcome.finished == nil)
+        #expect(outcome.failure == .protocolViolation(EngineError.brokenOff))
+    }
 }
