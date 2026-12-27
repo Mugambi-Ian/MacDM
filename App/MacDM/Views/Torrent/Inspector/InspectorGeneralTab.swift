@@ -17,13 +17,19 @@ struct InspectorGeneralTab: View {
                                         .textSelection(.enabled)
                                         .monospacedDigit()
                                         .multilineTextAlignment(.trailing)
-                                    if line.id == .infoHash {
-                                        Button("Copy") { inspector.copyInfoHash() }
-                                            .accessibilityLabel("Copy Info Hash")
+                                        .lineLimit(8)
+                                    if line.id == .infoHash || line.id == .infoHashV2 {
+                                        Button("Copy") { inspector.copyHash(line.id) }
+                                            .accessibilityLabel("Copy \(line.label)")
                                     }
                                 }
                             }
                         }
+                    }
+                }
+                if !inspector.webSeeds.isEmpty {
+                    Section("Web Seeds") {
+                        ForEach(inspector.webSeeds) { WebSeedLine(seed: $0) }
                     }
                 }
                 Section("Seeding") {
@@ -68,5 +74,19 @@ struct InspectorGeneralTab: View {
                 Label(warning, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+private struct WebSeedLine: View {
+    let seed: WebSeedValue
+
+    var body: some View {
+        LabeledContent(seed.host) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Label(seed.status, systemImage: seed.symbol).monospacedDigit()
+                if let detail = seed.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

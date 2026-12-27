@@ -202,7 +202,7 @@ struct AddSheet: View {
         Section {
             LabeledContent("Save to") {
                 HStack {
-                    PathControl(path: form.directory)
+                    FolderLabel(path: form.directory)
                     Menu("Recent") {
                         ForEach(RecentFolders.list(recentFolders), id: \.self) { folder in
                             Button(folder) { form.directory = folder }

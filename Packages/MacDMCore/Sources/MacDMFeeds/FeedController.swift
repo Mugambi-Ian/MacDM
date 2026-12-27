@@ -388,7 +388,7 @@ public actor FeedController {
             failures = state.failures
             commit(state, for: id)
             disable = error == .httpStatus(410)
-            Self.log.notice("Feed check failed for \(feed.url.host() ?? "?", privacy: .public)")
+            Self.log.notice("Feed check failed for \(feed.url.host() ?? "?", privacy: .private)")
         }
 
         let checked = current
@@ -511,13 +511,22 @@ public actor FeedController {
         }
         var drafts: [JobDraft] = []
         var owners: [(item: FeedItem.ID, torrent: Bool)] = []
+        var refused: [FeedItem.ID] = []
         for (item, enclosures) in wanted {
             for enclosure in enclosures {
+                if enclosure.url.isWebURL, enclosure.url.isNearer(than: feed.url) {
+                    refused.append(item.id)
+                    continue
+                }
                 drafts.append(FeedRules.draft(for: enclosure, of: item, in: feed, destination: destination))
                 owners.append((item.id, FeedRules.isTorrent(enclosure)))
             }
         }
-        let outcomes = await environment.queue.submit(drafts)
+        var outcomes = drafts.isEmpty ? [] : await environment.queue.submit(drafts)
+        for item in refused {
+            owners.append((item, false))
+            outcomes.append(.rejected(JobError(code: "nearerAddress", message: FeedRules.nearerAddress)))
+        }
 
         var results: [FeedItem.ID: [AddOutcome]] = [:]
         var newStates: [FeedItem.ID: ItemState] = [:]
@@ -613,6 +622,7 @@ public actor FeedController {
         case .malformed(let why): "The feed from \(host) could not be read: \(why)."
         case .httpStatus(410): "\(host) says the feed is gone. Checking has been turned off."
         case .httpStatus(let status): "\(host) answered with status \(status)."
+        case .nearerAddress: "\(host) redirects to an address on your network or this Mac, which feeds from elsewhere may not do."
         case .network(let code) where code == URLError.timedOut.rawValue: "\(host) did not answer in time."
         case .network(let code): "Could not reach \(host) (network error \(code))."
         }
@@ -681,6 +691,8 @@ public struct ParsedFeed: Sendable, Equatable {
 
 public enum FeedError: Error, Sendable, Equatable {
     case notAFeed, tooLarge, malformed(String), httpStatus(Int), network(code: Int)
+    /// A redirect to the local network or this Mac, by a feed from farther away. It was not followed.
+    case nearerAddress
 }
 
 /// RSS 2.0, Atom 1.0, and RSS 1.0. External entities are never resolved.

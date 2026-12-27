@@ -108,6 +108,7 @@ struct Harness {
         options.fetcher.configuration = {
             let configuration = URLSessionConfiguration.ephemeral
             LoopbackGuard.install(in: configuration)
+            RemoteStandIn.install(in: configuration)
             return configuration
         }
         options.jitter = { jitter }

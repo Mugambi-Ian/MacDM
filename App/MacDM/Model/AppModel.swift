@@ -22,6 +22,8 @@ final class AppModel {
     private(set) var visible: [RowBox] = []
     /// The last 60 speed samples per running job, one a second.
     private(set) var speedHistory: [Job.ID: [Double]] = [:]
+    /// The last half hour of every torrent that is active, both ways.
+    private(set) var torrentSpeeds: [Job.ID: SpeedLog] = [:]
 
     // MARK: View state
 
@@ -218,8 +220,14 @@ final class AppModel {
         case .activity(let id, let activity):
             // A torrent reports every second; a row that has nothing new is not redrawn.
             if let box = boxes[id], box.row.activity != activity { box.row.activity = activity }
+            if let torrent = activity.torrent, let row = boxes[id]?.row {
+                torrentSpeeds[id, default: SpeedLog()].add(
+                    down: row.speed ?? 0, up: torrent.uploadBytesPerSecond, at: now())
+            }
             if activity.torrent != nil, sort.column?.isVolatile == true { scheduleResort() }
         case .summary(let new):
+            // The queue sends a summary after the progress it counts: the rows change with it.
+            applyPending()
             if new != summary {
                 summary = new
                 let resumes = new.nextScheduleChange.flatMap { $0.resumes ? $0.date : nil }
@@ -265,21 +273,22 @@ final class AppModel {
         lastApplied[id] = nil
         lastSample[id] = nil
         speedHistory[id] = nil
+        torrentSpeeds[id] = nil
         if detailsID == id { detailsID = nil }
         setNeedsRebuild()
     }
 
-    /// At most one update per job per 250 ms; the latest one waits its turn.
+    /// Waits for the summary that counts it, at most four times a second, so that the rows and the
+    /// status bar never disagree. Without one it is shown after 250 ms.
     private func receive(_ progress: JobProgress) {
-        let id = progress.jobID
-        guard boxes[id] != nil else { return }
+        guard boxes[progress.jobID] != nil else { return }
+        pending[progress.jobID] = progress
+        scheduleFlush()
+    }
+
+    private func applyPending() {
         let instant = now()
-        if let last = lastApplied[id], instant - last < Self.progressInterval {
-            pending[id] = progress
-            scheduleFlush()
-        } else {
-            apply(progress, at: instant)
-        }
+        for progress in pending.values { apply(progress, at: instant) }
     }
 
     private func apply(_ progress: JobProgress, at instant: ContinuousClock.Instant) {
@@ -350,11 +359,11 @@ final class AppModel {
         var members: [SidebarItem: [Job.ID]] = [:]
         var counts: [SidebarItem: Int] = [:]
         for job in jobs {
-            for item in SidebarItem.library where item.contains(job) { members[item, default: []].append(job.id) }
+            for item in SidebarItem.filters where item.contains(job) { members[item, default: []].append(job.id) }
             members[.category(job.category), default: []].append(job.id)
             if job.status != .completed { counts[.category(job.category), default: 0] += 1 }
         }
-        for item in [SidebarItem.all, .active, .queued, .failed, .seeding] { counts[item] = members[item]?.count ?? 0 }
+        for item in [SidebarItem.all, .active, .queued, .failed, .seeding, .torrentsDownloading, .torrentsPaused, .torrentsFailed] { counts[item] = members[item]?.count ?? 0 }
         membership = members
         badges = counts
         refreshVisible()

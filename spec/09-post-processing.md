@@ -50,7 +50,7 @@ Verification of adopted HyperDM downloads without a checksum: spec/03 section 5.
 | Policy | Behaviour |
 |---|---|
 | `number` | `FileName.deduplicated` (spec/02 section 7). |
-| `overwrite` | Move the existing file to the Trash, then rename. Never used for captured jobs (spec/07 section 3). |
+| `overwrite` | Move the existing file to the Trash, then rename. Never used for captured jobs (spec/07 section 3), nor for jobs a feed added without the owner looking (`JobOrigin.isUnattended`): those get a number instead. |
 | `skip` | Keep the existing file; move the new part file to the Trash; job completes with a warning. |
 | `ask` | Job waits in `processing` with an alert: Replace, Keep Both, Skip. |
 

@@ -26,8 +26,9 @@ enum ExtractorFailure: Error, Equatable {
 
 /// One of the tools of spec/09 section 5.3 and the exact way it is called. Every call is an argument
 /// array, run under `sandbox-exec` with no network and no right to write anywhere but the folder
-/// being extracted into. That holds whatever the archive's entry names say and however two tools
-/// read the same file differently.
+/// being extracted into. Of the owner's home it can read only the archive, and it can start no other
+/// program and, but for unar, reach no system service. That holds whatever the archive's entry names
+/// say and however two tools read the same file differently.
 struct Extractor: Sendable {
     enum Kind: Sendable, Equatable { case sevenZip, unar, bsdtar, ditto }
 
@@ -39,6 +40,8 @@ struct Extractor: Sendable {
     /// 7-Zip only: when it is given up on. Its patience is longer than bsdtar's, since a test shows its
     /// progress only by the percentages and by what is read from the disk.
     var watch: ProcessRunner.Watch?
+    /// Nothing in here can be read but the archive and what is extracted.
+    var home = NSHomeDirectory()
 
     static let sandbox = "/usr/bin/sandbox-exec"
     static let listingLimit = 32 * 1024 * 1024
@@ -99,31 +102,64 @@ struct Extractor: Sendable {
     // MARK: Running
 
     private static let environment = [
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(),
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/var/empty",
         "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8",
     ]
 
-    /// The command line that confines `executable`. `writable` is passed as a parameter of the
-    /// profile, never written into its text.
-    static func confined(_ executable: String, _ arguments: [String], writable: String?) -> [String] {
-        var allowed = "(literal \"/dev/null\")"
-        var result: [String] = []
-        if let writable {
-            allowed += " (subpath (param \"OUT\"))"
-            result += ["-D", "OUT=\(writable)"]
+    /// The command line that confines `executable`. Paths are passed as parameters of the profile, never
+    /// written into its text, and are resolved first, because the rules compare real paths.
+    func confined(_ executable: String, _ arguments: [String], reading: [String], writable: String?) -> [String] {
+        var parameters: [String] = []
+        func parameter(_ path: String) -> String {
+            let name = "P\(parameters.count / 2)"
+            parameters += ["-D", "\(name)=\(ExtractedTree.realPath(path) ?? path)"]
+            return "(param \"\(name)\")"
         }
-        result += ["-p", "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* \(allowed))"]
-        return result + [executable] + arguments
+        let programs = Self.programs(executable).map { "(literal \(parameter($0)))" }.joined()
+        // Their folders too, but only the list of names: 7-Zip looks there when a name has a `*` or `?`.
+        let folders = Set(reading.map { ($0 as NSString).deletingLastPathComponent }).sorted()
+        let files = (reading + folders).map { "(literal \(parameter($0)))" }.joined()
+        let output = writable.map { "(subpath \(parameter($0)))" } ?? ""
+        var rules = """
+        (version 1)(allow default)(deny network*)
+        (deny file-write*)(allow file-write* (literal "/dev/null") \(output))
+        (deny process-exec*)(allow process-exec-interpreter)(allow process-exec* \(programs))
+        (deny file-read* (subpath \(parameter(home))))
+        (allow file-read-metadata (subpath \(parameter(home))))
+        (allow file-read* \(programs) \(files) \(output))
+        """
+        // unar is built on Foundation, and what that asks for has not been tried.
+        if kind != .unar { rules += "(deny mach-lookup)" }
+        return parameters + ["-p", rules, executable] + arguments
+    }
+
+    /// The files that have to be started for `executable` to run. Homebrew's 7zz is a script that does
+    /// nothing but start the real one, so what a small script starts with `exec` belongs to it.
+    static func programs(_ executable: String) -> [String] {
+        var result: [String] = []
+        var next: String? = executable
+        while let path = next, result.count < 8 {
+            result.append(path)
+            next = nil
+            guard let file = FileHandle(forReadingAtPath: path) else { break }
+            defer { try? file.close() }
+            guard let data = try? file.read(upToCount: 4_096), data.starts(with: Array("#!".utf8)) else { break }
+            let text = String(decoding: data, as: UTF8.self)
+            // `/bin/sh` is only a stand-in for the shell that this link names.
+            if text.hasPrefix("#!/bin/sh"), let shell = ExtractedTree.realPath("/private/var/select/sh") { result.append(shell) }
+            next = text.firstMatch(of: /(?m)^\s*exec\s+(?:"(\/[^"$`\\]+)"|(\/[^\s"'$`\\;]+))/).flatMap { ($0.1 ?? $0.2).map(String.init) }
+        }
+        return result
     }
 
     func run(
-        _ executable: String, _ arguments: [String], password: String, writable: String? = nil,
+        _ executable: String, _ arguments: [String], password: String, reading: [String] = [], writable: String? = nil,
         directory: String, outputLimit: Int = 64 * 1024, dataOnly: Bool = false, timeout: Duration? = nil,
         inputFiles: [String] = [], onInput: (@Sendable (Int64) -> Void)? = nil, watch: ProcessRunner.Watch? = nil,
         onOutput: (@Sendable (Data) -> Void)? = nil
     ) async throws -> ProcessRunner.Result {
         var request = ProcessRunner.Request(
-            executable: Self.sandbox, arguments: Self.confined(executable, arguments, writable: writable),
+            executable: Self.sandbox, arguments: confined(executable, arguments, reading: reading, writable: writable),
             environment: Self.environment, directory: directory, input: Data((password + "\n").utf8))
         request.discardsErrors = dataOnly
         request.inputFiles = inputFiles
@@ -134,6 +170,10 @@ struct Extractor: Sendable {
         } catch is ProcessRunner.LaunchError {
             throw ExtractorFailure.damaged
         }
+    }
+
+    private static func files(_ source: ArchiveSource) -> [String] {
+        source.volumes.map { $0.path(percentEncoded: false) }
     }
 
     private static func folder(of source: ArchiveSource) -> String {
@@ -174,7 +214,7 @@ struct Extractor: Sendable {
         let folder = Self.folder(of: source)
         switch kind {
         case .sevenZip:
-            let result = try await run(path, ["l", "-slt", "-sccUTF-8", "-spd", "--", file], password: password,
+            let result = try await run(path, ["l", "-slt", "-sccUTF-8", "-spd", "--", file], password: password, reading: Self.files(source),
                                        directory: folder, outputLimit: Self.listingLimit)
             guard result.status <= 1 else { throw Self.failure(result, source) }
             let text = result.text
@@ -183,7 +223,7 @@ struct Extractor: Sendable {
             let volumes = text.firstMatch(of: /(?m)^Volumes = (\d+)$/).flatMap { Int($0.1) }
             return Listing(entries: entries, volumes: volumes)
         case .bsdtar, .ditto:
-            let result = try await run("/usr/bin/bsdtar", ["--numeric-owner", "-tvf", file], password: "",
+            let result = try await run("/usr/bin/bsdtar", ["--numeric-owner", "-tvf", file], password: "", reading: Self.files(source),
                                        directory: folder, outputLimit: Self.listingLimit)
             guard result.status == 0, !result.truncated, let entries = ArchiveListing.parseTar(result.text) else {
                 throw ExtractorFailure.damaged
@@ -193,7 +233,7 @@ struct Extractor: Sendable {
             let lsar = (path as NSString).deletingLastPathComponent + "/lsar"
             guard FileManager.default.isExecutableFile(atPath: lsar) else { return Listing() }
             let secret = password.isEmpty ? [] : ["-password", password]
-            let result = try await run(lsar, ["-j"] + secret + [file], password: "", directory: folder,
+            let result = try await run(lsar, ["-j"] + secret + [file], password: "", reading: Self.files(source), directory: folder,
                                        outputLimit: Self.listingLimit, dataOnly: true)
             guard result.status == 0, !result.truncated, let entries = ArchiveListing.parseLsar(result.output) else {
                 throw password.isEmpty ? ExtractorFailure.wrongPassword : .damaged
@@ -210,7 +250,7 @@ struct Extractor: Sendable {
             guard read <= Self.maximumLinks else { throw ExtractorFailure.damaged }
             let result = try await run(
                 path, ["e", "-so", "-bd", "-spd", "--", source.first.path(percentEncoded: false), entries[index].path],
-                password: password, directory: Self.folder(of: source), outputLimit: 4_096, dataOnly: true)
+                password: password, reading: Self.files(source), directory: Self.folder(of: source), outputLimit: 4_096, dataOnly: true)
             guard result.status == 0, !result.truncated, !result.output.isEmpty,
                   let target = String(data: result.output, encoding: .utf8) else {
                 if result.status != 0 {
@@ -233,17 +273,17 @@ struct Extractor: Sendable {
         let result: ProcessRunner.Result
         switch kind {
         case .sevenZip:
-            result = try await run(path, ["t", "-bsp1", "-sccUTF-8", "-spd", "--", file], password: password,
+            result = try await run(path, ["t", "-bsp1", "-sccUTF-8", "-spd", "--", file], password: password, reading: Self.files(source),
                                    directory: folder, onOutput: Self.percentages(progress))
         case .bsdtar, .ditto:
             // The content goes to the pipe and is dropped.
-            result = try await run("/usr/bin/bsdtar", ["-x", "-O", "-f", file], password: "", directory: folder,
+            result = try await run("/usr/bin/bsdtar", ["-x", "-O", "-f", file], password: "", reading: Self.files(source), directory: folder,
                                    outputLimit: 4_096, dataOnly: false)
         case .unar:
             let lsar = (path as NSString).deletingLastPathComponent + "/lsar"
             guard FileManager.default.isExecutableFile(atPath: lsar) else { return }
             let secret = password.isEmpty ? [] : ["-password", password]
-            result = try await run(lsar, ["-t"] + secret + [file], password: "", directory: folder)
+            result = try await run(lsar, ["-t"] + secret + [file], password: "", reading: Self.files(source), directory: folder)
         }
         let limit: Int32 = kind == .sevenZip ? 1 : 0
         guard result.status <= limit else {
@@ -257,10 +297,11 @@ struct Extractor: Sendable {
     ]
 
     /// Extracts into `destination`, which is inside `staging`, the only folder the tool can write
-    /// to. Returns false when the tool finished with warnings.
+    /// to. Returns false when the tool finished with warnings. It is stopped once it has written more
+    /// than `limit` bytes, or, with `watchesFolder`, once `staging` holds more than that.
     func extract(
-        _ source: ArchiveSource, password: String, into destination: String, staging: String,
-        progress: @escaping @Sendable (Double) -> Void
+        _ source: ArchiveSource, password: String, into destination: String, staging: String, limit: Int64,
+        watchesFolder: Bool = false, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Bool {
         let file = source.first.path(percentEncoded: false)
         let arguments: [String]
@@ -277,9 +318,15 @@ struct Extractor: Sendable {
         case .ditto:
             arguments = ["-x", "-k", file, destination]
         }
+        var watch = watch ?? ProcessRunner.Watch().patient
+        watch.writeLimit = min(watch.writeLimit, limit)
+        if watchesFolder {
+            watch.folder = staging
+            watch.tick = min(watch.tick, .seconds(1))
+        }
         let result = try await run(
-            path, arguments, password: kind == .sevenZip ? password : "", writable: staging, directory: destination,
-            onOutput: kind == .sevenZip ? Self.percentages(progress) : nil)
+            path, arguments, password: kind == .sevenZip ? password : "", reading: Self.files(source), writable: staging, directory: destination,
+            watch: watch, onOutput: kind == .sevenZip ? Self.percentages(progress) : nil)
         if result.status == 0 { return true }
         if kind == .sevenZip, result.status == 1 { return false }
         throw Self.failure(result, source)

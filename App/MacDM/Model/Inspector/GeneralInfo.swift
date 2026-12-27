@@ -7,7 +7,7 @@ struct InfoLine: Identifiable, Equatable {
     enum ID: String, CaseIterable {
         case status, size, selected, downloaded, uploaded, ratio, uploadSpeed, peers, availability
         case added, started, completed, seedingSince
-        case infoHash, privacy, pieces, encryption, portForwarding
+        case infoHash, infoHashV2, version, privacy, pieces, comment, creator, made, encryption, portForwarding
     }
 
     var id: ID
@@ -55,7 +55,21 @@ extension InspectorModel {
             dates.append(line(.seedingSince, String(localized: "Seeding since"), date(since)))
         }
 
-        var about = [line(.infoHash, String(localized: "Info hash"), torrent.infoHash)]
+        var about: [InfoLine] = []
+        // Of a version 2 torrent the short hash is only the beginning of the long one.
+        if torrent.metaVersion != .v2 || torrent.infoHashV2 == nil {
+            about.append(line(.infoHash, torrent.infoHashV2 == nil ? String(localized: "Info hash") : String(localized: "Info hash, version 1"),
+                              torrent.infoHash))
+        }
+        if let hash = torrent.infoHashV2 { about.append(line(.infoHashV2, String(localized: "Info hash, version 2"), hash)) }
+        if let version = torrent.metaVersion {
+            let format = switch version {
+            case .v1: String(localized: "BitTorrent version 1")
+            case .v2: String(localized: "BitTorrent version 2")
+            case .hybrid: String(localized: "Both BitTorrent versions")
+            }
+            about.append(line(.version, String(localized: "Format"), format))
+        }
         about.append(line(.privacy, String(localized: "Privacy"), torrent.isPrivate
             ? String(localized: "Private: peers come from its trackers only")
             : String(localized: "Public")))
@@ -63,6 +77,9 @@ extension InspectorModel {
             about.append(line(.pieces, String(localized: "Pieces"), String(
                 localized: "\(torrent.pieceCount) pieces, \(Format.bytes(torrent.pieceLength)) each")))
         }
+        if let comment = torrent.comment.flatMap(Self.plain) { about.append(line(.comment, String(localized: "Comment"), comment)) }
+        if let creator = torrent.creator.flatMap(Self.plain) { about.append(line(.creator, String(localized: "Made with"), creator)) }
+        if let made = torrent.creationDate { about.append(line(.made, String(localized: "Made on"), date(made))) }
 
         var encryption = switch app.settings.torrentEncryption {
         case .prefer: String(localized: "Preferred")
@@ -105,8 +122,26 @@ extension InspectorModel {
         app.perform(.showInFinder, on: [job.id])
     }
 
-    func copyInfoHash() {
-        guard let job else { return }
-        app.perform(.copyInfoHash, on: [job.id])
+    /// The hash that `line` shows.
+    func copyHash(_ line: InfoLine.ID) {
+        guard let torrent = job?.torrent else { return }
+        switch line {
+        case .infoHash: app.copy(torrent.infoHash)
+        case .infoHashV2: if let hash = torrent.infoHashV2 { app.copy(hash) }
+        default: break
+        }
+    }
+
+    static let maximumText = 500
+
+    /// Text from the maker of the torrent, whom nobody knows: shortened, and without the marks that
+    /// make text read differently from what it is.
+    static func plain(_ text: String) -> String? {
+        let marks: Set<Unicode.Scalar> = ["\u{200E}", "\u{200F}", "\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
+                                          "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{061C}"]
+        let clean = String(String.UnicodeScalarView(text.unicodeScalars.prefix(maximumText * 8).filter { !marks.contains($0) }))
+        let short = clean.prefix(maximumText).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !short.isEmpty else { return nil }
+        return clean.count > maximumText ? short + "…" : short
     }
 }

@@ -333,6 +333,38 @@ import Testing
         #expect(elsewhere.requests.first?.contains("Authorization") == false)
     }
 
+    @Test func aFeedOnTheInternetIsNotSentOnToThisMac() async throws {
+        let h = try await Harness.start()
+        try h.write(Fixtures.rss([Fixtures.item(1)]))
+        let feed = Feed(url: RemoteStandIn.url("feed", ["to": h.url().absoluteString]))
+        await #expect(throws: FeedError.self) { try await h.controller.add(feed, downloadExisting: nil) }
+        await #expect(throws: FeedError.self) { try await h.controller.preview(feed.url) }
+        #expect(try h.requests().isEmpty)
+        // The owner may add the same address directly.
+        try await h.controller.add(Feed(url: h.url()), downloadExisting: nil)
+        #expect(try h.requests().count == 1)
+    }
+
+    @Test func filesNearerThanTheFeedAreNotQueued() async throws {
+        let h = try await Harness.start()
+        let near = ["http://127.0.0.1:9/a.mp3", "http://nas.local/b.torrent", "http://192.168.1.1/reboot"]
+        let items = near.enumerated().map { Fixtures.item($0 + 1, url: $1) } + [Fixtures.item(4)]
+        let feed = Feed(url: RemoteStandIn.url("feed", ["body": Fixtures.rss(items)]), autoDownload: true)
+        try await h.controller.add(feed, downloadExisting: 10)
+        #expect(h.queue.urls == ["http://example.invalid/files/episode4.mp3"])
+        let states = await h.states(feed.id)
+        #expect(states.values.count { if case .skipped = $0 { true } else { false } } == 3)
+
+        // Nor with the Download button: the list does not show where a file is.
+        let refused = try #require(await h.controller.items(feed.id).first { if case .skipped = $0.state { true } else { false } })
+        let outcomes = await h.controller.download(refused.id, in: feed.id)
+        #expect(outcomes.count == 1 && h.queue.drafts.count == 1)
+
+        // A feed on this Mac may point here.
+        try await h.add(Fixtures.rss(items), downloadExisting: 10)
+        #expect(h.queue.urls.count == 5)
+    }
+
     @Test func requestSettings() {
         let request = FeedFetcher.request(URL(string: "http://127.0.0.1/f")!, etag: nil, lastModified: nil,
                                           userAgent: "agent", authorization: nil)

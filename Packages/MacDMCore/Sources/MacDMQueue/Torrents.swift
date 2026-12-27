@@ -259,6 +259,7 @@ extension QueueController {
                 $0.torrent?.seedPolicy = torrent?.seedPolicy
                 $0.torrent?.options = old.options
                 $0.torrent?.isPrivate = new.isPrivate
+                $0.torrent?.hasEditedTrackers = !new.isPrivate && old.hasEditedTrackers
                 $0.totalBytes = new.wantedBytes
             }
             $0.torrent?.trackers = learns && new.isPrivate ? new.trackers : trackers
@@ -355,7 +356,13 @@ extension QueueController {
             // Good for the first start only. After that there is a record.
             if new.metadataComplete { state.options.skipsCheck = false }
             state.magnet = old.magnet ?? new.magnet
-            if !new.isPrivate { state.trackers = Self.union(old.trackers, new.trackers) }
+            if old.hasEditedTrackers {
+                // The owner's list is kept as the owner left it, whatever order the session works in.
+                state.trackers = old.trackers
+                state.hasEditedTrackers = true
+            } else if !new.isPrivate, !new.hasEditedTrackers {
+                state.trackers = Self.union(old.trackers, new.trackers)
+            }
             // Said while the client was still at it.
             if old.seeding == .stopped(.byOwner), job.status == .completed { state.seeding = old.seeding }
             $0.torrent = state

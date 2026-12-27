@@ -164,15 +164,33 @@ struct TorrentModelTests {
         #expect(Set(fixture.model.visible.map(\.id)) == [seeding.id, stopped.id])
         fixture.model.sidebar = .seeding
         #expect(fixture.model.visible.map(\.id) == [seeding.id] && fixture.model.badges[.seeding] == 1)
+        var running = torrent(), paused = torrent(), failed = torrent()
+        (running.status, paused.status, failed.status) = (.running, .paused, .failed)
+        fixture.show([running, paused, failed])
+        for (item, job) in [(SidebarItem.torrentsDownloading, running), (.torrentsPaused, paused), (.torrentsFailed, failed)] {
+            fixture.model.sidebar = item
+            #expect(fixture.model.visible.map(\.id) == [job.id] && fixture.model.badges[item] == 1)
+        }
+        // The shortcuts that were there keep their numbers.
+        #expect(SidebarItem.filters.prefix(7) == [.all, .active, .queued, .completed, .failed, .torrents, .seeding])
+        draw(Sidebar(model: fixture.model))
         #expect(SidebarItem(rawValue: SidebarItem.search.rawValue) == .search && !SidebarItem.search.showsDownloads)
     }
 
     @Test func torrentColumnsAreHiddenUntilAskedFor() {
-        for column in [SortColumn.seeds, .peers, .ratio, .uploaded, .uploadSpeed] {
+        for column in [SortColumn.seeds, .peers, .ratio, .uploaded, .uploadSpeed, .downloadLimit, .tracker, .completedOn] {
             #expect(!TableColumnID.isDefaultVisible(column) && !TableColumnID.title(column).isEmpty)
         }
         let few = JobRow(job: torrent(), activity: JobActivity(torrent: TorrentActivity(phase: .seeding, ratio: 0.2, seedsConnected: 1)))
         let many = JobRow(job: torrent(), activity: JobActivity(torrent: TorrentActivity(phase: .seeding, ratio: 2, seedsConnected: 9)))
+        var slow = few, first = few
+        slow.job.speedLimit = 1_000
+        slow.job.completedAt = Date(timeIntervalSince1970: 5)
+        first.job.completedAt = Date(timeIntervalSince1970: 1)
+        slow.job.torrent?.trackers = [["https://t.example.com/secretkey/announce"]]
+        #expect(slow.trackerHost == "t.example.com")
+        #expect(TableSort.compare(slow, first, by: .downloadLimit) == .orderedAscending)
+        #expect(TableSort.compare(first, slow, by: .completedOn) == .orderedAscending)
         #expect(TableSort.compare(few, many, by: .seeds) == .orderedAscending)
         #expect(TableSort.compare(many, few, by: .ratio) == .orderedDescending)
     }

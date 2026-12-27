@@ -13,7 +13,7 @@ test("manifest permissions are exactly those of spec/07 section 4.1", () => {
   equal(manifest.manifest_version, 3);
   equal(manifest.permissions, ["downloads", "contextMenus", "storage", "activeTab", "scripting", "webRequest"]);
   equal(manifest.optional_permissions, ["cookies"]);
-  equal(manifest.host_permissions, ["http://127.0.0.1/*", "http://localhost/*"]);
+  equal(manifest.host_permissions, ["http://127.0.0.1/*"]);
   equal(manifest.optional_host_permissions, ["<all_urls>"]);
   for (const key of ["content_scripts", "externally_connectable", "web_accessible_resources"]) {
     equal(manifest[key], undefined, key);

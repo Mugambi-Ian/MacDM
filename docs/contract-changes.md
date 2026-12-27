@@ -139,3 +139,30 @@ All additive except the two marked "changed". New values have defaults, and data
 | MacDMTestSupport | `TestProxy`, `Version1Reference`, `Version2Reference.runPython` | Tests |
 | macdm-cli | `torrent create`; the tool now depends on `MacDMTorrent` | Creation without the app |
 | Tools/bep3 | A version 1 reference in Python, run by `scripts/test.sh` | Creation is checked against it |
+## Security review, follow-up
+
+All additive.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMModels | `JobOrigin.isUnattended` | A feed's job is added without the owner looking: it never overwrites a file |
+| MacDMModels | `URL.isNearer(than:)`, `JobRequest.refusesNearerAddresses` (false; `init(job:)` sets it for unattended jobs) | A redirect or playlist of a feed's download may not lead to the local network or this Mac from farther away |
+| MacDMFeeds | `FeedError.nearerAddress` | The same for the feed itself. Exhaustive switches need the case |
+| MacDMTestSupport | `RemoteStandIn` | Plays servers on the internet, without a network |
+## WP35b: the interface of the later torrent packages, archive results, list fixes
+
+Additive unless it says otherwise.
+
+| Module | Change | Why |
+|---|---|---|
+| MacDMQueue | `QueueController.setTrackers(_:_:)`, `trackerAddresses(_:)` (`TorrentTrackers.swift`) | The inspector edits the list of a torrent whether it runs or not |
+| MacDMQueue | Behaviour: a tracker list that the owner changed is no longer joined with the one in the client's next report, or in metadata that arrives later | A removed tracker came back |
+| MacDMModels | `Job.extraction: ExtractionResult?` (`folder`, `problem`); absent in older data | What a row says after extracting |
+| MacDMQueue | `QueueController.setExtraction(_:_:)` (`Extraction.swift`) | "Extract", the other parts of a set, and dismissing the warning |
+| MacDMPost | `PostProcessor.ExtractionFailure`, `extractionFailures()` | Automatic extractions that fail are notified |
+| MacDMPost | `PostProcessor.unpacksRar(sevenZip:)` | Settings says when the 7-Zip it found cannot unpack RAR |
+| MacDMPost | Text: without any 7-Zip the message asks to install MacDM again, not to install 7-Zip | MacDM carries its own |
+| MacDMModels | `ByteCount.text(_:)`; also used by the space error, the import report and `macdm-cli` | One spelling of sizes |
+| App | `QueueFacade.setTrackers`, `trackerAddresses`, `setExtraction`, with defaults | |
+| App | `PathControl` is replaced by `FolderLabel`; `InspectorModel.copyInfoHash()` by `copyHash(_:)`; `Format.added(_:)` takes `now:` | |
+| App | Progress is shown with the summary that counts it, instead of at once and then every 250 ms | Rows and status bar agree |

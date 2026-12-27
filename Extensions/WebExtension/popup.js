@@ -59,7 +59,7 @@ async function refresh() {
     fill("media", state.media.map((item) => {
       const url = new URL(item.url);
       return downloadRow(`${url.hostname} · ${M_TYPES[item.kind]}`, {
-        type: "downloadMedia", url: item.url, tabId: tab.id, pageURL: tab.url,
+        type: "downloadMedia", url: item.url, tabId: tab.id, pageURL: tab.url, incognito: tab.incognito,
       });
     }));
   }
@@ -91,7 +91,9 @@ async function start() {
   if (state?.showLinks && state.connection === "connected") {
     const result = await send({ type: "pageLinks", tabId: tab?.id });
     fill("links", (result?.links ?? []).slice(0, 20).map((url) =>
-      downloadRow(fileLabel(url), { type: "downloadLink", url, tabId: tab.id, pageURL: tab.url })));
+      downloadRow(fileLabel(url), {
+        type: "downloadLink", url, tabId: tab.id, pageURL: tab.url, incognito: tab.incognito,
+      })));
   }
   // The app allows 60 requests a minute.
   setInterval(refresh, 3000);

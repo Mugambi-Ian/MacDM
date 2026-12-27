@@ -20,6 +20,7 @@ struct MainWindow: View {
                     prompt: Text("Search"))
         .toolbar(id: "main") { MainToolbar(model: model) }
         .quickLookPreview($model.quickLookURL, in: model.quickLookURLs)
+        .task { await RelativeClock.shared.run() }
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .sheet(item: $model.addRequest) { request in AddSheet(model: model, request: request) }

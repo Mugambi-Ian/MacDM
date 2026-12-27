@@ -76,8 +76,8 @@ struct ArchiveExtraction: Sendable {
                         case .needsRarSevenZip(let need): return .needsRarSevenZip(need)
                         }
                     }
-                    if !testOnly, let refusal = space(for: source, entries: entries, in: folder) { return refusal }
                 }
+                if !testOnly, let refusal = space(for: source, entries: listing.entries ?? [], in: folder) { return refusal }
                 if usesBsdtarForRar { break }
                 try await Self.typed { try await extractor.test(source, password: password, progress: progress) }
                 break
@@ -115,7 +115,7 @@ struct ArchiveExtraction: Sendable {
                 return try outcome(for: error, source)
             }
         }
-        return try await extract(source, volumes: volumes, with: extractor, password: password, listed: listed ?? [],
+        return try await extract(source, volumes: volumes, with: extractor, password: password, listed: listed,
                                  usesBsdtarForRar: usesBsdtarForRar, progress: progress)
     }
 
@@ -163,8 +163,12 @@ struct ArchiveExtraction: Sendable {
         return .diskFull(EngineError.insufficientDiskSpace(needed: needed, available: available).jobError())
     }
 
+    /// For an archive whose content is not known beforehand: the free space, less some for everything
+    /// else on the disk and for what is written before the limit is noticed.
+    static func spaceLimit(_ available: Int64) -> Int64 { max(0, available - min(available / 10, 4 << 30)) }
+
     private func extract(
-        _ source: ArchiveSource, volumes: [URL], with extractor: Extractor, password: String, listed: [ArchiveEntry],
+        _ source: ArchiveSource, volumes: [URL], with extractor: Extractor, password: String, listed: [ArchiveEntry]?,
         usesBsdtarForRar: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Outcome {
         let folder = source.first.deletingLastPathComponent()
@@ -177,6 +181,17 @@ struct ArchiveExtraction: Sendable {
         let content = staging + "/content"
         guard mkdir(content, 0o755) == 0 else { return .failed("The folder to extract into could not be made.") }
 
+        // Two tools can read one file differently, so what was listed is no promise.
+        let isListed = listed != nil
+        let available = availableSpace(folder)
+        let limit = listed.map(Extractor.writeLimit) ?? available.map(Self.spaceLimit) ?? .max
+        let listed = listed ?? []
+        func tooMuch() -> Outcome? {
+            let size = ExtractedTree.size(content)
+            guard size > limit else { return nil }
+            guard !isListed else { return .failed("It holds more than it says.") }
+            return .diskFull(EngineError.insufficientDiskSpace(needed: max(size, available ?? 0), available: available ?? 0).jobError())
+        }
         var warnings: [String] = []
         var verified = true
         do {
@@ -187,10 +202,13 @@ struct ArchiveExtraction: Sendable {
                 if !clean { warnings.append("The unpacker reported problems; check the extracted files.") }
             } else {
                 let clean = try await extractor.extract(
-                    source, password: password, into: content, staging: staging, progress: progress)
+                    source, password: password, into: content, staging: staging, limit: limit,
+                    watchesFolder: !isListed, progress: progress)
                 if !clean { warnings.append("7-Zip reported problems; check the extracted files.") }
             }
         } catch let failure as ExtractorFailure {
+            try Task.checkCancellation()
+            if !isListed, let refusal = tooMuch() { return refusal }
             return try outcome(for: failure, source)
         }
         try Task.checkCancellation()
@@ -199,6 +217,7 @@ struct ArchiveExtraction: Sendable {
         let mark = Quarantine.read(source.first)
         guard around == ["content"], ExtractedTree.secure(URL(filePath: content, directoryHint: .isDirectory), quarantine: mark)
         else { return .hostile }
+        if let refusal = tooMuch() { return refusal }
         if usesBsdtarForRar {
             switch try RarVerification.check(content, listed, progress: { progress(0.9 + $0 * 0.1) }) {
             case .correct(let unchecked):

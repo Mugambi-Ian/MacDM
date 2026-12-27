@@ -16,6 +16,11 @@ public struct EngineWebSeeds: WebSeedFetching {
 
     public func makeConnection() -> any WebSeedConnection { Connection(engine: engine) }
 
+    /// A web seed is chosen by a stranger. The torrent client judges the address in the torrent, and this
+    /// keeps the server there from sending MacDM on to something nearer than itself: from the internet
+    /// to the owner's network, or from there to this Mac.
+    static func mayRedirect(from origin: URL, to target: URL) -> Bool { !target.isNearer(than: origin) }
+
     private actor Connection: WebSeedConnection {
         private let engine: DownloadEngine
         private var connection: FetchConnection?
@@ -28,7 +33,7 @@ public struct EngineWebSeeds: WebSeedFetching {
             if connection == nil {
                 // No job's cookies or credentials: a torrent's maker chose this address.
                 let request = JobRequest(sources: [Source(url: url)], destinationDirectory: "", inlineSecrets: JobSecrets())
-                let made = await engine.makeFetchSession(request).makeConnection()
+                let made = await engine.makeFetchSession(request).makeConnection(mayRedirect: EngineWebSeeds.mayRedirect)
                 guard !isClosed else {
                     made.close()
                     throw .stopped

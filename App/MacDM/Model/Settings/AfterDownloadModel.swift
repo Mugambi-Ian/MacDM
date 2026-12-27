@@ -20,7 +20,15 @@ final class AfterDownloadModel {
         }
     }
 
+    /// For archives other than RAR: that copy is built without what RAR needs.
     static let installCommand = "brew install sevenzip"
+
+    enum SevenZipState: Equatable {
+        case fine
+        /// MacDM's own is gone, and the one found instead does not decompress RAR.
+        case withoutRar
+        case missing
+    }
 
     var question: CommandQuestion?
     private(set) var commandOutput: String?
@@ -28,15 +36,19 @@ final class AfterDownloadModel {
     private(set) var isTesting = false
     /// nil until looked for.
     private(set) var extractor: String?
-    private(set) var needsSevenZip = false
+    /// What is wrong with the 7-Zip that MacDM carries, if anything.
+    private(set) var sevenZip = SevenZipState.fine
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let tools: any ToolLocating
+    @ObservationIgnored private let unpacksRar: @Sendable (String) async -> Bool
     @ObservationIgnored let actions: PostActions
 
-    init(app: AppModel, tools: any ToolLocating = ToolLocator(), actions: PostActions? = nil) {
+    init(app: AppModel, tools: any ToolLocating = ToolLocator(), actions: PostActions? = nil,
+         unpacksRar: @escaping @Sendable (String) async -> Bool = { await PostProcessor.unpacksRar(sevenZip: $0) }) {
         self.app = app
         self.tools = tools
+        self.unpacksRar = unpacksRar
         self.actions = actions ?? PostActions(
             settings: { [weak app] in await app?.settings ?? Settings() }, secrets: app.support.secrets)
     }
@@ -141,13 +153,13 @@ final class AfterDownloadModel {
     func lookForExtractor() async {
         if let found = await tools.locate(.sevenZip, preferredPath: nil) {
             extractor = String(localized: "7-Zip at \(found.path)")
-            needsSevenZip = false
+            sevenZip = await unpacksRar(found.path) ? .fine : .withoutRar
         } else if let found = await tools.locate(.unar, preferredPath: nil) {
             extractor = String(localized: "unar at \(found.path)")
-            needsSevenZip = false
+            sevenZip = .fine
         } else {
-            extractor = String(localized: "7-Zip not installed")
-            needsSevenZip = true
+            extractor = String(localized: "7-Zip not found")
+            sevenZip = .missing
         }
     }
 

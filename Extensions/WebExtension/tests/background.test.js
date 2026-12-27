@@ -46,6 +46,17 @@ test("incognito downloads send no cookies", async () => {
   equal(world.cookieReads, []);
 });
 
+test("a private window never sends the normal profile's cookies, whichever way it asks", async () => {
+  const stored = { sendCookies: true, interceptClicks: true };
+  const tab = { id: 7, url: "https://h.test/page", incognito: true };
+  const world = makeWorld({ stored });
+  await world.background.onMenu({ menuItemId: "link", linkUrl: "https://h.test/a.zip" }, tab);
+  equal((await world.message({ type: "handoff", url: "https://h.test/b.zip" }, { url: tab.url, tab })).ok, true);
+  await world.message({ type: "downloadLink", url: "https://h.test/c.zip", tabId: 7, incognito: true });
+  equal(world.posts().length, 3);
+  equal(world.cookieReads, []);
+});
+
 test("server down: the browser downloads", async () => {
   const world = makeWorld({ server: { ping: "down", settings: "down", post: "down" } });
   equal((await download(world)).suggested, 1);

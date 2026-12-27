@@ -57,12 +57,12 @@ struct FeedDetailView: View {
     private func timing(_ feed: Feed) -> String {
         var parts: [String] = []
         if let checked = feed.lastChecked {
-            parts.append(String(localized: "Checked \(checked.formatted(.relative(presentation: .named)))"))
+            parts.append(String(localized: "Checked \(Format.relative(checked, now: RelativeClock.shared.now))"))
         }
         if !feed.enabled {
             parts.append(String(localized: "Disabled"))
         } else if let next = model.nextChecks[feedID] {
-            parts.append(String(localized: "Next check \(next.formatted(.relative(presentation: .named)))"))
+            parts.append(String(localized: "Next check \(Format.relative(next, now: RelativeClock.shared.now))"))
         }
         return parts.joined(separator: " · ")
     }

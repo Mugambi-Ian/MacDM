@@ -53,10 +53,12 @@ struct ExtractStage: PipelineStage {
         if case .extracted = outcome { done = true }
         await coordinator.release(setID, extracted: done)
         Self.record(outcome, source, setID: setID, in: &context)
+        if !testOnly { Self.noteResult(outcome, source, setID: setID, in: &context) }
         if case .extracted(let folder, _, _, _) = outcome,
            let problem = try await context.services.announceExtraction(
                context, archive: source.first.lastPathComponent, folder: folder) {
             context.warn(problem)
+            context.job.extraction?.add(problem)
         }
     }
 
@@ -123,6 +125,23 @@ struct ExtractStage: PipelineStage {
         }
     }
 
+    /// For the row and the notification: a warning in the details is easily missed.
+    private static func noteResult(
+        _ outcome: ArchiveExtraction.Outcome, _ source: ArchiveSource, setID: String, in context: inout PostContext
+    ) {
+        switch outcome {
+        case .extracted(let folder, _, let warnings, _):
+            context.job.extraction = ExtractionResult(folder: folder, warnings: warnings)
+        case .tested: context.job.extraction = nil
+        default:
+            let name = source.first.lastPathComponent
+            let problem = message(outcome, name: name)
+            context.job.extraction = ExtractionResult(problem: problem)
+            context.services.extractionFailures.send(PostProcessor.ExtractionFailure(
+                jobID: context.job.id, setID: setID, archiveName: name, message: problem))
+        }
+    }
+
     /// What the owner is told when an archive was not extracted.
     static func message(_ outcome: ArchiveExtraction.Outcome, name: String) -> String {
         switch outcome {
@@ -139,7 +158,7 @@ struct ExtractStage: PipelineStage {
             “\(name)” could not be unpacked correctly, so nothing was kept. It is damaged, or macOS cannot read \
             it. MacDM’s own 7-Zip, which could tell, is missing. Install MacDM again to get it back.
             """
-        case .noExtractor: "7-Zip is not installed, so “\(name)” was not extracted."
+        case .noExtractor: "MacDM’s own 7-Zip is missing, so “\(name)” was not extracted. Install MacDM again to get it back."
         case .hostile: "Archive tried to write outside its folder, so “\(name)” was not extracted."
         case .damaged: "“\(name)” is damaged and was not extracted."
         case .passwordNeeded: "“\(name)” needs a password and was not extracted."
@@ -149,4 +168,12 @@ struct ExtractStage: PipelineStage {
         case .extracted, .tested: ""
         }
     }
+}
+
+extension ExtractionResult {
+    init(folder: URL, warnings: [String]) {
+        self.init(folder: folder.path(percentEncoded: false), problem: warnings.isEmpty ? nil : warnings.joined(separator: " "))
+    }
+
+    mutating func add(_ more: String) { problem = problem.map { $0 + " " + more } ?? more }
 }

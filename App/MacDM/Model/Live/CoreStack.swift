@@ -62,13 +62,18 @@ struct CoreStack: Sendable {
         hostProfiles = FileHostProfileStore(paths: paths)
         let snapshot = SettingsSnapshot(Settings(paths: paths))
         self.snapshot = snapshot
-        engine = DownloadEngine(environment: EngineEnvironment(
+        let engineEnvironment = EngineEnvironment(
             resumeStore: resume, secrets: secrets, hostProfiles: hostProfiles,
-            settings: { EngineSettings(snapshot.value) }, sessionFactory: sessionFactory))
+            settings: { EngineSettings(snapshot.value) }, sessionFactory: sessionFactory)
+        engine = DownloadEngine(environment: engineEnvironment)
         let list = JobList()
         self.actions = actions
-        torrents = TorrentClient(environment: TorrentEnvironment(
-            paths: paths, settings: { snapshot.value }, network: torrentAccess.policy, configureSession: trackerSession))
+        var torrentEnvironment = TorrentEnvironment(
+            paths: paths, settings: { snapshot.value }, network: torrentAccess.policy, configureSession: trackerSession)
+        // An engine of its own that is never given speed limits: the torrent client counts these bytes
+        // against its own, and limiting them twice would halve them.
+        torrentEnvironment.webSeeds = EngineWebSeeds(engine: DownloadEngine(environment: engineEnvironment))
+        torrents = TorrentClient(environment: torrentEnvironment)
         torrentFiles = FileTorrentStore(paths: paths)
         post = PostProcessor(environment: PostEnvironment(
             paths: paths, settings: { snapshot.value }, resumeStore: resume, secrets: secrets,

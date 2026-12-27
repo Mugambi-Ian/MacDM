@@ -67,6 +67,7 @@ enum FeedRules {
     static let noInclude = "does not match an include filter"
     static let excluded = "matches an exclude filter"
     static let wrongSize = "outside the size limits"
+    static let nearerAddress = "points to your network or this Mac"
     static let torrentUnsupported = "torrent not supported"
 
     struct Verdict {

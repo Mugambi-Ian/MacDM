@@ -241,6 +241,22 @@ actor SampleQueue: QueueFacade {
         changed(job)
     }
 
+    func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]] {
+        guard var job = jobs[id], var torrent = job.torrent else { throw .notActive }
+        try torrent.setTrackers(tiers)
+        job.torrent = torrent
+        changed(job)
+        return torrent.trackers
+    }
+
+    func trackerAddresses(_ id: Job.ID) async -> [[String]] { jobs[id]?.torrent?.trackers ?? [] }
+
+    func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async {
+        guard var job = jobs[id], job.extraction != result else { return }
+        job.extraction = result
+        changed(job)
+    }
+
     func updateLink(_ id: Job.ID, newURL: URL) async throws {
         guard var job = jobs[id] else { throw EngineError.jobNotFound }
         guard newURL.isWebURL, !job.sources.isEmpty else { throw EngineError.invalidURL }

@@ -44,7 +44,7 @@ private var fullJob: Job {
                               infoHashV2: String(repeating: "cd", count: 32), metaVersion: .hybrid,
                               hasEditedTrackers: true, comment: "c", creator: "p", creationDate: date),
         createdAt: date, startedAt: date, completedAt: date,
-        lastError: JobError(code: "stalled", message: "m", detail: "d", date: date), warnings: ["w"])
+        lastError: JobError(code: "stalled", message: "m", detail: "d", date: date), warnings: ["w"], extraction: ExtractionResult(folder: "/f", problem: "p"))
 }
 
 private var fullSettings: Settings {

@@ -364,7 +364,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
             }
             let job = try world.place(world.work.appending(path: "plain.zip"), as: name)
             let outcome = await Outcome(world.processor().run(job, partPath: ""))
-            #expect(outcome.warnings.isEmpty, "\(name)")
+            #expect(outcome.warnings.isEmpty && outcome.job?.extraction?.problem == nil && outcome.job?.extraction?.folder != nil, "\(name)")
             let folder = FileName.sanitise(String(name.dropLast(4)))
             #expect(world.listing(folder) == ["one.txt"], "\(name)")
         }
@@ -407,6 +407,8 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(world.listing() == ["set"])
         #expect(world.trash.contents.count == 3)
         #expect(last?.warnings == ["Extracted to “set”; the archive was moved to the Trash."])
+        // Not a problem to show on the row.
+        #expect(last?.job?.extraction?.problem == nil && last?.job?.extraction?.folder?.contains("set") == true)
     }
 
     @Test func aStrayVolumeThatWasNotReadStays() async throws {
@@ -446,6 +448,51 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
                          "com.example.tag", nil, 0, 0, 0) == 1)
     }
 
+    /// ditto gives back the access list that the archive carries. One that forbids attributes would
+    /// keep the quarantine mark off the file, and one that forbids deleting would outlive clean-up.
+    @Test func anAccessListInAMacZipDoesNotKeepTheQuarantineMarkOff() async throws {
+        let world = try ArchiveWorld()
+        try world.write("src/run.command", Data("#!/bin/sh\n".utf8))
+        let rule = "everyone deny writeextattr,writeattr,delete"
+        try await world.tool("/bin/chmod", ["+a", rule, "src/run.command"])
+        try await world.tool("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "src", "mac.zip"])
+        try await world.tool("/bin/chmod", ["-N", "src/run.command"])
+        let mark = Data("0083;00000000;MacDM;".utf8)
+        let job = try world.place(world.work.appending(path: "mac.zip"))
+        #expect(Quarantine.write(mark, to: world.downloads.appending(path: "mac.zip").path(percentEncoded: false)))
+
+        #expect(await Outcome(world.processor().run(job, partPath: "")).warnings.isEmpty)
+        let file = world.downloads.appending(path: "mac/run.command")
+        #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+        #expect(Quarantine.read(file) == mark)
+        try FileManager.default.removeItem(at: file)
+    }
+
+    /// ditto reads a zip from front to back and unpacks entries that its directory, which is what
+    /// gets listed and measured, does not mention.
+    @Test func aMacZipThatHoldsMoreThanItListsIsRefused() async throws {
+        let world = try ArchiveWorld()
+        let script = """
+        import struct, sys, zlib
+        body, directory, count = b'', b'', 0
+        for name, data, listed in [(b'hidden.bin', bytes(100 << 20), False), (b'a.txt', b'hi', True), (b'__MACOSX/', b'', True)]:
+            deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
+            packed = deflate.compress(data) + deflate.flush()
+            fields = (20, 0, 8, 0, 0x5a21, zlib.crc32(data), len(packed), len(data), len(name), 0)
+            if listed:
+                count += 1
+                directory += struct.pack('<IHHHHHHIIIHHHHHII', 0x02014b50, 0x314, *fields, 0, 0, 0, 0o100644 << 16, len(body)) + name
+            body += struct.pack('<IHHHHHIIIHH', 0x04034b50, *fields) + name + packed
+        end = struct.pack('<IHHHHIIH', 0x06054b50, 0, 0, count, count, len(directory), len(body), 0)
+        open(sys.argv[1], 'wb').write(body + directory + end)
+        """
+        let archive = world.work.appending(path: "bomb.zip")
+        try await world.tool("/usr/bin/python3", ["-I", "-c", script, archive.path(percentEncoded: false)])
+        let outcome = await Outcome(world.processor().run(try world.place(archive), partPath: ""))
+        #expect(outcome.warnings == ["“bomb.zip” was not extracted. It holds more than it says."])
+        #expect(world.listing() == ["bomb.zip"])
+    }
+
     @Test(arguments: ["p.tar.gz", "p.tar.xz"])
     func compressedTarIsUnpackedAllTheWay(_ name: String) async throws {
         let world = try ArchiveWorld()
@@ -459,8 +506,14 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         var world = try ArchiveWorld()
         world.tools = FixedTools()
         try Data("x".utf8).write(to: world.downloads.appending(path: "r.rar"))
-        let rar = await Outcome(world.processor().run(world.job("r.rar"), partPath: ""))
-        #expect(rar.warnings == ["7-Zip is not installed, so “r.rar” was not extracted."])
+        let processor = world.processor()
+        var failures = processor.extractionFailures().makeAsyncIterator()
+        let rar = await Outcome(processor.run(world.job("r.rar"), partPath: ""))
+        // Also on the job, and told to whoever listens: a warning alone is easily missed.
+        #expect(rar.job?.extraction == ExtractionResult(problem: rar.warnings.first))
+        let failure = await failures.next()
+        #expect(failure?.archiveName == "r.rar" && failure?.message == rar.warnings.first && failure?.jobID == rar.job?.id)
+        #expect(rar.warnings == ["MacDM’s own 7-Zip is missing, so “r.rar” was not extracted. Install MacDM again to get it back."])
         #expect(rar.job != nil)
 
         try world.write("one.txt", Data("one".utf8))
@@ -475,7 +528,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         try await world.tool("/usr/bin/zip", ["-q", "-P", "pw", "e.zip", "one.txt"])
         let locked = await Outcome(world.processor().run(
             try world.place(world.work.appending(path: "e.zip")), partPath: ""))
-        #expect(locked.warnings == ["7-Zip is not installed, so “e.zip” was not extracted."])
+        #expect(locked.warnings == ["MacDM’s own 7-Zip is missing, so “e.zip” was not extracted. Install MacDM again to get it back."])
     }
 
     @Test func tooLittleSpaceStopsBeforeAnythingIsWritten() async throws {
@@ -489,6 +542,34 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(world.listing() == ["bomb.7z"])
     }
 
+    /// An unar without its lsar beside it lists nothing, so only the free space can be the limit.
+    @Test func withoutAListingTheFreeSpaceIsTheLimit() async throws {
+        var world = try ArchiveWorld()
+        world.tools = FixedTools()
+        // Writes 200 MB, then goes on for a while.
+        let unar = try world.write("tools/unar", Data("""
+        #!/bin/bash
+        n=0
+        while [ $SECONDS -lt 30 ]; do
+          if [ $n -lt 200 ]; then printf '%01000000d' 0; n=$((n + 1)); fi
+        done > big
+        """.utf8))
+        chmod(unar.path(percentEncoded: false), 0o755)
+        world.tools.paths[.unar] = unar.path(percentEncoded: false)
+        world.space = 100_000_000
+        try Data("x".utf8).write(to: world.downloads.appending(path: "r.rar"))
+        let started = ContinuousClock.now
+        let outcome = await Outcome(world.processor().run(world.job("r.rar"), partPath: ""))
+        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("Not enough space") == true, "\(outcome.warnings)")
+        #expect(world.listing() == ["r.rar"])
+
+        // Nor is it started when not even the archive itself would fit again.
+        world.space = 0
+        let full = await Outcome(world.processor().run(world.job("r.rar"), partPath: ""))
+        #expect(full.warnings.first?.contains("Not enough space") == true)
+    }
+
     @Test func cancellingStopsTheToolAndRemovesWhatItMade() async throws {
         var world = try ArchiveWorld()
         let slow = try world.write("slow.sh", Data("""
@@ -496,7 +577,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         case "$1" in
         i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
         l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
-        x) for a in "$@"; do case "$a" in -o*) echo part > "${a#-o}/partial";; esac; done; echo ' 1%'; /bin/sleep 600;;
+        x) for a in "$@"; do case "$a" in -o*) echo part > "${a#-o}/partial";; esac; done; echo ' 1%'; while :; do :; done;;
         esac
         exit 0
         """.utf8))

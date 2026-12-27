@@ -107,7 +107,7 @@ struct FeedEditorSheet: View {
             LabeledContent("Save to") {
                 HStack {
                     if let directory = form.directory {
-                        PathControl(path: directory)
+                        FolderLabel(path: directory)
                         Button("Use Default") { form.directory = nil }
                     } else {
                         Text("Default download folder").foregroundStyle(.secondary)

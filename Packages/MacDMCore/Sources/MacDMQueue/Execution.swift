@@ -488,6 +488,7 @@ extension QueueController {
             $0.completedAt = result.completedAt ?? Date.now.roundedToMilliseconds
             $0.verification = result.verification
             $0.archiveSetID = result.archiveSetID ?? $0.archiveSetID
+            $0.extraction = result.extraction ?? $0.extraction
             for warning in result.warnings where !$0.warnings.contains(warning) { $0.warnings.append(warning) }
             $0.lastError = nil
         }
