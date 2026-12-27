@@ -106,7 +106,7 @@ enum ResultParser {
             let type = enclosure.type ?? ""
             return (try? SourceAddress.checkDownload(enclosure.url)) != nil
                 && (type.isEmpty || type.contains("bittorrent") || enclosure.url.path().lowercased().hasSuffix(".torrent"))
-        }.map { TorrentLink(url: $0.url, sourceID: source.id) }
+        }.map { SearchTorrentLink(url: $0.url, sourceID: source.id) }
 
         guard magnet != nil || torrent != nil else { return nil }
 

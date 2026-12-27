@@ -20,7 +20,7 @@ extension Job {
             "&\(name)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }
         let trackers = torrent.isPrivate ? [] : Array(torrent.trackers.joined())
-        return "magnet:?xt=urn:btih:\(torrent.infoHash)" + field("dn", name) + trackers.map { field("tr", $0) }.joined()
+        return torrent.plainMagnet + field("dn", name) + trackers.map { field("tr", $0) }.joined()
     }
 }
 

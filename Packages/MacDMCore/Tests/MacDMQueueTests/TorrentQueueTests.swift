@@ -164,6 +164,26 @@ extension Rig {
     #expect(await h.job(id)?.torrent?.trackers == [["http://127.0.0.1:1/a"]])
 }
 
+@Test func T22_aHybridTorrentAddedByItsOtherHashIsADuplicate() async throws {
+    let h = try await Rig()
+    let long = String(repeating: "0c", count: 32)
+    var byV2 = torrentDraft(1)
+    byV2.torrent = TorrentState(infoHash: String(long.prefix(40)), metadataComplete: false, infoHashV2: long)
+    let id = try #require(await h.queue.submit([byV2])[0].addedID)
+    var hybrid = torrentDraft(1)
+    hybrid.torrent?.infoHashV2 = long
+    hybrid.torrent?.infoHashV1 = hash(1)
+    hybrid.torrent?.metaVersion = .hybrid
+    try h.torrentFiles.save(metainfo: Data("info".utf8), hash(1))
+    #expect(await h.queue.submit([hybrid]) == [.duplicate(existing: id)])
+    // The files stay under the name the job began with.
+    #expect(await h.job(id)?.torrent?.infoHash == String(long.prefix(40)))
+    #expect(h.torrentFiles.metainfo(String(long.prefix(40))) == Data("info".utf8) && h.torrentFiles.metainfo(hash(1)) == nil)
+    // Now the version 1 hash is known too.
+    #expect(await h.queue.submit([torrentDraft(1)]) == [.duplicate(existing: id)])
+    #expect(await h.queue.allJobs().count == 1)
+}
+
 // MARK: T23
 
 @Test func T23_torrentsGoToTheClientAndHoldNoSlot() async throws {

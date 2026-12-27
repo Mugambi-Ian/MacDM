@@ -1,7 +1,8 @@
 import Foundation
 
 /// How much uTP may have on its way (spec/13 section 14.3): grows while packets do not queue up
-/// anywhere, and gives way as soon as they do.
+/// anywhere, and gives way as soon as they do. A new connection doubles its window every round trip
+/// until something is lost or a queue has formed.
 struct LEDBAT: Sendable {
     /// The queueing delay aimed at, in microseconds.
     static let target = 100_000.0
@@ -17,8 +18,12 @@ struct LEDBAT: Sendable {
     private var history: [(minute: Int64, delay: UInt32)] = []
     private var recent: [UInt32] = []
     private var lastLoss: Duration?
+    /// Exponential growth ends at this window, at the latest. nil: it is over.
+    private var slowStartLimit: Double?
+    var isStarting: Bool { slowStartLimit != nil }
 
-    init(window: Int, maximum: Int) {
+    init(window: Int, maximum: Int, startsSlowly: Bool = false) {
+        slowStartLimit = startsSlowly ? .infinity : nil
         self.window = Double(window)
         self.maximum = Double(maximum)
     }
@@ -52,6 +57,13 @@ struct LEDBAT: Sendable {
         guard bytes > 0 else { return }
         let share = max(-1, (Self.target - (queueingDelay ?? 0)) / Self.target)
         guard share < 0 || isLimiting else { return }
+        if let limit = slowStartLimit {
+            if share > 0, window < limit {
+                window = min(window + Double(bytes), limit, maximum)
+                return
+            }
+            slowStartLimit = nil
+        }
         let change = Self.gain * share * min(1, Double(bytes) / window)
         window = min(max(window + change, Double(packetSize)), maximum)
     }
@@ -61,13 +73,15 @@ struct LEDBAT: Sendable {
     mutating func lost(now: Duration, roundTrip: Duration, packetSize: Int) -> Bool {
         if let lastLoss, now - lastLoss < roundTrip { return false }
         lastLoss = now
+        slowStartLimit = nil
         window = max(window / 2, Double(packetSize))
         return true
     }
 
-    /// Nothing came back at all: start again with one packet.
+    /// Nothing came back at all: start again with one packet, quickly up to half of what was too much.
     mutating func timedOut(now: Duration, packetSize: Int) {
         lastLoss = now
+        slowStartLimit = max(window / 2, Double(packetSize * 2))
         window = Double(packetSize)
     }
 

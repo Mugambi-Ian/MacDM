@@ -29,12 +29,15 @@ public struct TorrentState: Codable, Sendable, Equatable {
     public var infoHashV2: String?
     /// nil until the metadata is known.
     public var metaVersion: TorrentMetaVersion?
+    /// 40 lowercase hex characters. nil: a pure version 2 torrent, or not known yet. Differs from
+    /// `infoHash` when a hybrid torrent was added by its version 2 hash.
+    public var infoHashV1: String?
 
     public init(infoHash: String, magnet: String? = nil, metadataComplete: Bool = true, pieceLength: Int64 = 0,
                 pieceCount: Int = 0, isPrivate: Bool = false, files: [TorrentFile] = [], trackers: [[String]] = [],
                 webSeeds: [String] = [], uploadedBytes: Int64 = 0, downloadedBytes: Int64 = 0,
                 seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil, infoHashV2: String? = nil,
-                metaVersion: TorrentMetaVersion? = nil) {
+                metaVersion: TorrentMetaVersion? = nil, infoHashV1: String? = nil) {
         self.infoHash = infoHash
         self.magnet = magnet
         self.metadataComplete = metadataComplete
@@ -50,6 +53,7 @@ public struct TorrentState: Codable, Sendable, Equatable {
         self.seedPolicy = seedPolicy
         self.infoHashV2 = infoHashV2
         self.metaVersion = metaVersion
+        self.infoHashV1 = infoHashV1
     }
 
     /// Requires `infoHash`; everything else has a default.
@@ -70,6 +74,7 @@ public struct TorrentState: Codable, Sendable, Equatable {
         seedPolicy = try c.decodeIfPresent(SeedPolicy.self, forKey: .seedPolicy)
         infoHashV2 = try c.decodeIfPresent(String.self, forKey: .infoHashV2)
         metaVersion = try c.decodeIfPresent(TorrentMetaVersion.self, forKey: .metaVersion)
+        infoHashV1 = try c.decodeIfPresent(String.self, forKey: .infoHashV1)
     }
 
     /// Size of the wanted files.
@@ -469,5 +474,5 @@ public enum TorrentLink {
     }
 
     /// Without its trackers, which can hold private keys.
-    public static func plainMagnet(infoHash: String) -> URL? { URL(string: "magnet:?xt=urn:btih:\(infoHash)") }
+    public static func plainMagnet(_ torrent: TorrentState) -> URL? { URL(string: torrent.plainMagnet) }
 }

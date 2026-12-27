@@ -665,6 +665,7 @@ actor TorrentSession: QueueActor {
         // The job keeps the name it began with.
         state.infoHash = infoHash.hex
         state.infoHashV2 = identity.v2Hex
+        state.infoHashV1 = identity.v1?.hex
         if let content { state.files = content.files }
         state.trackers = schedule.addresses
         state.uploadedBytes = uploaded

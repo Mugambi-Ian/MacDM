@@ -65,7 +65,7 @@ extension QueueController {
     public func fetchMetadata(_ preview: TorrentPreview) async throws -> TorrentPreview {
         guard let torrents, let torrentFiles, !isShutDown else { throw EngineError.metadataTimeout }
         let hash = preview.state.infoHash.lowercased()
-        guard previews[hash] == nil, job(withHash: hash) == nil else { throw EngineError.jobAlreadyRunning }
+        guard previews[hash] == nil, job(sameAs: preview.state) == nil else { throw EngineError.jobAlreadyRunning }
         let folder = try torrentFiles.fetchDirectory()
         var state = preview.state
         state.seedPolicy = .stopWhenComplete
@@ -162,9 +162,11 @@ extension QueueController {
         torrentFiles?.delete(infoHash)
     }
 
-    func job(withHash hash: String) -> Job? {
-        let hash = hash.lowercased()
-        return orderedJobs().first { $0.torrent?.infoHash.lowercased() == hash }
+    /// By any hash of the torrent (`TorrentState.knownHashes`).
+    func job(withHash hash: String) -> Job? { orderedJobs().first { $0.torrent?.isKnown(as: hash) == true } }
+
+    func job(sameAs torrent: TorrentState, except id: Job.ID? = nil) -> Job? {
+        orderedJobs().first { $0.id != id && $0.torrent?.isSameTorrent(as: torrent) == true }
     }
 
     /// Magnet links and `.torrent` files on this Mac get their torrent from the client. Other drafts
@@ -206,7 +208,7 @@ extension QueueController {
     /// A draft whose torrent is known. The same torrent is never added twice.
     func acceptTorrent(_ draft: JobDraft) -> AddOutcome {
         guard let state = draft.torrent, torrents != nil else { return .rejected(.torrentsUnavailable) }
-        if let existing = job(withHash: state.infoHash) {
+        if let existing = job(sameAs: state) {
             merge(state, into: existing.id)
             return .duplicate(existing: existing.id)
         }
@@ -244,6 +246,11 @@ extension QueueController {
     /// Adds the trackers of the same torrent from elsewhere, and what a magnet link did not know.
     private func merge(_ new: TorrentState, into id: Job.ID) {
         guard let old = jobs[id]?.torrent else { return }
+        if new.infoHash != old.infoHash, let torrentFiles {
+            // Added by another hash of the same torrent. Its file belongs under the name the job has.
+            if !old.metadataComplete, let data = torrentFiles.metainfo(new.infoHash) { try? torrentFiles.save(metainfo: data, old.infoHash) }
+            if !jobs.values.contains(where: { $0.torrent?.infoHash == new.infoHash }) { torrentFiles.delete(new.infoHash) }
+        }
         // A private torrent may only be announced to the trackers it came with.
         let trackers = old.isPrivate || new.isPrivate ? old.trackers : Self.union(old.trackers, new.trackers)
         let learns = !old.metadataComplete && new.metadataComplete
@@ -252,6 +259,8 @@ extension QueueController {
             if learns {
                 let torrent = $0.torrent
                 $0.torrent = new
+                // The files of the job are stored under the hash it was added by.
+                $0.torrent?.infoHash = old.infoHash
                 $0.torrent?.magnet = torrent?.magnet
                 $0.torrent?.seedPolicy = torrent?.seedPolicy
                 $0.torrent?.isPrivate = new.isPrivate
@@ -316,7 +325,7 @@ extension QueueController {
         case .failure(let error):
             fail(id, (error as? EngineError ?? .invalidTorrent("\(type(of: error))")).jobError())
         case .success(let preview):
-            if let existing = job(withHash: preview.state.infoHash) {
+            if let existing = job(sameAs: preview.state, except: id) {
                 merge(preview.state, into: existing.id)
                 if let job = jobs[id] { drop(job, deletePartFile: true) }
                 break

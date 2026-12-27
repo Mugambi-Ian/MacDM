@@ -163,7 +163,7 @@ private func data(_ sequence: UInt16, _ text: String, acknowledging: UInt16) -> 
 @Test func T27_lossIsFoundThroughSelectiveAcks() throws {
     let side = Side.connected(next: 65_534, received: 500)
     // Fills the window: 2 packets. Acknowledging them makes it grow.
-    let payload = Data(repeating: 7, count: 60_000)
+    let payload = Data(repeating: 7, count: 400_000)
     var packets = side.write(payload, .zero)
     #expect(packets.map(\.sequence) == [65_534, 65_535] && packets.allSatisfy { $0.payload.count == 1_400 })
     var now = Duration.milliseconds(10)
@@ -560,16 +560,69 @@ private final class UTPSimulation {
         _ = await simulation.run { simulation.now >= end }
         return a.congestion.window
     }
+    // Slow start: 40 ms per round trip, and twice as much in each.
     let start = a.congestion.window
-    let grown = await pass(.seconds(2))
-    // 40 ms per round trip, 3,000 bytes each.
-    #expect(grown > start + 100_000 && grown < start + 170_000)
+    let early = await pass(.milliseconds(200))
+    #expect(a.congestion.isStarting && early > start * 16 && early < start * 64)
+    // A queue forms, which ends it. From here on the window follows the delay.
     simulation.link.delay = .milliseconds(170)
+    let full = await pass(.seconds(1))
+    #expect(!a.congestion.isStarting)
     let shrunk = await pass(.seconds(15))
-    #expect(shrunk < grown - 10_000)
+    #expect(shrunk < full - 10_000)
     #expect(a.retransmissions == 0)
     simulation.link.delay = .milliseconds(20)
-    #expect(await pass(.seconds(3)) > shrunk + 50_000)
+    // 3,000 bytes per round trip, not double.
+    let grown = await pass(.seconds(2))
+    #expect(grown > shrunk + 100_000 && grown < shrunk + 170_000)
+}
+
+@Test func T28_slowStartEndsWithTheFirstLossOrQueue() {
+    func control() -> LEDBAT {
+        var control = LEDBAT(window: 2_800, maximum: 1_400_000, startsSlowly: true)
+        for _ in 0..<LEDBAT.recentSamples { control.sample(1_000, now: .zero) }
+        return control
+    }
+    func round(_ control: inout LEDBAT) {
+        let window = Int(control.window)
+        for _ in 0..<10 { control.acknowledged(window / 10, isLimiting: true, packetSize: 1_400) }
+    }
+    // Twice as much each round trip, up to the maximum.
+    var free = control()
+    for step in 1...5 {
+        round(&free)
+        #expect(free.isStarting && abs(free.window - 2_800 * pow(2, Double(step))) < 100)
+    }
+    for _ in 0..<10 { round(&free) }
+    #expect(free.window == 1_400_000)
+    // Not while something else keeps us from sending.
+    var idle = control()
+    idle.acknowledged(1_400, isLimiting: false, packetSize: 1_400)
+    #expect(idle.window == 2_800 && idle.isStarting)
+
+    var lossy = control()
+    for _ in 0..<4 { round(&lossy) }
+    let before = lossy.window
+    lossy.lost(now: .seconds(1), roundTrip: .milliseconds(40), packetSize: 1_400)
+    #expect(!lossy.isStarting && lossy.window == before / 2)
+    round(&lossy)
+    #expect(lossy.window <= before / 2 + LEDBAT.gain + 1)
+
+    var queued = control()
+    for _ in 0..<4 { round(&queued) }
+    for _ in 0..<LEDBAT.recentSamples { queued.sample(1_000 + UInt32(LEDBAT.target), now: .zero) }
+    let reached = queued.window
+    round(&queued)
+    #expect(!queued.isStarting && queued.window == reached)
+
+    // After a timeout it starts again, up to half of what was too much, and goes on slowly from there.
+    var silent = free
+    silent.timedOut(now: .seconds(2), packetSize: 1_400)
+    #expect(silent.window == 1_400 && silent.isStarting)
+    for _ in 0..<9 { round(&silent) }
+    #expect(silent.window >= 699_000 && silent.window <= 700_000 + LEDBAT.gain)
+    round(&silent)
+    #expect(!silent.isStarting && silent.window <= 700_000 + 2 * LEDBAT.gain)
 }
 
 @Test func T26_everyByteArrivesWhateverTheNetworkDoes() async throws {

@@ -90,7 +90,7 @@ final class UTPConnection {
     private(set) var packetSize = UTPConnection.largestPayload
     private(set) var peerWindow = 0
     private(set) var congestion = LEDBAT(window: UTPConnection.largestPayload * 2,
-                                         maximum: UTPConnection.maximumOutstanding * UTPConnection.largestPayload)
+                                         maximum: UTPConnection.maximumOutstanding * UTPConnection.largestPayload, startsSlowly: true)
     private var duplicates = 0
     private(set) var roundTrip: Duration?
     private var variance = Duration.zero

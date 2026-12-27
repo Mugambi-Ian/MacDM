@@ -152,9 +152,9 @@ extension AppModel {
         }
     }
 
-    /// The job that has this torrent already.
-    func torrentJob(_ infoHash: String) -> Job.ID? {
-        boxes.values.first { $0.row.job.torrent?.infoHash.lowercased() == infoHash.lowercased() }?.id
+    /// The job that has this torrent already, whichever of its hashes either was added by.
+    func torrentJob(_ torrent: TorrentState) -> Job.ID? {
+        boxes.values.first { $0.row.job.torrent?.isSameTorrent(as: torrent) == true }?.id
     }
 
     /// The clipboard watcher must not offer what MacDM put there itself.

@@ -174,7 +174,7 @@ struct Metainfo: Sendable, Equatable {
         TorrentState(infoHash: infoHash.hex, magnet: magnet, metadataComplete: true, pieceLength: pieceLength,
                      pieceCount: pieceCount, isPrivate: isPrivate,
                      files: visibleFiles.map { TorrentFile(path: files[$0].path, length: files[$0].length) },
-                     trackers: trackers, webSeeds: webSeeds, infoHashV2: infoHash.v2Hex, metaVersion: metaVersion)
+                     trackers: trackers, webSeeds: webSeeds, infoHashV2: infoHash.v2Hex, metaVersion: metaVersion, infoHashV1: infoHash.v1?.hex)
     }
 
     // MARK: Paths

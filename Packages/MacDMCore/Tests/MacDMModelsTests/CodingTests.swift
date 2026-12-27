@@ -262,3 +262,20 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Ex
     public init(arrayLiteral elements: JSONValue...) { self = .array(elements) }
     public init(dictionaryLiteral elements: (String, JSONValue)...) { self = .object(Dictionary(uniqueKeysWithValues: elements)) }
 }
+
+@Test func aTorrentIsKnownByEachOfItsHashes() {
+    let v1 = String(repeating: "ab", count: 20)
+    let v2 = String(repeating: "0c", count: 32)
+    let short = String(v2.prefix(40))
+    let old = TorrentState(infoHash: v1)
+    let pure = TorrentState(infoHash: short, infoHashV2: v2, metaVersion: .v2)
+    let hybrid = TorrentState(infoHash: v1, infoHashV2: v2, metaVersion: .hybrid, infoHashV1: v1)
+    // Added by its version 2 hash; the metadata showed the other one later.
+    let learned = TorrentState(infoHash: short, infoHashV2: v2, metaVersion: .hybrid, infoHashV1: v1)
+    #expect(old.plainMagnet == "magnet:?xt=urn:btih:\(v1)")
+    #expect(pure.plainMagnet == "magnet:?xt=urn:btmh:1220\(v2)")
+    #expect(hybrid.plainMagnet == "magnet:?xt=urn:btih:\(v1)&xt=urn:btmh:1220\(v2)" && learned.plainMagnet == hybrid.plainMagnet)
+    #expect(TorrentLink.plainMagnet(hybrid)?.absoluteString == hybrid.plainMagnet)
+    for hash in [v1, v2, short, v1.uppercased()] { #expect(hybrid.isKnown(as: hash) && learned.isKnown(as: hash)) }
+    #expect(old.isSameTorrent(as: learned) && pure.isSameTorrent(as: hybrid) && !old.isSameTorrent(as: pure))
+}

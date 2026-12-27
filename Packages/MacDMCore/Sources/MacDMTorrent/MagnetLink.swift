@@ -63,6 +63,6 @@ struct MagnetLink: Sendable, Equatable {
 
     func state(uri: String) -> TorrentState {
         TorrentState(infoHash: infoHash.hex, magnet: uri, metadataComplete: false, trackers: trackers, webSeeds: webSeeds,
-                     infoHashV2: infoHash.v2Hex)
+                     infoHashV2: infoHash.v2Hex, infoHashV1: infoHash.v1?.hex)
     }
 }
