@@ -10,8 +10,9 @@ public enum PostEvent: Sendable, Equatable {
     /// Last event on success: the job with its final path, dates, and verification filled in.
     /// `status` is left for the queue to change.
     case done(Job)
-    /// Last event on failure.
-    case failed(JobError)
+    /// Last event on failure. `actualSHA256` is what the bytes really hash to, when a checksum did
+    /// not match; the queue keeps it as `VerificationState.failed(actual:)`.
+    case failed(JobError, actualSHA256: String? = nil)
 }
 
 /// What a job is doing while `processing`.
@@ -97,6 +98,8 @@ public protocol SystemActions: Sendable {
     /// `NSWorkspace.open`. The caller has already excluded executables, apps, scripts, and disk images.
     func open(_ file: URL) async
     func reveal(_ files: [URL]) async
+    /// Moves one item to the Trash. Throws when it is still where it was.
+    func moveToTrash(_ item: URL) async throws
     /// Tells Finder and the Dock that a download finished.
     func downloadFinished(_ file: URL) async
     func sleep() async throws

@@ -204,8 +204,8 @@ private final class ExFATVolume {
         process.executableURL = URL(filePath: "/usr/bin/hdiutil")
         process.arguments = arguments
         try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw TestFailure(description: "hdiutil \(arguments[0]) failed") }
+        process.waitByPolling()
+        guard !process.isRunning, process.terminationStatus == 0 else { throw TestFailure(description: "hdiutil \(arguments[0]) failed") }
     }
 }
 
@@ -347,7 +347,8 @@ func adoptionRefused(_ refused: Refused) async throws {
     try fixture.write([item])
     let harness = ImportHarness(fixture)
     let plan = try await harness.importer.makePlan()
-    try HyperDMFixture.age(URL(filePath: fixture.base(item) + ".part"), seconds: 0)
+    // A date in the future counts as recent however long a busy Mac takes to get there.
+    try HyperDMFixture.age(URL(filePath: fixture.base(item) + ".part"), seconds: -3_600)
     #expect(try await harness.commit(plan).report.entry(item.id)?.reason == AdoptionRefusal.stillChanging.reason)
     #expect(try harness.ownFiles == [])
 }

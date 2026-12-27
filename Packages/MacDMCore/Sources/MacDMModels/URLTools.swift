@@ -1,29 +1,62 @@
 import Foundation
 
 public enum URLExtraction {
+    /// The longest link that is looked at. Longer ones are ignored whole, never cut.
+    public static let maximumLength = 65_536
+
     /// Every `http` or `https` URL in free text, in order, without repeats. Bare host names such as
     /// `example.com` are ignored: only text that spells out the scheme counts.
+    ///
+    /// A link runs to the next white space, quotation mark, angle bracket or control character.
+    /// `NSDataDetector` is not used: it cuts long links, and signed links are long.
     public static func urls(in text: String) -> [URL] {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
         var seen = Set<String>()
         var result: [URL] = []
-        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let range = Range(match.range, in: text) else { continue }
-            let raw = trimmingTrailingPunctuation(text[range])
-            guard let url = URL(string: raw), url.isWebURL, seen.insert(url.absoluteString).inserted else { continue }
-            result.append(url)
+        for word in text.split(whereSeparator: isBoundary) {
+            for candidate in candidates(in: word) where candidate.utf8.count <= maximumLength {
+                let raw = trimmingTrailingPunctuation(candidate)
+                guard let url = URL(string: raw), url.isWebURL, seen.insert(url.absoluteString).inserted else { continue }
+                result.append(url)
+            }
         }
         return result
     }
 
+    private static func isBoundary(_ character: Character) -> Bool {
+        character.isWhitespace || "\"<>`“”«»„".contains(character)
+            || character.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+    }
+
+    /// The links in one run of text: from the first scheme that starts a word, and from each later one
+    /// that follows a separator. A scheme inside a path or query (`?next=https://…`) is part of the link.
+    private static func candidates(in word: Substring) -> [Substring] {
+        var starts: [Substring.Index] = []
+        var from = word.startIndex
+        while let match = word[from...].firstMatch(of: /https?:\/\//.ignoresCase()) {
+            let start = match.range.lowerBound
+            let before = start > word.startIndex ? word[word.index(before: start)] : nil
+            let startsHere = if starts.isEmpty { before.map { !$0.isLetter && !$0.isNumber } ?? true }
+                             else { before.map { ",;|".contains($0) } ?? true }
+            if startsHere { starts.append(start) }
+            from = match.range.upperBound
+        }
+        return starts.indices.map { index in
+            word[starts[index]..<(index + 1 < starts.count ? starts[index + 1] : word.endIndex)]
+        }
+    }
+
     private static func trimmingTrailingPunctuation(_ text: Substring) -> String {
-        let pairs: [Character: Character] = [")": "(", "]": "[", "}": "{", ">": "<"]
+        let pairs: [Character: Character] = [")": "(", "]": "[", "}": "{"]
+        var surplus: [Character: Int] = [:]
+        for (closer, opener) in pairs {
+            surplus[closer] = text.count { $0 == closer } - text.count { $0 == opener }
+        }
         var text = text
         while let last = text.last {
-            if ".,;:!?'\"»”’".contains(last) {
+            if ".,;:!?'’|".contains(last) {
                 text.removeLast()
-            } else if let opener = pairs[last],
-                      text.count(where: { $0 == last }) > text.count(where: { $0 == opener }) {
+            } else if let extra = surplus[last], extra > 0 {
+                surplus[last] = extra - 1
                 text.removeLast()
             } else {
                 break

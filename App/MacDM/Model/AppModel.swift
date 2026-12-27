@@ -52,8 +52,6 @@ final class AppModel {
     var isSearchPresented = false
     var isTableFocused = false
     var settings: Settings
-    /// The newest settings save; each waits for the one before it.
-    @ObservationIgnored var settingsSave: Task<Void, Never>?
 
     // MARK: Presentation
 
@@ -75,7 +73,13 @@ final class AppModel {
         desktop = DesktopServices(model: self, dependencies: dependencies)
     }
 
+    /// The list and settings are loaded.
+    private(set) var isReady = false
+
     @ObservationIgnored var didOfferImport = false
+    /// The last settings change on its way to the store. Quitting waits for it.
+    @ObservationIgnored var settingsSave: Task<Void, Never>?
+    @ObservationIgnored var settingsChanges = 0
     @ObservationIgnored lazy var support = SupportServices.make(for: services)
 
     @ObservationIgnored var visibleRowIDs: Set<Job.ID> = []
@@ -108,6 +112,12 @@ final class AppModel {
         self.system = system
         self.now = now
         settings = services.initialSettings
+        defer {
+            services.prompts?.present = { [weak self] name, folder in
+                guard let window = await self?.desktop?.windowForSheet() else { return .keepBoth }
+                return await DuplicateAlert.ask(name: name, folder: folder, on: window)
+            }
+        }
         sidebar = defaults?.string(forKey: "sidebarSelection").flatMap(SidebarItem.init(rawValue:)) ?? .all
         sort = TableSort(rawValue: defaults?.string(forKey: "tableSort") ?? "")
         if let data = defaults?.data(forKey: TableColumnID.storageKey),
@@ -131,11 +141,27 @@ final class AppModel {
             try await queue.start()
         } catch {
             alertMessage = String(localized: "The download list could not be loaded. \(error.localizedDescription)")
+            return
         }
+        // Damaged settings were replaced while the queue started.
+        if let loaded = try? await services.settings.load(), loaded != settings {
+            settings = loaded
+            desktop?.settingsChanged()
+        }
+        let notices = await queue.takeLaunchNotices()
+        if !notices.isEmpty { alertMessage = notices.map(\.message).joined(separator: "\n\n") }
+        isReady = true
     }
 
+    /// Checkpoints and stops the downloads, writes everything to disk, and posts the notifications
+    /// that were being held back to be combined.
     func shutDown() async {
+        await settingsSave?.value
         await queue.shutDown()
+        // The queue ends the stream, after its last changes.
+        await eventTask?.value
+        desktop?.notifications.flush()
+        await desktop?.notifications.settle()
     }
 
     // MARK: Events

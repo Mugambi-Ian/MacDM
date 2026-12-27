@@ -1,7 +1,6 @@
 import AppKit
 import MacDMImport
 import MacDMModels
-import MacDMStore
 
 /// The importer as the app sees it, so the sheet can be tested with a fake.
 protocol HyperDMImporting: Sendable {
@@ -23,18 +22,38 @@ struct LiveHyperDMImporter: HyperDMImporting {
     private let queue: any QueueFacade
 
     init(paths: AppPaths, queue: any QueueFacade, settings: any SettingsStoring, secrets: any SecretStoring,
-         isHyperDMRunning: @escaping @Sendable () async -> Bool = LiveHyperDMImporter.isHyperDMRunning) {
+         resume: any ResumeStoring,
+         isHyperDMRunning: @escaping @Sendable () async -> Bool = LiveHyperDMImporter.isHyperDMRunning,
+         hyperDMVersion: @escaping @Sendable () async -> String? = { nil }) {
         self.queue = queue
         importer = HyperDMImporter(environment: ImportEnvironment(
             paths: paths, existingJobs: { await queue.allJobs() }, inserter: FacadeInserter(queue: queue),
-            resumeStore: FileResumeStore(paths: paths), secrets: secrets, settings: settings,
-            isHyperDMRunning: isHyperDMRunning))
+            resumeStore: resume, secrets: secrets, settings: settings,
+            isHyperDMRunning: isHyperDMRunning, hyperDMVersion: hyperDMVersion))
     }
 
     /// A query only: MacDM never signals or quits HyperDM.
     @MainActor
     static func isHyperDMRunning() -> Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).isEmpty
+    }
+
+    /// From the installed app's `Info.plist`, which is only read.
+    @MainActor
+    static func installedVersion() -> String? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier).flatMap(version(ofApp:))
+    }
+
+    nonisolated static func version(ofApp app: URL) -> String? {
+        let file = app.appending(path: "Contents/Info.plist", directoryHint: .notDirectory)
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 1_048_576),
+              let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let version = values["CFBundleShortVersionString"] as? String,
+              (1...64).contains(version.utf8.count), version.allSatisfy({ $0.isASCII && !$0.isWhitespace })
+        else { return nil }
+        return version
     }
 
     func isAvailable() async -> Bool { importer.isAvailable }

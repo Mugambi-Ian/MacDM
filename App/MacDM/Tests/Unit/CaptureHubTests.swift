@@ -104,6 +104,18 @@ struct CaptureHubTests {
         #expect(fixture.model.selection == [job.id])
     }
 
+    @Test func aClosedWindowIsOpenedAgain() async {
+        let fixture = DesktopFixture()
+        var opened = 0
+        fixture.desktop.openWindow = { opened += 1 }
+        let hub = CaptureHub()
+        hub.modelDidStart(fixture.model)
+        await hub.handle(.show(nil))
+        #expect(opened == 1)
+        await hub.handle(MacDMLink.parse(link("1"))!)
+        #expect(opened == 2)
+    }
+
     @Test func servicePasteboardYieldsWebLinks() {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -119,7 +131,6 @@ struct CaptureHubTests {
     }
 
     @Test func serviceTextIsBoundedAndHostileInputDropped() {
-        // Short segments: the link detector cuts very long ones short.
         let long = "https://a.example.com/" + String(repeating: "a/", count: MacDMLink.maximumValueBytes / 2)
         #expect(ServiceProvider.urls(objects: [URL(filePath: "/etc/passwd"), URL(string: long)!], text: long).isEmpty)
         let beyond = String(repeating: " ", count: LinkInput.maximumFileBytes) + "https://a.example.com/x"

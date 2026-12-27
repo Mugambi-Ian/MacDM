@@ -41,6 +41,8 @@ extension QueueController {
         holdPoll = nil
         boundaryTimer?.task.cancel()
         boundaryTimer = nil
+        expiryTimer?.task.cancel()
+        expiryTimer = nil
     }
 
     /// Calls `fire` after `duration`. The deadline is fixed now, not when the task first runs.
@@ -69,6 +71,7 @@ extension QueueController {
     /// Works everything out again: the clock, the time zone, or the settings changed, or the Mac woke.
     func refreshSchedule() {
         timetable = nil
+        removeExpired()
         boundaryTimer?.task.cancel()
         boundaryTimer = nil
         reschedule()
@@ -89,6 +92,41 @@ extension QueueController {
         guard !Task.isCancelled, !isShutDown else { return }
         boundaryTimer = nil
         refreshSchedule()
+    }
+
+    // MARK: Removing old completed downloads (spec/02 `removeCompletedAfterDays`)
+
+    /// Takes completed downloads off the list once they are old enough. Their files stay.
+    func removeExpired() {
+        guard isStarted, !isShutDown else { return }
+        let now = environment.now()
+        let expired = jobs.values.filter { job in expiry(of: job).map { $0 <= now } ?? false }
+        for job in expired { drop(job, deletePartFile: false) }
+        guard !expired.isEmpty else { return }
+        for directory in Set(expired.map(\.destinationDirectory)) { assignArchiveSets(in: directory) }
+        summaryChanged()
+    }
+
+    private func expiry(of job: Job) -> Date? {
+        guard settings.removeCompletedAfterDays > 0, job.status == .completed, let completed = job.completedAt else { return nil }
+        return completed.addingTimeInterval(Double(settings.removeCompletedAfterDays) * 86_400)
+    }
+
+    private func armExpiryTimer() {
+        let next = settings.removeCompletedAfterDays > 0 ? jobs.values.compactMap(expiry).min() : nil
+        guard expiryTimer?.date != next else { return }
+        expiryTimer?.task.cancel()
+        expiryTimer = nil
+        guard let next else { return }
+        let delay = max(next.timeIntervalSince(environment.now()), 0.05)
+        expiryTimer = (next, timer(after: .seconds(delay)) { $0.expiryReached() })
+    }
+
+    private func expiryReached() {
+        guard !Task.isCancelled, !isShutDown else { return }
+        expiryTimer = nil
+        removeExpired()
+        armExpiryTimer()
     }
 
     // MARK: System events
@@ -259,6 +297,7 @@ extension QueueController {
 
     func armTimers() {
         armBoundaryTimer()
+        armExpiryTimer()
         armHoldPoll()
     }
 

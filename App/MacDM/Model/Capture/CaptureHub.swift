@@ -17,10 +17,11 @@ final class CaptureHub {
     private(set) var model: AppModel?
     private var waiting: [AddRequest] = []
     private var observing = false
-    private let bringForward: @MainActor () -> Void
+    /// Replaces the model's own window handling in tests.
+    private let bringForward: (@MainActor () -> Void)?
     private let patience: Duration
 
-    init(patience: Duration = .seconds(30), bringForward: @escaping @MainActor () -> Void = CaptureHub.showMainWindow) {
+    init(patience: Duration = .seconds(30), bringForward: (@MainActor () -> Void)? = nil) {
         self.patience = patience
         self.bringForward = bringForward
     }
@@ -55,7 +56,7 @@ final class CaptureHub {
         guard let model = try? await readyModel() else { return }
         switch link {
         case .show(let id):
-            bringForward()
+            showMainWindow(of: model)
             guard let id else { return }
             // Right after a launch the queue's first events may still be on their way.
             for _ in 0..<100 where model.boxes[id] == nil {
@@ -77,7 +78,7 @@ final class CaptureHub {
     }
 
     private func present(_ request: AddRequest, in model: AppModel) {
-        bringForward()
+        showMainWindow(of: model)
         guard waiting.count < Self.maximumWaiting,
               !waiting.contains(where: { $0.urls == request.urls && $0.origin == request.origin })
         else { return }
@@ -108,9 +109,8 @@ final class CaptureHub {
 
     // MARK: Window
 
-    static func showMainWindow() {
-        NSApp.activate()
-        let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
-        main?.makeKeyAndOrderFront(nil)
+    /// Opens the window again if it was closed: the desktop services hold SwiftUI's `openWindow`.
+    private func showMainWindow(of model: AppModel) {
+        if let bringForward { bringForward() } else { model.desktop?.showMainWindow() }
     }
 }

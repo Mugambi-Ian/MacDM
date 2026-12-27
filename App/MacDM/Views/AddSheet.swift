@@ -86,6 +86,15 @@ struct AddSheet: View {
             .foregroundStyle(.secondary)
         } else {
             switch form.probe {
+            case .idle where form.offersCheck:
+                HStack {
+                    Text("This link came from another app or a web page. It has not been contacted.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check Link") { form.mayCheck = true }
+                        .accessibilityIdentifier("add.check")
+                }
             case .idle: EmptyView()
             case .checking:
                 HStack(spacing: 6) {

@@ -168,7 +168,7 @@ final class CaptureSettingsModel {
     }
 
     /// Adds the good entries and returns what to say about the rest.
-    func addSites(_ text: String, to list: WritableKeyPath<Settings, [String]>) -> String? {
+    func addSites(_ text: String, to list: WritableKeyPath<Settings, [String]> & Sendable) -> String? {
         let parsed = SiteInput.parse(text)
         let present = Set(app.settings[keyPath: list])
         let new = parsed.entries.filter { !present.contains($0) }
@@ -177,7 +177,7 @@ final class CaptureSettingsModel {
         return String(localized: "Not a host name: \(parsed.invalid.joined(separator: ", "))")
     }
 
-    func removeSite(_ host: String, from list: WritableKeyPath<Settings, [String]>) {
+    func removeSite(_ host: String, from list: WritableKeyPath<Settings, [String]> & Sendable) {
         app.setting(list).wrappedValue.removeAll { $0 == host }
     }
 

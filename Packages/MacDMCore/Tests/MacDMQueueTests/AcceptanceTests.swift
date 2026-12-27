@@ -129,9 +129,7 @@ import Testing
     await eventually { await h.engine.policies[ids[3]] == .adaptive(max: 8) }
 
     // Lifting the cap restores the job's own policy.
-    var settings = await h.settings.settings
-    settings.maxTotalConnections = 0
-    await h.settings.save(settings)
+    try await h.settings.update { $0.maxTotalConnections = 0 }
     await h.queue.settingsDidChange()
     #expect(await h.engine.policies[ids[2]] == .default)
 }

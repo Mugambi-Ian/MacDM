@@ -10,6 +10,7 @@ final class FakeSystem: SystemActions {
     var finished: [URL] { files.withLock { $0 } }
     func open(_ file: URL) async {}
     func reveal(_ files: [URL]) async {}
+    func moveToTrash(_ item: URL) async throws { throw CocoaError(.featureUnsupported) }
     func downloadFinished(_ file: URL) async { files.withLock { $0.append(file) } }
     func sleep() async throws {}
     func shutDown() async throws {}
@@ -150,6 +151,7 @@ struct Outcome {
     }
 
     var job: Job? { if case .done(let job) = events.last { job } else { nil } }
-    var error: JobError? { if case .failed(let error) = events.last { error } else { nil } }
+    var error: JobError? { if case .failed(let error, _) = events.last { error } else { nil } }
+    var actualSHA256: String? { if case .failed(_, let hash) = events.last { hash } else { nil } }
     var stages: [PostStage] { events.compactMap { if case .stage(let stage) = $0 { stage } else { nil } } }
 }

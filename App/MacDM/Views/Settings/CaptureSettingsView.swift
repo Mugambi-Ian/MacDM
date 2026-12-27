@@ -162,7 +162,7 @@ struct CaptureSettingsView: View {
 
 struct SiteListSection: View {
     let title: LocalizedStringKey
-    let list: WritableKeyPath<Settings, [String]>
+    let list: WritableKeyPath<Settings, [String]> & Sendable
     let model: AppModel
     let capture: CaptureSettingsModel
     let note: LocalizedStringKey

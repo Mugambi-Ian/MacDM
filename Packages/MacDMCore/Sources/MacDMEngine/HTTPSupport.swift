@@ -224,6 +224,49 @@ final class CookieJar: Sendable {
     }
 }
 
+/// Signs in to the owner's HTTP proxy for plain `http` addresses. For those macOS passes a proxy's `407`
+/// on as the answer and never asks the session delegate, which it does for `https`
+/// (`SessionMaker.answer`).
+///
+/// The header is sent only to an address that has answered `407`, only over `http`, and never to one
+/// that is reached without the proxy: a server must not learn the proxy's password.
+final class ProxyLogin: Sendable {
+    private let authorization: String
+    private let bypass: [String]
+    private let demanded = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+    init(user: String, password: String, bypass: [String]) {
+        authorization = JobSecrets.basic(user: user, password: password)
+        self.bypass = bypass.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+    }
+
+    func header(for url: URL) -> String? {
+        guard goesThroughProxy(url), demanded.withLock({ $0.contains(Self.key(url)) }) else { return nil }
+        return authorization
+    }
+
+    /// True when `url` should be asked again, now with the password: once for each address.
+    func isWorthAnotherTry(after response: HTTPURLResponse) -> Bool {
+        guard response.statusCode == 407, let url = response.url, goesThroughProxy(url) else { return false }
+        return demanded.withLock { $0.insert(Self.key(url)).inserted }
+    }
+
+    private static func key(_ url: URL) -> String { "\(url.host()?.lowercased() ?? ""):\(url.effectivePort)" }
+
+    /// In doubt, false.
+    func goesThroughProxy(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "http", let host = url.host()?.lowercased() else { return false }
+        let isAddress = host.contains(":") || host.allSatisfy { $0.isNumber || $0 == "." }
+        if host == "localhost" || host == "::1" || host.hasPrefix("127.") { return false }
+        return !bypass.contains { entry in
+            if entry.contains("/") { return isAddress }
+            let name = entry.hasPrefix("*") ? String(entry.dropFirst()) : entry
+            return name.contains("*") || host == name || host.hasSuffix(name.hasPrefix(".") ? name : "." + name)
+                || (entry.hasPrefix("*") && host.hasSuffix(name)) || (isAddress && host.hasPrefix(name))
+        }
+    }
+}
+
 /// Builds every request of a job, so that probes, segments, and redirects follow the same rules.
 struct RequestFactory: Sendable {
     /// Sent to this host only.
@@ -236,6 +279,8 @@ struct RequestFactory: Sendable {
     var credentials: [Credential]
     var context: RequestContext
     var userAgent: String
+    /// nil: no proxy, or none that needs a password.
+    var proxyLogin: ProxyLogin?
 
     func request(_ url: URL, range: Range<Int64>?, ifRange: String?) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
@@ -251,6 +296,7 @@ struct RequestFactory: Sendable {
         if let credential = credentials.first(where: { Self.sameOrigin(url, $0.origin) }) {
             request.setValue(credential.authorization, forHTTPHeaderField: "Authorization")
         }
+        if let proxy = proxyLogin?.header(for: url) { request.setValue(proxy, forHTTPHeaderField: "Proxy-Authorization") }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let range { request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range") }
         if range != nil, let ifRange { request.setValue(ifRange, forHTTPHeaderField: "If-Range") }
@@ -349,6 +395,13 @@ struct SessionMaker: Sendable {
         default: return nil
         }
         return result
+    }
+
+    /// For `http` addresses; see `ProxyLogin`.
+    func proxyLogin() -> ProxyLogin? {
+        guard let proxy = proxyURL, ["http", "https"].contains(proxy.scheme?.lowercased()),
+              let user = proxy.user, let proxyPassword else { return nil }
+        return ProxyLogin(user: user, password: proxyPassword, bypass: settings.proxyBypass)
     }
 
     /// Only a proxy's password is ever answered; a server's `401` comes back as a response, and

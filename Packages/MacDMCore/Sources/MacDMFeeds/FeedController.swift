@@ -572,10 +572,7 @@ public actor FeedController {
         let store = environment.settings
         let task = Task<[Feed]?, Never> {
             await previous?.value
-            guard var settings = try? await store.load() else { return nil }
-            change(&settings.feeds)
-            await store.save(settings)
-            return settings.feeds
+            return try? await store.update { change(&$0.feeds) }.feeds
         }
         lastSettingsWrite = Task { _ = await task.value }
         return await task.value

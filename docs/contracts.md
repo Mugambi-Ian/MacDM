@@ -25,6 +25,9 @@ and are noted in `docs/contract-changes.md`.
 - **Secrets** travel as `JobSecrets`, which never prints its values. The webhook address and proxy
   password are in the secret store only; `Settings.webhook` just says whether there is one.
 - **Warnings are errors** in every target.
+- **The Trash** is `SystemActions.moveToTrash(_:)`; the post-processor and the app's Remove use the same one.
+- **`QueueFactory`** in the app decides between `SampleQueue` (tests, `-MacDMSampleData`) and `LiveQueue`.
+  Everything on the live side is built once, in `CoreStack`.
 - `MacDMTestSupport` (for test targets) has `RangeServer`, `RangeContent`, `ManualClock`,
   `LoopbackGuard`, `TemporaryDirectory`, and in-memory versions of every store.
 

@@ -22,9 +22,10 @@ public actor FileSettingsStore: SettingsStoring {
     /// True before the first save: used to offer the HyperDM import.
     public nonisolated var isFirstLaunch: Bool { firstLaunch.withLock { $0 } }
 
-    /// Defaults when there is no file. A damaged file throws; it is kept, and moved aside if a
-    /// later `save` would otherwise write over it.
-    public func load() async throws -> Settings {
+    /// Defaults when there is no file. A damaged file throws; `setAsideDamagedFile` gets past that.
+    public func load() async throws -> Settings { try stored() }
+
+    private func stored() throws -> Settings {
         if let current { return current }
         guard let data = try StoreFiles.read(paths.settingsFile, limit: Self.sizeLimit) else {
             return Settings(paths: paths)
@@ -34,15 +35,33 @@ public actor FileSettingsStore: SettingsStoring {
         return settings
     }
 
-    public func save(_ settings: Settings) async {
+    @discardableResult
+    public func update(_ change: @Sendable (inout Settings) -> Void) async throws -> Settings {
+        var settings = try stored()
+        change(&settings)
         firstLaunch.withLock { $0 = false }
-        guard settings != current else { return }
+        guard settings != current else { return settings }
         current = settings
         dirty = true
         scheduleWrite()
+        return settings
     }
 
     public func flush() async throws { try writeIfDirty() }
+
+    /// After `load` has thrown: moves the file aside, so that `load` answers with the defaults and
+    /// `update` works again. nil when the file is readable or could not be read at all for another reason.
+    public func setAsideDamagedFile() async throws -> URL? {
+        guard current == nil else { return nil }
+        do {
+            if let data = try StoreFiles.read(paths.settingsFile, limit: Self.sizeLimit) { _ = try decode(data) }
+            return nil
+        } catch is DecodingError {
+            return try StoreFiles.quarantine(paths.settingsFile)
+        } catch StoreError.tooLarge {
+            return try StoreFiles.quarantine(paths.settingsFile)
+        }
+    }
 
     /// Missing keys take their first-launch values, including the download folder.
     private func decode(_ data: Data) throws -> Settings {

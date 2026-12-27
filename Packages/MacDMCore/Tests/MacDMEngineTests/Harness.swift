@@ -34,8 +34,7 @@ final class CheckingResumeStore: ResumeStoring {
     }
 }
 
-/// `RangeServer`, ended without `Process.waitUntilExit()`: on a concurrency thread that call sometimes
-/// misses the end of the process and never returns.
+/// `RangeServer` with an initialiser.
 final class TestServer: Sendable {
     private let inner: RangeServer
 
@@ -48,18 +47,7 @@ final class TestServer: Sendable {
     func staticURL(_ path: String, _ options: [String: String] = [:]) -> URL { inner.staticURL(path, options) }
     func requests() throws -> [RangeServer.Request] { try inner.requests() }
 
-    func stop() {
-        guard let process = Mirror(reflecting: inner).descendant("process") as? Process, process.isRunning else { return }
-        process.terminate()
-        process.waitByPolling()
-    }
-}
-
-extension Process {
-    /// Gives up after a minute; the caller's checks then fail instead of hanging.
-    func waitByPolling() {
-        for _ in 0..<12_000 where isRunning { usleep(5000) }
-    }
+    func stop() { inner.stop() }
 }
 
 enum PartCheck {
@@ -111,13 +99,14 @@ final class Harness: Sendable {
     let secrets = MemorySecretStore()
     let profiles = MemoryHostProfileStore()
     let engine: DownloadEngine
+    private let guardLog = LoopbackGuard.Log()
 
     init(content: RangeContent? = nil, settings: EngineSettings = EngineSettings(), clock: any Clock<Duration> = ContinuousClock(),
          sessionFactory: SessionFactory? = nil, freeSpace: (@Sendable (String) -> Int64?)? = nil) throws {
         directory = try TemporaryDirectory()
         store = CheckingResumeStore(content: content)
-        let guarded = SessionFactory { configuration, delegate, queue in
-            LoopbackGuard.install(in: configuration)
+        let guarded = SessionFactory { [guardLog] configuration, delegate, queue in
+            LoopbackGuard.install(in: configuration, log: guardLog)
             return URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
         }
         var environment = EngineEnvironment(resumeStore: store, secrets: secrets, hostProfiles: profiles, settings: { settings }, clock: clock,
@@ -157,7 +146,7 @@ final class Harness: Sendable {
     func expectNoProblems(sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(store.problems == [], sourceLocation: sourceLocation)
         // The guard's own test in MacDMModelsTests trips it on purpose, in the same process.
-        #expect(LoopbackGuard.violations.filter { $0 != "guard-test.invalid" } == [], sourceLocation: sourceLocation)
+        #expect(guardLog.violations == [], sourceLocation: sourceLocation)
     }
 }
 

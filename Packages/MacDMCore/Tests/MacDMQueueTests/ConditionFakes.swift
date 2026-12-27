@@ -178,7 +178,8 @@ struct Rig {
     func edit(_ change: (inout Settings) -> Void) async {
         var value = await settings.settings
         change(&value)
-        await settings.save(value)
+        let edited = value
+        _ = try? await settings.update { $0 = edited }
         await queue.settingsDidChange()
     }
 

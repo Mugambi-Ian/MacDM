@@ -45,6 +45,8 @@ public actor QueueController: DraftAccepting, JobInserting {
     var networkGraceExpired = false
     var timetable: Timetable?
     var boundaryTimer: (date: Date, task: Task<Void, Never>)?
+    /// When the next completed download is old enough to leave the list.
+    var expiryTimer: (date: Date, task: Task<Void, Never>)?
     var monitors: [Task<Void, Never>] = []
     var activities: [Job.ID: JobActivity] = [:]
     var latestProgress: [Job.ID: JobProgress] = [:]
@@ -129,6 +131,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         }
         monitor(network: updates, events: system.systemEvents())
         for job in orderedJobs() { emit(.jobChanged(job)) }
+        removeExpired()
         reschedule()
         summaryChanged()
         await settle()
@@ -254,21 +257,28 @@ public actor QueueController: DraftAccepting, JobInserting {
         var directories: Set<String> = []
         for id in ids {
             guard let job = jobs[id] else { continue }
-            forget(id)
-            automaticallyRetried.remove(id)
-            activities[id] = nil
-            latestProgress[id] = nil
-            jobs[id] = nil
             directories.insert(job.destinationDirectory)
-            discarding.append(discard(job, deletePartFile: partFile == .delete))
-            unpersist(id)
-            emit(.jobRemoved(id))
+            discarding.append(drop(job, deletePartFile: partFile == .delete))
         }
         for directory in directories { assignArchiveSets(in: directory) }
         summaryChanged()
         reschedule()
         for task in discarding { await task.value }
         await settle()
+    }
+
+    /// Takes a job off the list. Its sidecar and secrets go with it.
+    @discardableResult
+    func drop(_ job: Job, deletePartFile: Bool) -> Task<Void, Never> {
+        forget(job.id)
+        automaticallyRetried.remove(job.id)
+        activities[job.id] = nil
+        latestProgress[job.id] = nil
+        jobs[job.id] = nil
+        let discarding = discard(job, deletePartFile: deletePartFile)
+        unpersist(job.id)
+        emit(.jobRemoved(job.id))
+        return discarding
     }
 
     /// Deletes the part file and sidecar and queues from zero.

@@ -82,7 +82,7 @@ struct DownloadsSettingsView: View {
         }
     }
 
-    private func seconds(_ title: LocalizedStringKey, _ keyPath: WritableKeyPath<Settings, Int>,
+    private func seconds(_ title: LocalizedStringKey, _ keyPath: WritableKeyPath<Settings, Int> & Sendable,
                          _ range: ClosedRange<Int>) -> some View {
         Stepper(value: model.setting(keyPath, in: range), in: range, step: 5) {
             LabeledContent(title) { Text("\(model.settings[keyPath: keyPath]) seconds").monospacedDigit() }

@@ -1,6 +1,7 @@
 import Foundation
 import MacDMModels
 import Network
+import Synchronization
 
 /// Network path, volumes, and free space from the system. System notifications are passed in by the
 /// app, which can import AppKit.
@@ -11,16 +12,26 @@ public final class LiveSystemConditions: SystemConditions {
         events = systemEvents
     }
 
-    /// Each call watches the path anew, until its stream is dropped.
+    /// How long the first value may take. The queue waits for it before it starts anything.
+    static let firstValueTimeout: DispatchTimeInterval = .seconds(1)
+
+    /// Each call watches the path anew, until its stream is dropped. There is always a first value: a
+    /// path the system is slow to report is taken to be usable, and corrected when it is reported.
     public func networkUpdates() -> AsyncStream<NetworkState> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let monitor = NWPathMonitor()
+            let queue = DispatchQueue(label: "macdm.network")
+            let hasValue = Mutex(false)
+            queue.asyncAfter(deadline: .now() + Self.firstValueTimeout) {
+                if !hasValue.withLock({ $0 }) { continuation.yield(NetworkState()) }
+            }
             monitor.pathUpdateHandler = { path in
+                hasValue.withLock { $0 = true }
                 continuation.yield(NetworkState(satisfied: path.status == .satisfied,
                                                 constrained: path.isConstrained, expensive: path.isExpensive))
             }
             continuation.onTermination = { _ in monitor.cancel() }
-            monitor.start(queue: DispatchQueue(label: "macdm.network"))
+            monitor.start(queue: queue)
         }
     }
 

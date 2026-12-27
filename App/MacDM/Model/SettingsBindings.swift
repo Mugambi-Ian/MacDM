@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Every control in Settings writes through here, and the change applies at once (spec/05 section 10).
 extension AppModel {
-    func setting<Value: Equatable>(_ keyPath: WritableKeyPath<Settings, Value>) -> Binding<Value> {
+    func setting<Value: Equatable & Sendable>(_ keyPath: WritableKeyPath<Settings, Value> & Sendable) -> Binding<Value> {
         Binding {
             self.settings[keyPath: keyPath]
         } set: { new in
@@ -13,7 +13,7 @@ extension AppModel {
         }
     }
 
-    func setting(_ keyPath: WritableKeyPath<Settings, Int>, in range: ClosedRange<Int>) -> Binding<Int> {
+    func setting(_ keyPath: WritableKeyPath<Settings, Int> & Sendable, in range: ClosedRange<Int>) -> Binding<Int> {
         let plain = setting(keyPath)
         return Binding {
             plain.wrappedValue

@@ -1,0 +1,117 @@
+import Foundation
+import MacDMModels
+import MacDMQueue
+import MacDMStore
+import os
+
+/// Something the owner has to know about what was found at launch.
+enum LaunchNotice: Sendable, Equatable {
+    case jobs(StoreNotice)
+    /// The settings could not be read. They were moved here and the defaults are used.
+    case settingsReset(file: URL)
+
+    var message: String {
+        switch self {
+        case .jobs(.recoveredFromBackup):
+            String(localized: "The download list was damaged. It was restored from the copy made at the last launch, so the newest changes may be missing.")
+        case .jobs(.startedEmpty(let file)):
+            String(localized: "The download list was damaged and could not be restored, so it starts empty. The damaged file was kept as “\(file.lastPathComponent)” in the MacDM data folder.")
+        case .jobs(.readOnlyNewerSchema):
+            String(localized: "This data was written by a newer MacDM. You can look at your downloads, but changes will not be saved.")
+        case .settingsReset(let file):
+            String(localized: "The settings were damaged, so MacDM starts with the default settings. The damaged file was kept as “\(file.lastPathComponent)” in the MacDM data folder.")
+        }
+    }
+}
+
+/// `QueueController` as the app sees it, with the parts of the life cycle that involve the stores.
+actor LiveQueue: QueueFacade {
+    private static let log = Logger(subsystem: "local.macdm.app", category: "launch")
+
+    private let stack: CoreStack
+    private var notices: [LaunchNotice] = []
+
+    init(stack: CoreStack) { self.stack = stack }
+
+    private nonisolated var controller: QueueController { stack.controller }
+
+    // MARK: Life cycle
+
+    func start() async throws {
+        do {
+            stack.snapshot.value = try await stack.settings.load()
+        } catch {
+            guard let file = try await stack.settings.setAsideDamagedFile() else { throw error }
+            notices.append(.settingsReset(file: file))
+            stack.snapshot.value = try await stack.settings.load()
+        }
+        try await controller.start()
+
+        let notice = await stack.jobs.notice()
+        if let notice { notices.append(.jobs(notice)) }
+        switch notice {
+        case nil, .recoveredFromBackup:
+            // Sidecars of jobs that left the list long ago.
+            do {
+                try stack.resume.deleteOrphans(keeping: Set(await controller.allJobs().map(\.id)))
+            } catch {
+                Self.log.error("Old resume files were not deleted: \(error, privacy: .private)")
+            }
+        case .startedEmpty, .readOnlyNewerSchema:
+            // The list is not the real one, so the sidecars may still be wanted.
+            break
+        }
+    }
+
+    func takeLaunchNotices() async -> [LaunchNotice] {
+        defer { notices = [] }
+        return notices
+    }
+
+    /// Stops and checkpoints every download, then writes everything that is still in memory.
+    func shutDown() async {
+        await controller.shutDown()
+        do { try await stack.settings.flush() } catch {
+            Self.log.error("Settings were not saved: \(error, privacy: .private)")
+        }
+        do { try await stack.jobs.flush() } catch {
+            Self.log.error("The download list was not saved: \(error, privacy: .private)")
+        }
+    }
+
+    private func refreshSettings() async {
+        if let settings = try? await stack.settings.load() { stack.snapshot.value = settings }
+        await controller.settingsDidChange()
+    }
+
+    func settingsDidChange() async { await refreshSettings() }
+
+    /// An import writes its settings to the store just before it hands over its jobs.
+    func insert(_ jobs: [Job]) async {
+        await refreshSettings()
+        await controller.insert(jobs)
+    }
+
+    // MARK: Forwarded
+
+    nonisolated func events() async -> AsyncStream<QueueEvent> { await controller.events() }
+    nonisolated func allJobs() async -> [Job] { await controller.allJobs() }
+    nonisolated func add(_ drafts: [JobDraft]) async -> [Job.ID] { await controller.add(drafts) }
+    nonisolated func submit(_ drafts: [JobDraft]) async -> [AddOutcome] { await controller.submit(drafts) }
+    nonisolated func resume(_ ids: [Job.ID]) async { await controller.resume(ids) }
+    nonisolated func pause(_ ids: [Job.ID]) async { await controller.pause(ids) }
+    nonisolated func startNow(_ ids: [Job.ID]) async { await controller.startNow(ids) }
+    nonisolated func remove(_ ids: [Job.ID], partFile: PartFileDisposition) async {
+        await controller.remove(ids, partFile: partFile)
+    }
+    nonisolated func restart(_ ids: [Job.ID]) async { await controller.restart(ids) }
+    nonisolated func move(_ ids: [Job.ID], before: Job.ID?) async { await controller.move(ids, before: before) }
+    nonisolated func setPriority(_ ids: [Job.ID], _ p: Int) async { await controller.setPriority(ids, p) }
+    nonisolated func update(_ id: Job.ID, _ change: JobEdit) async { await controller.update(id, change) }
+    nonisolated func updateLink(_ id: Job.ID, newURL: URL) async throws {
+        try await controller.updateLink(id, newURL: newURL)
+    }
+    nonisolated func pauseAll() async { await controller.pauseAll() }
+    nonisolated func resumeAll() async { await controller.resumeAll() }
+    nonisolated func probe(_ request: JobRequest) async throws -> ProbeResult { try await stack.engine.probe(request) }
+}

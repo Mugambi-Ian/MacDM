@@ -5,12 +5,11 @@ import MacDMModels
 import MacDMTestSupport
 import Testing
 
-/// THE SWITCH: these cases need the finished `DownloadEngine`. Set `MACDM_TEST_REAL_ENGINE=1`, or
-/// after merging the engine make this constant `true`.
-let realEngineIsAvailable = ProcessInfo.processInfo.environment["MACDM_TEST_REAL_ENGINE"] == "1"
+/// These cases run the real `DownloadEngine`. `MACDM_TEST_REAL_ENGINE=0` leaves them out.
+let realEngineIsAvailable = ProcessInfo.processInfo.environment["MACDM_TEST_REAL_ENGINE"] != "0"
 
 extension Trait where Self == ConditionTrait {
-    static var needsRealEngine: Self { .enabled(if: realEngineIsAvailable, "needs the real DownloadEngine (WP1)") }
+    static var needsRealEngine: Self { .enabled(if: realEngineIsAvailable, "switched off by MACDM_TEST_REAL_ENGINE=0") }
 }
 
 private let mebibyte = HyperDMFixture.mebibyte
@@ -77,6 +76,20 @@ private func completeAdopted(dataMissing: Int64) async throws {
     #expect(fetched >= item.size - adopted)
     #expect(fetched < item.size)
     #expect(try fixture.fingerprints() == before)
+}
+
+@Test func theReportNamesTheHyperDMVersion() async throws {
+    let fixture = try HyperDMFixture()
+    try fixture.write([])
+    let inserter = RecordingInserter([])
+    let importer = HyperDMImporter(environment: ImportEnvironment(
+        paths: fixture.paths, existingJobs: { [] }, inserter: inserter, resumeStore: MemoryResumeStore(),
+        secrets: MemorySecretStore(), settings: MemorySettingsStore(), isHyperDMRunning: { false }, hyperDMVersion: { "0.10.9" }))
+    var report: ImportReport?
+    for await event in await importer.commit(try await importer.makePlan(), options: ImportOptions()) {
+        if case .finished(let value) = event { report = value }
+    }
+    #expect(report?.hyperdmVersion == "0.10.9")
 }
 
 @Test(.needsRealEngine) func I10_changedETagFailsTheJob() async throws {

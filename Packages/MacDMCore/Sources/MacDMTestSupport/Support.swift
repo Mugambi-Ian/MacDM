@@ -103,13 +103,41 @@ public final class ManualClock: Clock, Sendable {
 }
 
 /// Fails any request to a host other than this Mac (spec/12 section 5.2 rule 1). Add it to a session
-/// with `LoopbackGuard.install(in:)`; `violations` lists what was stopped.
-public final class LoopbackGuard: URLProtocol {
-    private static let recorded = Mutex<[String]>([])
-    public static var violations: [String] { recorded.withLock { $0 } }
+/// with `LoopbackGuard.install(in:log:)`; the log lists what was stopped in that session only, so that
+/// one test cannot fail another.
+public class LoopbackGuard: URLProtocol {
+    /// Hosts stopped in the sessions that were given this log.
+    public final class Log: Sendable {
+        private let recorded = Mutex<[String]>([])
+        /// The system makes the protocol objects itself and tells them nothing about their session, so
+        /// each log has a protocol class of its own.
+        fileprivate let className = "MacDMLoopbackGuard_" + UUID().uuidString.replacing("-", with: "")
 
-    public static func install(in configuration: URLSessionConfiguration) {
-        configuration.protocolClasses = [LoopbackGuard.self] + (configuration.protocolClasses ?? [])
+        public init() {
+            guard let made = objc_allocateClassPair(LoopbackGuard.self, className, 0) else {
+                preconditionFailure("no class for a loopback guard")
+            }
+            objc_registerClassPair(made)
+            LoopbackGuard.logs.withLock { $0[className] = self }
+        }
+
+        public var violations: [String] { recorded.withLock { $0 } }
+        fileprivate func record(_ host: String) { recorded.withLock { $0.append(host) } }
+    }
+
+    private static let refused = Mutex<[String]>([])
+    /// Hosts refused by `allows(host:)`, in the whole test process. Sessions have a `Log` instead.
+    public static var violations: [String] { refused.withLock { $0 } }
+
+    fileprivate static let logs = Mutex<[String: Log]>([:])
+
+    /// `log` may be shared by several sessions.
+    @discardableResult
+    public static func install(in configuration: URLSessionConfiguration, log: Log = Log()) -> Log {
+        if let guardClass = NSClassFromString(log.className) {
+            configuration.protocolClasses = [guardClass] + (configuration.protocolClasses ?? [])
+        }
+        return log
     }
 
     override public class func canInit(with request: URLRequest) -> Bool {
@@ -117,20 +145,23 @@ public final class LoopbackGuard: URLProtocol {
         return !isLoopback(host)
     }
 
-    private static func isLoopback(_ host: String) -> Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) }
+    private static func isLoopback(_ host: String) -> Bool {
+        ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) || host.hasSuffix(".localhost")
+    }
 
     /// For connections that do not go through `URLSession`: raw TCP and UDP. A host other than this
     /// Mac is recorded as a violation and must not be contacted.
     public static func allows(host: String) -> Bool {
         if isLoopback(host) { return true }
-        recorded.withLock { $0.append(host) }
+        refused.withLock { $0.append(host) }
         return false
     }
 
     override public class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override public func startLoading() {
-        Self.recorded.withLock { $0.append(request.url?.host() ?? "?") }
+        let name = String(cString: object_getClassName(self))
+        Self.logs.withLock { $0[name] }?.record(request.url?.host() ?? "?")
         client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
     }
 
@@ -162,7 +193,11 @@ public actor MemorySettingsStore: SettingsStoring {
     public private(set) var settings: Settings
     public init(_ settings: Settings = Settings()) { self.settings = settings }
     public func load() async throws -> Settings { settings }
-    public func save(_ settings: Settings) async { self.settings = settings }
+    @discardableResult
+    public func update(_ change: @Sendable (inout Settings) -> Void) async throws -> Settings {
+        change(&settings)
+        return settings
+    }
 }
 
 public actor MemoryHostProfileStore: HostProfileStoring {

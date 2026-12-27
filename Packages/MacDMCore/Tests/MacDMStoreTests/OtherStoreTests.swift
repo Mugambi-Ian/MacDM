@@ -63,7 +63,7 @@ import Testing
         #expect(store.isFirstLaunch)
         #expect(try await store.load() == Settings(paths: temp.paths))
         #expect(!exists(temp.paths.settingsFile))
-        await store.save(Settings(paths: temp.paths))
+        try await store.update { _ in }
         #expect(!store.isFirstLaunch)
         try await store.flush()
         #expect(!FileSettingsStore(paths: temp.paths).isFirstLaunch)
@@ -73,11 +73,10 @@ import Testing
         let temp = try TemporaryDirectory()
         try write("{\"maxRunningJobs\":5,\"fromTheFuture\":{\"a\":[1,true]}}", to: temp.paths.settingsFile)
         let store = FileSettingsStore(paths: temp.paths)
-        var settings = try await store.load()
+        let settings = try await store.load()
         #expect(settings.maxRunningJobs == 5)
         #expect(settings.downloadDirectory == Settings(paths: temp.paths).downloadDirectory)
-        settings.maxRunningJobs = 2
-        await store.save(settings)
+        try await store.update { $0.maxRunningJobs = 2 }
         try await store.flush()
         let written = try MacDMJSON.decoder().decode([String: JSONValue].self,
                                                      from: Data(contentsOf: temp.paths.settingsFile))
@@ -89,11 +88,9 @@ import Testing
         let temp = try TemporaryDirectory()
         let clock = ManualClock()
         let store = FileSettingsStore(paths: temp.paths, clock: clock)
-        var settings = Settings(paths: temp.paths)
-        await store.save(settings)
+        try await store.update { _ in }
         try await sleepers(clock, 1)
-        settings.maxRunningJobs = 7
-        await store.save(settings)
+        try await store.update { $0.maxRunningJobs = 7 }
         #expect(try await store.load().maxRunningJobs == 7)
         await clock.advance(by: .milliseconds(499))
         #expect(!exists(temp.paths.settingsFile))
@@ -102,15 +99,50 @@ import Testing
         #expect(try await FileSettingsStore(paths: temp.paths).load().maxRunningJobs == 7)
     }
 
-    @Test func damagedFileThrowsAndIsKeptWhenReplaced() async throws {
+    @Test func concurrentWritersKeepEachOthersChanges() async throws {
+        let temp = try TemporaryDirectory()
+        let store = FileSettingsStore(paths: temp.paths)
+        try await withThrowingTaskGroup { group in
+            for number in 0..<100 {
+                group.addTask { try await store.update { $0.feeds.append(Feed(url: URL(string: "https://feeds.example.com/\(number)")!)) } }
+                group.addTask { try await store.update { $0.maxRunningJobs += 1 } }
+            }
+            try await group.waitForAll()
+        }
+        try await store.flush()
+        let written = try await FileSettingsStore(paths: temp.paths).load()
+        #expect(written.feeds.count == 100)
+        #expect(written.maxRunningJobs == Settings().maxRunningJobs + 100)
+    }
+
+    @Test func aDamagedFileIsNeverWrittenOver() async throws {
+        let temp = try TemporaryDirectory()
+        try write("{\"maxRunningJobs\":\"many\"}", to: temp.paths.settingsFile)
+        let store = FileSettingsStore(paths: temp.paths)
+        await #expect(throws: (any Error).self) { try await store.update { $0.maxRunningJobs = 2 } }
+        try await store.flush()
+        #expect(try String(contentsOf: temp.paths.settingsFile, encoding: .utf8) == "{\"maxRunningJobs\":\"many\"}")
+    }
+
+    @Test func aDamagedFileCanBeSetAsideBeforeTheFirstSave() async throws {
         let temp = try TemporaryDirectory()
         try write("{\"maxRunningJobs\":\"many\"}", to: temp.paths.settingsFile)
         let store = FileSettingsStore(paths: temp.paths)
         await #expect(throws: (any Error).self) { try await store.load() }
-        await store.save(Settings(paths: temp.paths))
-        try await store.flush()
-        #expect(names(in: temp.paths.dataDirectory).contains { $0.hasPrefix("settings.corrupt-") })
-        #expect(try await FileSettingsStore(paths: temp.paths).load() == Settings(paths: temp.paths))
+        let aside = try #require(try await store.setAsideDamagedFile())
+        #expect(aside.lastPathComponent.hasPrefix("settings.corrupt-"))
+        #expect(try String(contentsOf: aside, encoding: .utf8) == "{\"maxRunningJobs\":\"many\"}")
+        #expect(!exists(temp.paths.settingsFile))
+        #expect(try await store.load() == Settings(paths: temp.paths))
+        #expect(try await store.setAsideDamagedFile() == nil)
+    }
+
+    @Test func readableOrMissingSettingsAreNotSetAside() async throws {
+        let temp = try TemporaryDirectory()
+        #expect(try await FileSettingsStore(paths: temp.paths).setAsideDamagedFile() == nil)
+        try write("{\"maxRunningJobs\":5}", to: temp.paths.settingsFile)
+        #expect(try await FileSettingsStore(paths: temp.paths).setAsideDamagedFile() == nil)
+        #expect(exists(temp.paths.settingsFile))
     }
 }
 

@@ -244,6 +244,30 @@ import Testing
         #expect(Validators(etag: "W/\"a\"").ifRange == nil)
     }
 
+    @Test func proxyPasswordGoesOnlyWhereTheProxyAskedForIt() throws {
+        let login = ProxyLogin(user: "me", password: "pw", bypass: ["internal.test", "*.local", ".corp.test", "10.0.0.0/8", "192.168"])
+        func url(_ text: String) -> URL { URL(string: text)! }
+        func reply(_ text: String, _ status: Int) -> HTTPURLResponse {
+            HTTPURLResponse(url: url(text), statusCode: status, httpVersion: nil, headerFields: nil)!
+        }
+        #expect(login.header(for: url("http://files.test/a")) == nil)
+        #expect(!login.isWorthAnotherTry(after: reply("http://files.test/a", 401)))
+        #expect(login.isWorthAnotherTry(after: reply("http://files.test/a", 407)))
+        #expect(!login.isWorthAnotherTry(after: reply("http://files.test/b", 407)))
+        #expect(login.header(for: url("http://files.test/b")) == JobSecrets.basic(user: "me", password: "pw"))
+        for other in ["https://files.test/b", "http://files.test:81/b", "http://other.test/"] {
+            #expect(login.header(for: url(other)) == nil, "\(other)")
+        }
+        for direct in ["http://internal.test/", "http://a.internal.test/", "http://x.local/", "http://a.corp.test/", "http://10.1.2.3/",
+                       "http://192.168.1.1/", "http://127.0.0.1/", "http://localhost/", "http://[::1]/", "https://files.test/"] {
+            #expect(!login.isWorthAnotherTry(after: reply(direct, 407)), "\(direct)")
+            #expect(login.header(for: url(direct)) == nil, "\(direct)")
+        }
+        let request = RequestFactory(jar: CookieJar(seed: nil, origin: url("http://files.test")), credentials: [], context: RequestContext(),
+                                     userAgent: "x", proxyLogin: login).request(url("http://files.test/b"), range: nil, ifRange: nil)
+        #expect(request.value(forHTTPHeaderField: "Proxy-Authorization") != nil)
+    }
+
     @Test func proxySettings() {
         var settings = EngineSettings()
         func maker() -> SessionMaker { SessionMaker(factory: .live, settings: settings, proxyPassword: nil) }

@@ -2,8 +2,8 @@ import Foundation
 import MacDMModels
 import MacDMStore
 
-/// What Settings and the import sheet need beyond the queue and the settings store. The integrator
-/// replaces `hostProfiles` and `secrets` with the instances the engine and queue use.
+/// What Settings and the import sheet need beyond the queue and the settings store. On the real queue
+/// these are the instances that the engine and queue use.
 struct SupportServices {
     var paths: AppPaths
     var secrets: any SecretStoring
@@ -17,17 +17,19 @@ struct SupportServices {
     static func make(for services: AppServices,
                      environment: [String: String] = ProcessInfo.processInfo.environment) -> SupportServices {
         let isTestHost = environment["XCTestConfigurationFilePath"] != nil
-        let paths = paths(environment: environment)
-        // A development data directory keeps its secrets to itself, away from the login keychain.
+        let paths = services.stack?.paths ?? paths(environment: environment)
         let isDevelopment = paths.dataDirectory != AppPaths.current(environment: [:]).dataDirectory
-        let secrets: any SecretStoring = isDevelopment
-            ? FileSecretStore(paths: paths)
-            : (try? SecretStores.forCurrentProcess(paths: paths)) ?? FileSecretStore(paths: paths)
+        let secrets = services.stack?.secrets ?? CoreStack.secrets(paths: paths)
         return SupportServices(
-            paths: paths, secrets: secrets, hostProfiles: FileHostProfileStore(paths: paths),
-            importer: LiveHyperDMImporter(paths: paths, queue: services.queue, settings: services.settings,
-                                          secrets: secrets),
-            isFirstLaunch: !FileManager.default.fileExists(atPath: paths.settingsFile.path(percentEncoded: false)),
+            paths: paths, secrets: secrets,
+            hostProfiles: services.stack?.hostProfiles ?? FileHostProfileStore(paths: paths),
+            importer: LiveHyperDMImporter(
+                paths: paths, queue: services.queue, settings: services.settings, secrets: secrets,
+                resume: services.stack?.resume ?? FileResumeStore(paths: paths),
+                // Development and test runs look at nothing that belongs to the real HyperDM.
+                hyperDMVersion: isDevelopment ? { nil } : LiveHyperDMImporter.installedVersion),
+            isFirstLaunch: services.stack?.settings.isFirstLaunch
+                ?? !FileManager.default.fileExists(atPath: paths.settingsFile.path(percentEncoded: false)),
             offersImportOnLaunch: !isTestHost)
     }
 

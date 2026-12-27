@@ -81,10 +81,8 @@ import Testing
     @Test func aFeedKeptInSettingsWithoutHistoryIsTakenAsNew() async throws {
         let h = try await Harness.start()
         try h.write(Fixtures.rss([Fixtures.item(1)]))
-        var settings = await h.settings.settings
         let feed = Feed(url: h.url(), autoDownload: true)
-        settings.feeds = [feed]
-        await h.settings.save(settings)
+        try await h.settings.update { $0.feeds = [feed] }
         await h.startScheduler()
         #expect(try h.requests().count == 1)
         #expect(h.queue.drafts.isEmpty)
@@ -258,9 +256,7 @@ import Testing
         var ids: [Feed.ID] = []
         for number in 0..<6 {
             let feed = Feed(url: server.url.appending(path: "\(number)"))
-            var settings = await h.settings.settings
-            settings.feeds.append(feed)
-            await h.settings.save(settings)
+            try await h.settings.update { $0.feeds.append(feed) }
             ids.append(feed.id)
         }
         let checks = ids.map { id in Task { await h.controller.refresh(id) } }

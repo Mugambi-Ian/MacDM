@@ -35,7 +35,7 @@ struct WorkspaceActions: SystemActing {
         var failed: [URL] = []
         for url in urls {
             do {
-                _ = try await NSWorkspace.shared.recycle([url])
+                try await Trash.move(url)
             } catch {
                 // A file that is already gone is not a failure.
                 if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { failed.append(url) }

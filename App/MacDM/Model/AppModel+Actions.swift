@@ -227,7 +227,14 @@ extension AppModel {
 
     private func restore(_ removed: [Job]) {
         registerUndo(String(localized: "Remove")) { model in model.removeAgain(removed) }
-        command { await $0.insert(removed) }
+        // Its cookie and sign-in were deleted when it left the list.
+        let jobs = removed.map { job in
+            var job = job
+            job.request.hasCookie = false
+            job.request.hasAuthorization = false
+            return job
+        }
+        command { await $0.insert(jobs) }
     }
 
     private func removeAgain(_ removed: [Job]) {
@@ -342,17 +349,27 @@ extension AppModel {
 
     // MARK: Settings
 
-    func updateSettings(_ change: (inout Settings) -> Void) {
+    /// `change` runs twice: at once on the copy shown here, and then on what is stored, which another
+    /// writer may have changed meanwhile. The copy then takes over the stored result. So `change` must do
+    /// the same both times: make new ids and dates outside it.
+    func updateSettings(_ change: @escaping @Sendable (inout Settings) -> Void) {
         change(&settings)
         desktop?.settingsChanged()
-        let value = settings
-        let store = services.settings
-        let queue = queue
-        // One save at a time, in the order the changes were made: unordered tasks could store an
-        // older value last.
-        settingsSave = Task { [previous = settingsSave] in
+        settingsChanges += 1
+        let number = settingsChanges
+        // One save at a time, in the order the changes were made.
+        settingsSave = Task { [previous = settingsSave, store = services.settings, queue] in
             await previous?.value
-            await store.save(value)
+            do {
+                let stored = try await store.update(change)
+                // With a newer change on its way, `stored` is already out of date.
+                if number == settingsChanges, stored != settings {
+                    settings = stored
+                    desktop?.settingsChanged()
+                }
+            } catch {
+                alertMessage = String(localized: "The settings could not be saved. \(error.localizedDescription)")
+            }
             await queue.settingsDidChange()
         }
     }

@@ -132,7 +132,7 @@ struct TimeField: View {
 /// One window of either editor.
 struct WindowRow<Window: TimeWindow, Extra: View>: View {
     let model: AppModel
-    let list: WritableKeyPath<Settings, [Window]>
+    let list: WritableKeyPath<Settings, [Window]> & Sendable
     let window: Window
     let number: Int
     let overlapNote: LocalizedStringResource

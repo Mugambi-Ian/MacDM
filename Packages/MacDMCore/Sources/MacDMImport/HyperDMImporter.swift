@@ -43,6 +43,8 @@ public actor HyperDMImporter {
         var plan = ImportPlan(hyperDMWasRunning: running, jobs: [], settings: mapping.settings, settingsImported: mapping.imported,
                               settingsSkipped: mapping.skipped, warnings: mapping.warnings, unmapped: mapping.unmapped)
         plan.settingsSecrets = mapping.secrets
+        let fields = state.root["settings"]?.objectValue ?? [:], extensions = state.root["extensions"]
+        plan.applySettings = { $0 = SettingsMapping(fields, extensions: extensions, over: $0).settings }
 
         let ignored: Set<String> = ["jobs", "settings", "extensions", "uploads"]
         for (key, value) in state.root where !ignored.contains(key) && !value.isBlank { plan.unmapped[key] = value }
@@ -192,11 +194,11 @@ public actor HyperDMImporter {
             entries.append(entry)
         }
 
-        if appliesSettings { await environment.settings.save(plan.settings) }
+        if appliesSettings { try await environment.settings.update(plan.applySettings) }
         if !jobs.isEmpty { await environment.inserter.insert(jobs) }
 
         var report = ImportReport(
-            date: hooks.now().roundedToMilliseconds, hyperdmVersion: nil, hyperdmWasRunning: plan.hyperDMWasRunning,
+            date: hooks.now().roundedToMilliseconds, hyperdmVersion: await environment.hyperDMVersion(), hyperdmWasRunning: plan.hyperDMWasRunning,
             settingsImported: appliesSettings ? plan.settingsImported.count : 0,
             settingsSkipped: appliesSettings ? plan.settingsSkipped : (plan.settingsImported + plan.settingsSkipped).sorted(),
             jobs: entries, unmappedKeys: plan.unmapped.keys.sorted(), warnings: plan.warnings)
@@ -263,10 +265,13 @@ public struct ImportEnvironment: Sendable {
     public var settings: any SettingsStoring
     /// `NSRunningApplication` lives in AppKit, so the app supplies the check.
     public var isHyperDMRunning: @Sendable () async -> Bool
+    /// The installed HyperDM's version, for the report only. nil: unknown.
+    public var hyperDMVersion: @Sendable () async -> String?
 
     public init(paths: AppPaths, existingJobs: @escaping @Sendable () async -> [Job], inserter: any JobInserting,
                 resumeStore: any ResumeStoring, secrets: any SecretStoring, settings: any SettingsStoring,
-                isHyperDMRunning: @escaping @Sendable () async -> Bool) {
+                isHyperDMRunning: @escaping @Sendable () async -> Bool,
+                hyperDMVersion: @escaping @Sendable () async -> String? = { nil }) {
         self.paths = paths
         self.existingJobs = existingJobs
         self.inserter = inserter
@@ -274,6 +279,7 @@ public struct ImportEnvironment: Sendable {
         self.secrets = secrets
         self.settings = settings
         self.isHyperDMRunning = isHyperDMRunning
+        self.hyperDMVersion = hyperDMVersion
     }
 }
 
@@ -289,6 +295,8 @@ public struct ImportPlan: Sendable {
     public var unmapped: [String: JSONValue]
     /// Not public: the preview has no use for them.
     var settingsSecrets = SettingsSecrets()
+    /// Changes only what HyperDM has a value for. The settings may have changed since the preview.
+    var applySettings: @Sendable (inout Settings) -> Void = { _ in }
 
     public init(hyperDMWasRunning: Bool, jobs: [PlannedJob], settings: Settings, settingsImported: [String] = [],
                 settingsSkipped: [String] = [], warnings: [String] = [], unmapped: [String: JSONValue] = [:]) {

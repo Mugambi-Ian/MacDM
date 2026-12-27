@@ -64,11 +64,17 @@ public final class RangeServer: Sendable {
 
     deinit { stop() }
 
-    /// Safe to call more than once.
+    /// Safe to call more than once, and always returns: the process is killed if it does not end by
+    /// itself. `Process.waitUntilExit` is not used because it can miss the exit on a concurrency
+    /// thread and wait for ever.
     public func stop() {
         guard process.isRunning else { return }
         process.terminate()
-        process.waitUntilExit()
+        process.waitByPolling(milliseconds: 3000)
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            process.waitByPolling(milliseconds: 3000)
+        }
     }
 
     public var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
@@ -112,6 +118,14 @@ public final class RangeServer: Sendable {
         for _ in 0..<5 { root.deleteLastPathComponent() }
         return root.appending(path: "Tools/rangeserver/rangeserver.py")
     }()
+}
+
+extension Process {
+    /// Use instead of `waitUntilExit()` in tests. Gives up after a minute; the caller's checks then fail
+    /// instead of hanging.
+    public func waitByPolling(milliseconds: Int = 60_000) {
+        for _ in 0..<(milliseconds / 5) where isRunning { usleep(5000) }
+    }
 }
 
 /// The server's generated content, computed independently so that tests do not trust the server's

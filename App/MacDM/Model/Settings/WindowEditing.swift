@@ -86,31 +86,31 @@ enum ClockTime {
 extension AppModel {
     /// Overnight, every day.
     func addScheduleWindow() {
-        updateSettings {
-            $0.scheduleWindows.append(ScheduleWindow(start: TimeOfDay(minutesSinceMidnight: 23 * 60),
-                                                     end: TimeOfDay(minutesSinceMidnight: 7 * 60)))
-        }
+        let window = ScheduleWindow(start: TimeOfDay(minutesSinceMidnight: 23 * 60), end: TimeOfDay(minutesSinceMidnight: 7 * 60))
+        updateSettings { $0.scheduleWindows.append(window) }
     }
 
     /// Working hours, at 1 MB/s.
     func addBandwidthWindow() {
-        updateSettings {
-            $0.bandwidthWindows.append(BandwidthWindow(
-                days: [.monday, .tuesday, .wednesday, .thursday, .friday],
-                start: TimeOfDay(minutesSinceMidnight: 9 * 60), end: TimeOfDay(minutesSinceMidnight: 17 * 60),
-                limit: 1_000_000))
-        }
+        let window = BandwidthWindow(
+            days: [.monday, .tuesday, .wednesday, .thursday, .friday],
+            start: TimeOfDay(minutesSinceMidnight: 9 * 60), end: TimeOfDay(minutesSinceMidnight: 17 * 60),
+            limit: 1_000_000)
+        updateSettings { $0.bandwidthWindows.append(window) }
     }
 
-    func editWindow<W: TimeWindow>(_ list: WritableKeyPath<Settings, [W]>, _ id: UUID, _ change: (inout W) -> Void) {
+    func editWindow<W: TimeWindow>(_ list: WritableKeyPath<Settings, [W]> & Sendable, _ id: UUID, _ change: (inout W) -> Void) {
         guard let index = settings[keyPath: list].firstIndex(where: { $0.id == id }) else { return }
         var window = settings[keyPath: list][index]
         change(&window)
         guard window != settings[keyPath: list][index] else { return }
-        updateSettings { $0[keyPath: list][index] = window }
+        updateSettings { [window] settings in
+            guard let index = settings[keyPath: list].firstIndex(where: { $0.id == id }) else { return }
+            settings[keyPath: list][index] = window
+        }
     }
 
-    func removeWindow<W: TimeWindow>(_ list: WritableKeyPath<Settings, [W]>, _ id: UUID) {
+    func removeWindow<W: TimeWindow>(_ list: WritableKeyPath<Settings, [W]> & Sendable, _ id: UUID) {
         guard settings[keyPath: list].contains(where: { $0.id == id }) else { return }
         updateSettings { $0[keyPath: list].removeAll { $0.id == id } }
     }

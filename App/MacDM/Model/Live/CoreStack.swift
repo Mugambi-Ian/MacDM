@@ -1,0 +1,78 @@
+import Foundation
+import MacDMEngine
+import MacDMModels
+import MacDMPost
+import MacDMQueue
+import MacDMStore
+import Synchronization
+
+/// The settings as last loaded. The engine and post-processor ask for them synchronously, which the
+/// store, an actor, cannot answer.
+final class SettingsSnapshot: Sendable {
+    private let settings: Mutex<Settings>
+
+    init(_ settings: Settings) { self.settings = Mutex(settings) }
+
+    var value: Settings {
+        get { settings.withLock { $0 } }
+        set { settings.withLock { $0 = newValue } }
+    }
+}
+
+/// The real queue with everything under it, built once per launch. Every part shares the one set of
+/// stores made here; nothing else in the app may make its own.
+struct CoreStack: Sendable {
+    let paths: AppPaths
+    let jobs: FileJobStore
+    let resume: FileResumeStore
+    let settings: FileSettingsStore
+    let secrets: any SecretStoring
+    let hostProfiles: FileHostProfileStore
+    let snapshot: SettingsSnapshot
+    let engine: DownloadEngine
+    let controller: QueueController
+
+    init(paths: AppPaths, secrets: any SecretStoring, actions: any SystemActions, prompts: any OwnerPrompting,
+         conditions: any SystemConditions, sessionFactory: SessionFactory = .live) {
+        self.paths = paths
+        self.secrets = secrets
+        jobs = FileJobStore(paths: paths)
+        resume = FileResumeStore(paths: paths)
+        settings = FileSettingsStore(paths: paths)
+        hostProfiles = FileHostProfileStore(paths: paths)
+        let snapshot = SettingsSnapshot(Settings(paths: paths))
+        self.snapshot = snapshot
+        engine = DownloadEngine(environment: EngineEnvironment(
+            resumeStore: resume, secrets: secrets, hostProfiles: hostProfiles,
+            settings: { EngineSettings(snapshot.value) }, sessionFactory: sessionFactory))
+        let list = JobList()
+        let post = PostProcessor(environment: PostEnvironment(
+            paths: paths, settings: { snapshot.value }, resumeStore: resume, secrets: secrets,
+            allJobs: { await list.all() }, system: actions, prompt: prompts, tools: ToolLocator()))
+        controller = QueueController(
+            engine: engine, media: UnavailableMedia(), post: post, jobs: jobs, resume: resume, secrets: secrets,
+            settings: settings, system: conditions, clock: ContinuousClock())
+        list.set(controller)
+    }
+
+    /// A development data directory keeps its secrets to itself, away from the login keychain.
+    static func secrets(paths: AppPaths) -> any SecretStoring {
+        guard paths.dataDirectory == AppPaths.current(environment: [:]).dataDirectory else {
+            return FileSecretStore(paths: paths)
+        }
+        return (try? SecretStores.forCurrentProcess(paths: paths)) ?? FileSecretStore(paths: paths)
+    }
+
+    /// The post-processor reads the list of the queue that owns it.
+    private final class JobList: Sendable {
+        private struct Reference { weak var controller: QueueController? }
+        private let reference = Mutex(Reference())
+
+        func set(_ controller: QueueController) { reference.withLock { $0.controller = controller } }
+
+        func all() async -> [Job] {
+            let controller = reference.withLock { $0.controller }
+            return await controller?.allJobs() ?? []
+        }
+    }
+}

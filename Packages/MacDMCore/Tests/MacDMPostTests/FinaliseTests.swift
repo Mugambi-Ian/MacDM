@@ -203,6 +203,6 @@ private func spotlightAttributes(_ path: String) throws -> String {
     process.standardError = output
     try process.run()
     let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    process.waitByPolling()
     return String(decoding: data, as: UTF8.self)
 }

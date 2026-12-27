@@ -467,3 +467,85 @@ private let offline = NetworkState(satisfied: false)
     #expect(await queue.makeSummary().effectiveGlobalLimit == 7)
     await queue.shutDown()
 }
+
+// MARK: Too little room to begin with
+
+@Test func Q12_tooLittleRoomAtTheStartWaitsToo() async throws {
+    let h = try await Rig()
+    let id = await h.add()[0]
+    await h.expectActive([id])
+    h.conditions.setFree(50_000_000)
+    await h.engine.send(.probed(ProbeResult(fileName: "a.bin", total: 400_000_000, isRanged: true, finalURL: link("a.bin"))), to: id)
+    await h.engine.end(id, with: .failed(.insufficientDiskSpace(needed: 400_000_000, available: 50_000_000), nil))
+    await h.expectWaiting(id, .disk)
+    #expect(await h.queue.allJobs().first?.lastError == nil)
+
+    await h.advance(30)
+    #expect(await h.status(id) == .waiting)
+    h.conditions.setFree(500_000_001)
+    await h.advance(30)
+    await h.expectActive([id])
+}
+
+@Test(arguments: [ENOSPC, EDQUOT])
+func aFullDiskReportedAsADiskErrorWaits(code: Int32) async throws {
+    let h = try await Rig()
+    let id = await h.add()[0]
+    await h.expectActive([id])
+    await h.engine.end(id, with: .failed(.diskError(errno: code), nil))
+    await h.expectWaiting(id, .disk)
+}
+
+@Test func anyOtherDiskErrorStillFails() async throws {
+    let h = try await Rig()
+    let id = await h.add()[0]
+    await h.expectActive([id])
+    await h.engine.end(id, with: .failed(.diskError(errno: EIO), nil))
+    await h.expectStatus(id, .failed)
+}
+
+// MARK: Removing old completed downloads
+
+@Test func completedDownloadsLeaveTheListAfterTheirDays() async throws {
+    let h = try await Rig { $0.removeCompletedAfterDays = 2 }
+    let start = h.time.now
+    func done(_ name: String, _ age: TimeInterval) -> Job {
+        Job(name: name, sources: [Source(url: link(name))], destinationDirectory: Rig.folder,
+            finalPath: Rig.folder + "/" + name, status: .completed, completedAt: start.addingTimeInterval(-age))
+    }
+    let old = done("old", 3 * 86_400), recent = done("recent", 86_400), new = done("new", 0)
+    await h.queue.insert([old, recent, new])
+    // Inserted after the last look; the timer is due at once for what is already too old.
+    await h.advance(1)
+    #expect(await h.queue.allJobs().map(\.name) == ["recent", "new"])
+    await h.advance(86_400 - 2)
+    #expect(await h.queue.allJobs().map(\.name) == ["recent", "new"])
+    await h.advance(2)
+    #expect(await h.queue.allJobs().map(\.name) == ["new"])
+
+    await h.edit { $0.removeCompletedAfterDays = 0 }
+    await h.advance(10 * 86_400)
+    #expect(await h.queue.allJobs().map(\.name) == ["new"])
+    await h.edit { $0.removeCompletedAfterDays = 1 }
+    #expect(await h.queue.allJobs().isEmpty)
+}
+
+@Test func unfinishedDownloadsNeverExpire() async throws {
+    let h = try await Rig { $0.removeCompletedAfterDays = 1 }
+    let id = await h.add()[0]
+    await h.expectActive([id])
+    await h.queue.pause([id])
+    await h.advance(100 * 86_400)
+    #expect(await h.status(id) == .paused)
+}
+
+@Test func liveConditionsAlwaysHaveAFirstNetworkValue() async {
+    let (events, _) = AsyncStream<SystemEvent>.makeStream()
+    let updates = LiveSystemConditions(systemEvents: events).networkUpdates()
+    var first: NetworkState?
+    for await state in updates {
+        first = state
+        break
+    }
+    #expect(first != nil)
+}

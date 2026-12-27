@@ -513,3 +513,93 @@ func removeCancelsAndDeletesOnlyWhatWasAsked(_ disposition: PartFileDisposition)
     #expect(summaries.count <= 3)
     #expect(summaries.contains { $0.aggregateFraction == 0.5 && $0.totalBytesPerSecond == 8 })
 }
+
+@Test func aWrongChecksumIsKeptWithTheJob() async throws {
+    let h = try await Harness.started()
+    h.post.state.withLock { $0.manual = true }
+    let id = await h.add(1)[0]
+    await h.expectActive([id])
+    await h.engine.finish(id)
+    await eventually { h.post.state.withLock { $0.streams[id] != nil } }
+    h.post.send(.failed(JobError(code: "checksumMismatch", message: "Wrong."), actualSHA256: "ab12"), to: id, last: true)
+    await eventually { await h.status(id) == .failed }
+    #expect(await h.job(id)?.verification == .failed(actual: "ab12"))
+}
+
+// MARK: What the engine leaves to the queue
+
+/// The engine reads a stored sidecar when it is given none, so it must be gone before the new start.
+@Test func restartDeletesTheSidecarBeforeTheNextStart() async throws {
+    let h = try await Harness.started()
+    let id = await h.add(1)[0]
+    await h.expectActive([id])
+    await h.queue.pause([id])
+    try h.resume.save(ResumeState(jobID: id, partPath: "/nowhere/file.macdmpart", total: 100,
+                                  segments: [Segment(start: 0, end: 100, cursor: 40)]))
+    await h.queue.restart([id])
+    await h.expectActive([id])
+    #expect(try h.resume.load(id) == nil)
+    #expect(await h.engine.resumeStates[id] == .some(nil))
+    #expect(await h.job(id)?.receivedBytes == 0)
+}
+
+/// A cancelled stream just ends. That is not a failure of the new attempt.
+@Test func aCancelledStreamWithoutALastEventChangesNothing() async throws {
+    let h = try await Harness.started()
+    let id = await h.add(1)[0]
+    await h.expectActive([id])
+    await h.queue.restart([id])
+    await eventually { await h.engine.startedIDs == [id, id] }
+    await settleTasks()
+    #expect(await h.status(id) == .running)
+    #expect(await h.job(id)?.lastError == nil)
+}
+
+/// A server without ranges: nothing can be continued, and the count says so.
+@Test func aPausedDownloadThatCannotContinueShowsNoProgress() async throws {
+    let h = try await Harness.started()
+    let id = await h.add(1)[0]
+    await h.expectActive([id])
+    await h.engine.send(.progress(JobProgress(jobID: id, received: 60, total: 100)), to: id)
+    await eventually { await h.job(id)?.receivedBytes == 60 }
+    await h.engine.end(id, with: .paused(ResumeState(jobID: id, partPath: "/nowhere/f.macdmpart", total: 100,
+                                                     segments: [Segment(start: 0, end: 100)])))
+    await eventually { await h.status(id) == .paused }
+    #expect(await h.job(id)?.receivedBytes == 0)
+    #expect(await h.job(id)?.totalBytes == 100)
+}
+
+// MARK: Folders
+
+@Test func anEmptyPartFileIsNotLeftInTheOldFolder() async throws {
+    let directory = try TemporaryDirectory()
+    let part = directory.url.appending(path: "a.bin.macdmpart").path(percentEncoded: false)
+    for (cursor, stays) in [(Int64(0), false), (40, true)] {
+        let h = try await Harness.started()
+        let id = await h.add(1)[0]
+        await h.expectActive([id])
+        await h.queue.pause([id])
+        FileManager.default.createFile(atPath: part, contents: Data())
+        try h.resume.save(ResumeState(jobID: id, partPath: part, total: 100, segments: [Segment(start: 0, end: 100, cursor: cursor)]))
+        await h.queue.update(id, .destinationDirectory("/nowhere/else"))
+        await h.queue.resume([id])
+        await h.expectActive([id])
+        #expect(FileManager.default.fileExists(atPath: part) == stays)
+        #expect((try h.resume.load(id) != nil) == stays)
+        #expect(await h.job(id)?.destinationDirectory == "/nowhere/else")
+    }
+}
+
+@Test func onlyDefaultAndImportedFoldersAreCreated() async throws {
+    let directory = try TemporaryDirectory()
+    func folder(_ name: String) -> String { directory.url.appending(path: name).path(percentEncoded: false) }
+    let h = try await Harness.started { $0.downloadDirectory = folder("default/deep") }
+    _ = await h.queue.add([JobDraft(url: link("a"), origin: .manual)])
+    _ = await h.queue.add([JobDraft(url: link("b"), origin: .manual, destinationDirectory: folder("chosen"))])
+    await h.queue.insert([Job(name: "c", sources: [Source(url: link("c"))], destinationDirectory: folder("imported"),
+                              status: .queued, origin: .hyperDM(adopted: false))])
+    await eventually { await h.engine.startedIDs.count == 3 }
+    #expect(FileManager.default.fileExists(atPath: folder("default/deep")))
+    #expect(FileManager.default.fileExists(atPath: folder("imported")))
+    #expect(!FileManager.default.fileExists(atPath: folder("chosen")))
+}
