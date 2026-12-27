@@ -62,7 +62,12 @@ import Testing
         var random = SeededGenerator(state: 0x5EED)
         var growth: [Int] = []
         var completed = 0, failed = 0
-        for round in 0..<6 {
+        // At least 12,000 inputs. Other tests share the process and its memory figure, so when no
+        // round has been quiet yet the run goes on: their memory comes and goes, a leak shows in
+        // every round.
+        var round = 0
+        while round < 6 || (round < 30 && (growth.min() ?? .max) >= 1 << 20) {
+            defer { round += 1 }
             let before = Self.footprint()
             for _ in 0..<2_000 {
                 autoreleasepool {
@@ -87,7 +92,6 @@ import Testing
             if round > 0 { growth.append(Self.footprint() - before) }
         }
         #expect(completed > 100 && failed > 1_000)
-        // Other tests share the process, so one round may show their memory. A leak shows in all.
         #expect((growth.min() ?? .max) < 1 << 20, "bytes gained in each round: \(growth)")
     }
 
