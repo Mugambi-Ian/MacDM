@@ -135,8 +135,10 @@ struct FastExtensionTests {
     @Test func T48_rejectedRequestsGoToAnotherPeerAtOnce() async throws {
         let fixture = TorrentFixture.single("reject.bin", size: 60 * 16_384, pieceLength: 16_384, trackers: [["http://127.0.0.1:9/a"]])
         let client = try TestClient(clock: ManualClock(), environment: noTracker)
-        let log = EventLog(client.client.start(try await client.job(fixture), resume: false))
-        await eventually { client.client.portStatus.listening != nil }
+        let job = try await client.job(fixture)
+        let log = EventLog(client.client.start(job, resume: false))
+        // The port is open before the torrent takes part; until then callers are turned away.
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .downloading && client.client.portStatus.listening != nil }
         let refuser = try await greet(client, fixture, 1)
         try await refuser.send(ScriptedPeer.frame(14) + ScriptedPeer.frame(1))
         let refusing = Task {
@@ -169,8 +171,10 @@ struct FastExtensionTests {
     @Test func T48_allPiecesFromAPeerThatNeverUnchokes() async throws {
         let fixture = TorrentFixture.single("choked.bin", size: 20 * 16_384, pieceLength: 16_384)
         let client = try TestClient(environment: noTracker)
-        let log = EventLog(client.client.start(try await client.job(fixture), resume: false))
-        await eventually { client.client.portStatus.listening != nil }
+        let job = try await client.job(fixture)
+        let log = EventLog(client.client.start(job, resume: false))
+        // The port is open before the torrent takes part; until then callers are turned away.
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .downloading && client.client.portStatus.listening != nil }
         let peer = try await greet(client, fixture)
         // Suggests one that it has not allowed yet, then allows them, that one first.
         try await peer.send(ScriptedPeer.frame(14) + ScriptedPeer.frame(13, payload(17)) + ([17] + (0..<17) + [18, 19]).reduce(Data()) { $0 + ScriptedPeer.frame(17, payload($1)) })
@@ -237,8 +241,10 @@ struct FastExtensionTests {
     @Test func nonsenseEndsTheConnection() async throws {
         let fixture = TorrentFixture.single("nonsense.bin", size: 100_000)
         let client = try TestClient(environment: noTracker)
-        _ = client.client.start(try await client.job(fixture), resume: false)
-        await eventually { client.client.portStatus.listening != nil }
+        let job = try await client.job(fixture)
+        _ = client.client.start(job, resume: false)
+        // The port is open before the torrent takes part; until then callers are turned away.
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .downloading && client.client.portStatus.listening != nil }
         // Pieces that do not exist, and saying twice what it has.
         let bad = [ScriptedPeer.frame(17, payload(1)), ScriptedPeer.frame(13, payload(1)), ScriptedPeer.frame(16, payload(1, 0, blockSize)),
                    ScriptedPeer.frame(14) + ScriptedPeer.frame(15), ScriptedPeer.frame(15) + ScriptedPeer.frame(5, Data([0x80]))]

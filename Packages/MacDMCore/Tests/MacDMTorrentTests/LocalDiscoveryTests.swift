@@ -208,7 +208,8 @@ struct LocalDiscoveryTests {
         let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [] } })
         let job = try await client.job(fixture, seedPolicy: .forever)
         let log = EventLog(client.client.start(job, resume: false))
-        await eventually { client.client.portStatus.listening != nil }
+        // The port is open before the torrent takes part; until then callers are turned away.
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .downloading && client.client.portStatus.listening != nil }
         let peer = ScriptedPeer.connect(toPort: try #require(client.client.portStatus.listening))
         try await peer.send(ScriptedPeer.handshake(infoHash: fixture.infoHash, peerID: "-XX0001-uploadonly01") + ScriptedPeer.frame(20, Data([0]) + Data("d1:mdee".utf8)))
         _ = try await peer.receive(exactly: 68)
