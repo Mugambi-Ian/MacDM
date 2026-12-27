@@ -339,6 +339,15 @@ struct PiecePicker {
         openBlocks += wrong.count
     }
 
+    /// These are neither there nor wanted any longer.
+    mutating func forget(_ pieces: [Int]) {
+        for piece in pieces {
+            verified[piece] = false
+            priorities[piece] = nil
+            waiting.remove(piece)
+        }
+    }
+
     /// Forgets the blocks of a started piece.
     private mutating func restart(_ piece: Int) {
         guard let partial = partials.removeValue(forKey: piece) else { return }

@@ -10,6 +10,17 @@ struct TorrentResume: Codable, Sendable, Equatable {
     struct File: Codable, Sendable, Equatable {
         var wanted: Bool
         var priority: Int
+        /// Below the folder of the torrent. nil in older records: as in the metainfo.
+        var path: [String]?
+        /// What it was called before a rename that is only certain once the file has been seen there.
+        var formerPath: [String]?
+    }
+
+    /// A move or rename of the whole torrent that has been announced and may or may not have happened.
+    struct Move: Codable, Sendable, Equatable {
+        /// Absolute paths of the file or folder.
+        var from: String
+        var to: String
     }
 
     var version = currentVersion
@@ -29,6 +40,17 @@ struct TorrentResume: Codable, Sendable, Equatable {
     var seededSeconds: Double = 0
     /// `address:port`.
     var peers: [String] = []
+    var move: Move?
+
+    /// The files as the job has them, under the names that this record knows.
+    func merged(_ selection: [TorrentFile]) -> [TorrentFile] {
+        guard files.count == selection.count else { return selection }
+        return zip(selection, files).map { file, saved in
+            var file = file
+            if let path = saved.path, TorrentContent.isSafe(path) { file.path = path }
+            return file
+        }
+    }
 }
 
 /// Metainfo and resume files in the data directory.

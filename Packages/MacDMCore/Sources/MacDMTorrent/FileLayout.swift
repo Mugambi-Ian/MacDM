@@ -24,6 +24,19 @@ struct FileLayout: Sendable, Equatable {
     /// Path below the root, one entry per file of the metainfo.
     var paths: [[String]]
     var locations: [Location]
+    /// Unfinished files whose names end in `.part` until they are complete.
+    var suffixed: Set<Int> = []
+    /// Where files were before a rename that may not have been carried out.
+    var former: [Int: [String]] = [:]
+
+    static let suffix = ".part"
+
+    /// With the names in `files`, which are those of `TorrentState.files`.
+    init(directory: String, root: String, metainfo: Metainfo, files: [TorrentFile]) {
+        self.init(directory: directory, root: root, metainfo: metainfo, wanted: TorrentContent.wanted(metainfo, files))
+        guard !isSingleFile else { return }
+        for (index, file) in zip(metainfo.visibleFiles, files) { paths[index] = file.path }
+    }
 
     init(directory: String, root: String, metainfo: Metainfo, wanted: [Bool]) {
         self.directory = directory
@@ -40,9 +53,40 @@ struct FileLayout: Sendable, Equatable {
     /// Path components below `directory`. nil for padding.
     func components(_ file: Int) -> [String]? {
         switch locations[file] {
-        case .payload: isSingleFile ? [root] : [root] + paths[file]
+        case .payload: isSingleFile ? [root] : suffixed.contains(file) ? Self.suffixed([root] + paths[file]) : [root] + paths[file]
         case .pad: [root, Self.padDirectory, String(file)]
         case .virtual: nil
         }
+    }
+
+    static func suffixed(_ path: [String]) -> [String] { Array(path.dropLast()) + [(path.last ?? "") + suffix] }
+
+    /// Everywhere the file could be: under its name, with the suffix, among the pads, or under the name
+    /// it had before.
+    func places(_ file: Int) -> [[String]] {
+        guard locations[file] != .virtual, !isSingleFile else { return components(file).map { [$0] } ?? [] }
+        let names = [paths[file]] + (former[file].map { [$0] } ?? [])
+        return names.flatMap { [[root] + $0, Self.suffixed([root] + $0)] } + [[root, Self.padDirectory, String(file)]]
+    }
+
+    /// Files that may carry the suffix: another file of the torrent must not have that very name.
+    var suffixable: Set<Int> {
+        guard !isSingleFile else { return [] }
+        let taken = Set(paths.map { Self.key($0) })
+        return Set(paths.indices.filter { locations[$0] != .virtual && !taken.contains(Self.key(Self.suffixed(paths[$0]))) && (paths[$0].last?.utf8.count ?? 0) + Self.suffix.utf8.count <= 255 })
+    }
+
+    /// Two paths with the same key are the same file on a volume that ignores case.
+    static func key(_ path: [String]) -> String { path.joined(separator: "/").precomposedStringWithCanonicalMapping.lowercased() }
+
+    /// Whether `path` could be the new place of a file: it is not the name of another file or of a folder
+    /// of the torrent, and no part of it is a file.
+    func isFree(_ path: [String], for file: Int) -> Bool {
+        let new = Self.key(path)
+        for (index, other) in paths.enumerated() where index != file && locations[index] != .virtual {
+            let key = Self.key(other)
+            if key == new || key.hasPrefix(new + "/") || new.hasPrefix(key + "/") { return false }
+        }
+        return Self.key(Array(path.prefix(1))) != Self.key([Self.padDirectory])
     }
 }
