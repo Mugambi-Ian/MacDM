@@ -109,6 +109,8 @@ public struct TorrentFixture: Sendable {
     public var metainfo: Data
     /// 20 bytes.
     public let infoHash: Data
+    /// Version 2 and hybrid torrents: 32 bytes. `infoHash` of a pure version 2 torrent is the start of it.
+    public private(set) var infoHashV2: Data?
     public var infoHashHex: String { infoHash.map { String(format: "%02x", $0) }.joined() }
     public var pieceCount: Int { Int((totalLength + Int64(pieceLength) - 1) / Int64(pieceLength)) }
 
@@ -165,9 +167,14 @@ public struct TorrentFixture: Sendable {
         infoHash = Data(Insecure.SHA1.hash(data: info))
     }
 
-    /// The torrent file with other fields around the same `info`: bencoded values by key.
+    /// The torrent file with other fields around the same `info`: bencoded values by key. A version 2
+    /// torrent keeps its piece layers, so the keys must come after that one, as `url-list` does.
     public func with(_ fields: [String: Data]) -> TorrentFixture {
         var copy = self
+        guard infoHashV2 == nil else {
+            copy.metainfo = fields.reduce(Data(metainfo.dropLast())) { $0 + Self.text($1.key) + $1.value } + Data("e".utf8)
+            return copy
+        }
         let entries = fields.merging(["info": info]) { first, _ in first }.sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
         copy.metainfo = entries.reduce(Data("d".utf8)) { $0 + Self.text($1.key) + $1.value } + Data("e".utf8)
         return copy
@@ -177,10 +184,23 @@ public struct TorrentFixture: Sendable {
     public static func list(_ values: [String]) -> Data { Data("l".utf8) + values.reduce(Data()) { $0 + text($1) } + Data("e".utf8) }
     public static func text(_ value: String) -> Data { Data("\(value.utf8.count):\(value)".utf8) }
 
+    /// For `TorrentsV2.swift`. `files` includes the padding.
+    init(name: String, files: [File], isSingleFile: Bool, pieceLength: Int, info: Data, metainfo: Data, infoHash: Data, infoHashV2: Data) {
+        self.name = name
+        self.files = files
+        self.isSingleFile = isSingleFile
+        self.pieceLength = pieceLength
+        totalLength = files.reduce(0) { $0 + $1.content.size }
+        self.info = info
+        self.metainfo = metainfo
+        self.infoHash = infoHash
+        self.infoHashV2 = infoHashV2
+    }
+
     /// Bytes of the torrent's stream. Padding is zeros.
     public func data(offset: Int64, length: Int) -> Data { Self.data(files, offset, length) }
 
-    private static func data(_ files: [File], _ offset: Int64, _ length: Int) -> Data {
+    static func data(_ files: [File], _ offset: Int64, _ length: Int) -> Data {
         var result = Data(capacity: length)
         var start: Int64 = 0
         let end = offset + Int64(length)
@@ -309,10 +329,25 @@ public final class ScriptedSeeder: Sendable {
     /// Blocks sent so far, wrong ones included.
     public var served: Int { blocksServed.value.load(ordering: .relaxed) }
 
-    private final class Counter: Sendable { let value = Atomic(0) }
+    private final class Counter: Sendable {
+        let value = Atomic(0)
+        let asked = Mutex<[Data]>([])
+        let hashes = Mutex<[HashQuestion]>([])
+    }
+
+    /// A hash request (BEP 52, message 21).
+    public struct HashQuestion: Sendable, Equatable {
+        public var root: Data
+        public var layer, index, length, proofLayers: Int
+    }
+    /// The info-hash of each handshake, and all hash requests.
+    public var asked: [Data] { blocksServed.asked.withLock { $0 } }
+    public var hashQuestions: [HashQuestion] { blocksServed.hashes.withLock { $0 } }
 
     /// `answer` makes the data for a block of the torrent's stream: (offset, length). nil: no answer.
-    public static func start(_ fixture: TorrentFixture, peerID: String = "-XX0001-scriptedseed",
+    /// `knows`: closes connections for other info-hashes. `hashes`: answers hash requests; nil rejects.
+    public static func start(_ fixture: TorrentFixture, peerID: String = "-XX0001-scriptedseed", knows: [Data]? = nil,
+                             hashes: @escaping @Sendable (HashQuestion) -> Data? = { _ in nil },
                              answer: @escaping @Sendable (Int64, Int) -> Data?) async throws -> ScriptedSeeder {
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
@@ -320,7 +355,7 @@ public final class ScriptedSeeder: Sendable {
         let served = Counter()
         listener.newConnectionHandler = { connection in
             let peer = ScriptedPeer(connection)
-            Task { try? await serve(peer, fixture, peerID, served, answer) }
+            Task { try? await serve(peer, fixture, peerID, served, knows, hashes, answer) }
         }
         let (states, continuation) = AsyncStream<NWListener.State>.makeStream()
         listener.stateUpdateHandler = { continuation.yield($0) }
@@ -341,14 +376,27 @@ public final class ScriptedSeeder: Sendable {
     deinit { listener.cancel() }
 
     private static func serve(_ peer: ScriptedPeer, _ fixture: TorrentFixture, _ peerID: String, _ served: Counter,
-                              _ answer: @Sendable (Int64, Int) -> Data?) async throws {
-        _ = try await peer.receive(exactly: 68)
+                              _ knows: [Data]?, _ hashes: @Sendable (HashQuestion) -> Data?, _ answer: @Sendable (Int64, Int) -> Data?) async throws {
+        // Whichever of the torrent's hashes the other side asks for.
+        let asked = Data(try await peer.receive(exactly: 68)[28..<48])
+        served.asked.withLock { $0.append(asked) }
+        guard knows?.contains(asked) ?? true else { return }
         var bits = Data(repeating: 0xFF, count: (fixture.pieceCount + 7) / 8)
         if fixture.pieceCount % 8 != 0 { bits[bits.count - 1] = UInt8(truncatingIfNeeded: 0xFF00 >> (fixture.pieceCount % 8)) }
-        try await peer.send(ScriptedPeer.handshake(infoHash: fixture.infoHash, peerID: peerID, reserved: [UInt8](repeating: 0, count: 8))
+        try await peer.send(ScriptedPeer.handshake(infoHash: asked, peerID: peerID, reserved: [UInt8](repeating: 0, count: 8))
             + ScriptedPeer.frame(5, bits) + ScriptedPeer.frame(1))
         while true {
-            guard let message = try await peer.receiveMessage(), message.id == 6, message.payload.count == 12 else { continue }
+            guard let message = try await peer.receiveMessage() else { continue }
+            if message.id == 21, message.payload.count == 48 {
+                let numbers = stride(from: 32, to: 48, by: 4).map { start in message.payload.dropFirst(start).prefix(4).reduce(0) { $0 << 8 | Int($1) } }
+                let question = HashQuestion(root: Data(message.payload.prefix(32)), layer: numbers[0], index: numbers[1], length: numbers[2],
+                                            proofLayers: numbers[3])
+                served.hashes.withLock { $0.append(question) }
+                let answer = hashes(question)
+                try await peer.send(ScriptedPeer.frame(answer == nil ? 23 : 22, message.payload + (answer ?? Data())))
+                continue
+            }
+            guard message.id == 6, message.payload.count == 12 else { continue }
             let words = stride(from: 0, to: 12, by: 4).map { start in message.payload.dropFirst(start).prefix(4).reduce(0) { $0 << 8 | Int64($1) } }
             guard let data = answer(words[0] * Int64(fixture.pieceLength) + words[1], Int(words[2])) else { continue }
             served.value.wrappingAdd(1, ordering: .relaxed)

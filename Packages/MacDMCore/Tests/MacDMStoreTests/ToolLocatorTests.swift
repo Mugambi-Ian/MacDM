@@ -16,16 +16,34 @@ import Testing
             self.executables = executables ?? Set(outputs.keys)
         }
 
-        func locator() -> ToolLocator {
+        func locator(bundled: [ExternalTool: String] = [:]) -> ToolLocator {
             ToolLocator(
                 run: { executable, arguments, _ in
                     self.calls.withLock { $0.append([executable] + arguments) }
                     return self.outputs[executable]
                 },
+                bundled: bundled,
                 isExecutable: { self.executables.contains($0) })
         }
 
         var ran: [String] { calls.withLock { $0.map { $0[0] } } }
+    }
+
+    @Test func theToolTheAppCarriesComesBeforeAnInstalledOneAndAfterTheOwnersChoice() async {
+        let system = FakeSystem(outputs: [
+            "/custom/7zz": "7-Zip (z) 25.00\n",
+            "/Applications/MacDM.app/Contents/MacOS/7zz": "\n7-Zip (z) 26.06 (arm64)\n",
+            "/opt/homebrew/bin/7zz": "7-Zip (z) 26.06\n",
+        ])
+        let carried: [ExternalTool: String] = [.sevenZip: "/Applications/MacDM.app/Contents/MacOS/7zz"]
+        let locator = system.locator(bundled: carried)
+        #expect(await locator.locate(.sevenZip, preferredPath: nil)?.path == "/Applications/MacDM.app/Contents/MacOS/7zz")
+        #expect(await locator.locate(.sevenZip, preferredPath: "/custom/7zz")?.path == "/custom/7zz")
+        // A carried tool that is gone (a damaged bundle) does not hide the installed one.
+        let damaged = FakeSystem(outputs: ["/opt/homebrew/bin/7zz": "7-Zip (z) 26.06\n"]).locator(bundled: carried)
+        #expect(await damaged.locate(.sevenZip, preferredPath: nil)?.path == "/opt/homebrew/bin/7zz")
+        // Outside the app there is nothing carried.
+        #expect(ToolLocator.bundledTools(in: Bundle(for: FakeSystem.self)).isEmpty)
     }
 
     @Test func thePreferredPathWinsAndItsVersionIsTheFirstLine() async {

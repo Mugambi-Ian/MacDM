@@ -25,9 +25,9 @@ final class Peer {
     var since: Duration
 
     var peerID: PeerID?
+    /// The hash this connection was made under: its swarm, and with it the version it speaks.
+    var swarm: Digest20?
     var capabilities: PeerCapabilities = []
-    /// The one its handshake named: a hybrid torrent has two.
-    var wireHash: Digest20?
     /// nil unless both sides speak the fast extension.
     var fast: FastState?
     var handshake: ExtensionHandshake?
@@ -135,6 +135,10 @@ struct KnownPeer: Sendable {
     var hasConnected = false
     /// What peer exchange said about it. Unconfirmed.
     var hints: PeerExchangeFlags = []
+    /// Under which hash it was found or reached. nil: not known.
+    var swarm: Digest20?
+    /// Refused the first hash of a hybrid torrent.
+    var triesOtherSwarm = false
     /// Connected peers that told us of it, for hole punching. The latest last.
     var sharedBy: [SourceID] = []
     static let maximumSharers = 8

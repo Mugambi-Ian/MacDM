@@ -9,7 +9,7 @@ struct PeerCapabilities: OptionSet, Sendable {
     static let dht = PeerCapabilities(rawValue: 1 << 1)
     /// BEP 6.
     static let fast = PeerCapabilities(rawValue: 1 << 2)
-    /// BEP 52. Not implemented yet, only recognised.
+    /// BEP 52. Offered where the version 2 info-hash is known.
     static let version2 = PeerCapabilities(rawValue: 1 << 3)
 
     /// Byte and mask in the reserved bytes.
@@ -74,6 +74,10 @@ enum PeerMessage: Sendable, Equatable {
     case haveAll, haveNone
     case reject(BlockRequest)
     case allowedFast(Int)
+    // BEP 52. The hashes of `hashes` come last: first the requested ones, then the uncles.
+    case hashRequest(HashRequest)
+    case hashes(HashRequest, Data)
+    case hashReject(HashRequest)
     /// Ignored.
     case unknown(UInt8)
 
@@ -107,6 +111,9 @@ enum PeerMessage: Sendable, Equatable {
         case .extended(let id, let payload):
             body = Data([20, id])
             body.append(payload)
+        case .hashRequest(let request): body = Data([21]) + request.encoded
+        case .hashes(let request, let hashes): body = Data([22]) + request.encoded + hashes
+        case .hashReject(let request): body = Data([23]) + request.encoded
         case .unknown(let id): body = Data([id])
         }
         var frame = Data(capacity: 4 + body.count)
@@ -155,6 +162,7 @@ struct PeerMessageParser {
     static let maximumPieceFrame = PieceGeometry.blockSize + 13
     static let maximumLargeFrame = 1024 * 1024
     static let maximumSmallFrame = 64
+    static let maximumHashesFrame = 5 + HashRequest.encodedLength + 32 * HashRequest.maximumHashes
 
     private var buffer = Data()
 
@@ -186,6 +194,7 @@ struct PeerMessageParser {
         let limit = switch id {
         case 7: Self.maximumPieceFrame
         case 5, 20: Self.maximumLargeFrame
+        case 22: Self.maximumHashesFrame
         default: Self.maximumSmallFrame
         }
         guard length + 4 <= limit else { throw .oversized(id: id, length: length) }
@@ -226,6 +235,12 @@ struct PeerMessageParser {
         case 20:
             try require(!payload.isEmpty)
             return .extended(id: payload[payload.startIndex], payload: Data(payload.dropFirst()))
+        case 21, 23:
+            guard let request = HashRequest(payload) else { throw .malformed(id: id, length: payload.count) }
+            return id == 21 ? .hashRequest(request) : .hashReject(request)
+        case 22:
+            guard let request = HashRequest(payload.prefix(HashRequest.encodedLength)) else { throw .malformed(id: id, length: payload.count) }
+            return .hashes(request, Data(payload.dropFirst(HashRequest.encodedLength)))
         default: return .unknown(id)
         }
     }

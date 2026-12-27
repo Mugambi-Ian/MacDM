@@ -41,6 +41,7 @@ private var fullJob: Job {
                               files: [TorrentFile(path: ["a", "b"], length: 4, wanted: false, priority: 1)],
                               trackers: [["udp://t.example:1"]], webSeeds: ["https://w.example/"], uploadedBytes: 1,
                               downloadedBytes: 2, seeding: .active(since: date), seedPolicy: .untilRatio(1.5),
+                              infoHashV2: String(repeating: "cd", count: 32), metaVersion: .hybrid,
                               hasEditedTrackers: true, comment: "c", creator: "p", creationDate: date),
         createdAt: date, startedAt: date, completedAt: date,
         lastError: JobError(code: "stalled", message: "m", detail: "d", date: date), warnings: ["w"])

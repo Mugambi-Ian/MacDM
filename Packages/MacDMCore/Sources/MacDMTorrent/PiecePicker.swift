@@ -354,6 +354,22 @@ struct PiecePicker {
         if priorities[piece] != nil { waiting.insert(piece) }
     }
 
+    /// Some blocks of the piece were proven wrong; the others are kept. The wrong ones come from
+    /// somebody else, if there is anybody.
+    mutating func blocksFailed(_ completed: CompletedPiece, wrong: Set<Int>) {
+        let piece = completed.piece
+        guard settling.remove(piece) != nil else { return }
+        for block in wrong { excluded[piece, default: []].insert(completed.suppliers[block]) }
+        guard priorities[piece] != nil else {
+            cachedBytes -= geometry.size(of: piece)
+            return
+        }
+        counter += 1
+        let blocks = completed.parts.indices.map { wrong.contains($0) ? Block() : Block(data: completed.parts[$0], supplier: completed.suppliers[$0]) }
+        partials[piece] = Partial(blocks: blocks, missing: wrong.count, open: wrong.count, order: counter, size: geometry.size(of: piece), isExclusive: false)
+        openBlocks += wrong.count
+    }
+
     /// Forgets the blocks of a started piece.
     private mutating func restart(_ piece: Int) {
         guard let partial = partials.removeValue(forKey: piece) else { return }

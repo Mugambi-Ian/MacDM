@@ -4,7 +4,8 @@ import Foundation
 
 /// What a torrent job knows about its torrent. nil in jobs of other kinds.
 public struct TorrentState: Codable, Sendable, Equatable {
-    /// 40 lowercase hex characters.
+    /// 40 lowercase hex characters. When only the version 2 hash was known at first: its first 20 bytes.
+    /// Never changes for a job.
     public var infoHash: String
     /// The original magnet URI, if the job was added that way.
     public var magnet: String?
@@ -24,6 +25,10 @@ public struct TorrentState: Codable, Sendable, Equatable {
     public var seeding: SeedingState
     /// nil: the default from settings.
     public var seedPolicy: SeedPolicy?
+    /// 64 lowercase hex characters. nil: a version 1 torrent, or not known yet.
+    public var infoHashV2: String?
+    /// nil until the metadata is known.
+    public var metaVersion: TorrentMetaVersion?
     /// The owner changed `trackers`: those in the torrent file are not added again.
     public var hasEditedTrackers: Bool
     // Said by whoever made the torrent. Cleaned and shortened, but untrusted text.
@@ -35,8 +40,9 @@ public struct TorrentState: Codable, Sendable, Equatable {
     public init(infoHash: String, magnet: String? = nil, metadataComplete: Bool = true, pieceLength: Int64 = 0,
                 pieceCount: Int = 0, isPrivate: Bool = false, files: [TorrentFile] = [], trackers: [[String]] = [],
                 webSeeds: [String] = [], uploadedBytes: Int64 = 0, downloadedBytes: Int64 = 0,
-                seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil,
-                hasEditedTrackers: Bool = false, comment: String? = nil, creator: String? = nil, creationDate: Date? = nil) {
+                seeding: SeedingState = .notStarted, seedPolicy: SeedPolicy? = nil, infoHashV2: String? = nil,
+                metaVersion: TorrentMetaVersion? = nil, hasEditedTrackers: Bool = false, comment: String? = nil,
+                creator: String? = nil, creationDate: Date? = nil) {
         self.infoHash = infoHash
         self.magnet = magnet
         self.metadataComplete = metadataComplete
@@ -50,6 +56,8 @@ public struct TorrentState: Codable, Sendable, Equatable {
         self.downloadedBytes = downloadedBytes
         self.seeding = seeding
         self.seedPolicy = seedPolicy
+        self.infoHashV2 = infoHashV2
+        self.metaVersion = metaVersion
         self.hasEditedTrackers = hasEditedTrackers
         self.comment = comment
         self.creator = creator
@@ -72,6 +80,8 @@ public struct TorrentState: Codable, Sendable, Equatable {
         downloadedBytes = try c.value(.downloadedBytes, or: 0)
         seeding = try c.value(.seeding, or: .notStarted)
         seedPolicy = try c.decodeIfPresent(SeedPolicy.self, forKey: .seedPolicy)
+        infoHashV2 = try c.decodeIfPresent(String.self, forKey: .infoHashV2)
+        metaVersion = try c.decodeIfPresent(TorrentMetaVersion.self, forKey: .metaVersion)
         hasEditedTrackers = try c.value(.hasEditedTrackers, or: false)
         comment = try c.decodeIfPresent(String.self, forKey: .comment)
         creator = try c.decodeIfPresent(String.self, forKey: .creator)
@@ -86,6 +96,13 @@ public struct TorrentState: Codable, Sendable, Equatable {
             return overflow ? .max : total
         }
     }
+}
+
+/// Which info-hashes a torrent has (BEP 52).
+public enum TorrentMetaVersion: String, Codable, Sendable, CaseIterable {
+    case v1, v2
+    /// Both.
+    case hybrid
 }
 
 public struct TorrentFile: Codable, Sendable, Equatable {

@@ -48,6 +48,9 @@ for variant in chromium:WebExtension safari:Safari; do
         Extensions/WebExtension build/generated/${variant#*:}
 done
 
+# The archive tool the app carries (spec/08 section 5): Homebrew's 7-Zip cannot unpack RAR.
+scripts/build-7zz.sh >/dev/null
+
 xcodegen generate --quiet --spec project.yml --project "$root"
 
 log=build/build.log

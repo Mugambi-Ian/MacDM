@@ -37,6 +37,15 @@ targets:
       - path: build/generated/WebExtension
         type: folder
         buildPhase: resources
+      # 7-Zip with the RAR decoders, made by scripts/build-7zz.sh, and its licences.
+      - path: build/generated/Helpers/7zz
+        buildPhase:
+          copyFiles:
+            destination: executables
+        attributes: [CodeSignOnCopy]
+      - path: build/generated/ThirdParty
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: MacDMSafari
         embed: true

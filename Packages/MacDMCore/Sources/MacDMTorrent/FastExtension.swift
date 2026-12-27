@@ -112,13 +112,13 @@ extension TorrentSession {
     /// Tells a peer that has next to nothing which pieces it may have while choked. `new`: we have
     /// just got this one.
     func grantFastPieces(to peer: Peer, new: Int? = nil) {
-        guard var fast = peer.fast, let content, let have = peer.have, have.setCount < AllowedFast.count, let hash = peer.wireHash else { return }
+        guard var fast = peer.fast, let content, let have = peer.have, have.setCount < AllowedFast.count, let hash = peer.swarm else { return }
         let entitled = fast.entitled ?? AllowedFast.pieces(for: peer.stream.remote, infoHash: hash, pieceCount: content.geometry.pieceCount)
         fast.entitled = entitled
         for piece in entitled where new == nil || piece == new {
             guard content.picker.verified[piece], !have[piece], fast.granted[piece] == nil else { continue }
             // Twice the piece: some requests are repeated.
-            fast.granted[piece] = 2 * content.geometry.size(of: piece)
+            fast.granted[piece] = 2 * content.geometry.servableSize(of: piece)
             send(.allowedFast(piece), to: peer)
         }
         peer.fast = fast
