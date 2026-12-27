@@ -1,0 +1,88 @@
+import Foundation
+import MacDMModels
+import Testing
+@testable import MacDMPost
+
+private struct FailingStage: PipelineStage {
+    let stage = PostStage.extracting
+    func isNeeded(_ context: PostContext) -> Bool { true }
+    func run(_ context: inout PostContext) async throws { throw JobError(code: "test", message: "no") }
+}
+
+private struct SlowStage: PipelineStage {
+    let stage = PostStage.actions
+    func isNeeded(_ context: PostContext) -> Bool { true }
+    func run(_ context: inout PostContext) async throws { try await Task.sleep(for: .seconds(60)) }
+}
+
+@Suite struct PipelineTests {
+    @Test func laterStagesAreRegisteredAndSkipped() async throws {
+        #expect(PostPipeline.stages.map(\.stage)
+            == [.verifying, .sorting, .finalising, .extracting, .actions, .afterAll])
+        var world = try World()
+        world.settings.sortIntoCategoryFolders = true
+        world.settings.autoExtract = true
+        var job = world.job("a.zip")
+        job.expectedSHA256 = String(repeating: "0", count: 64)
+        let outcome = await world.run(job, partPath: try world.part(for: job))
+        #expect(outcome.stages == [.sorting, .finalising])
+        #expect(outcome.job?.verification == VerificationState.none)
+    }
+
+    @Test func aFailedStageStopsThePipeline() async throws {
+        let world = try World()
+        let job = world.job("a.bin")
+        let part = try world.part(for: job)
+        let processor = world.processor(stages: [FailingStage(), FinaliseStage()])
+        let outcome = await Outcome(processor.run(job, partPath: part))
+
+        #expect(outcome.stages == [.extracting])
+        #expect(outcome.error?.code == "test")
+        #expect(world.read("a.bin.macdmpart") == "new")
+    }
+
+    @Test func cancelWhileAskingTouchesNothing() async throws {
+        var world = try World()
+        world.settings.duplicatePolicy = .ask
+        world.prompt = FakePrompt(.replace, holds: true)
+        try world.write("a.bin")
+        let job = world.job("a.bin")
+        let part = try world.part(for: job)
+        let processor = world.processor()
+        let stream = processor.run(job, partPath: part)
+        while await world.prompt.asked.isEmpty { await Task.yield() }
+        await processor.cancel(job.id)
+        await world.prompt.release()
+        let outcome = await Outcome(stream)
+
+        #expect(outcome.error?.code == "cancelled")
+        #expect(world.read("a.bin") == "old")
+        #expect(world.read("a.bin.macdmpart") == "new")
+        #expect(world.trash.contents.isEmpty)
+        #expect(try world.resume.load(job.id) != nil)
+    }
+
+    @Test func cancelAfterTheFileIsSavedStillReportsIt() async throws {
+        let world = try World()
+        let job = world.job("a.bin")
+        let part = try world.part(for: job)
+        let processor = world.processor(stages: [FinaliseStage(), SlowStage()])
+        var events: [PostEvent] = []
+        for await event in processor.run(job, partPath: part) {
+            events.append(event)
+            if event == .stage(.actions) { await processor.cancel(job.id) }
+        }
+
+        guard case .done(let done) = events.last else {
+            Issue.record("expected done")
+            return
+        }
+        #expect(done.finalPath != nil)
+        #expect(done.warnings.count == 1)
+    }
+
+    @Test func cancellingAnUnknownJobDoesNothing() async throws {
+        let world = try World()
+        await world.processor().cancel(UUID())
+    }
+}
