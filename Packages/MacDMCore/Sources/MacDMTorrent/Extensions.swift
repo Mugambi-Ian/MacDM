@@ -100,8 +100,10 @@ extension PeerSourcing {
 /// How an address became known.
 enum PeerOrigin: Sendable, Hashable {
     case tracker, magnet, resume, incoming, dht, exchange, local
+    /// "Add Peer…".
+    case owner
 
-    var source: TorrentProgress.PeerRow.Source {
+    var source: TorrentProgress.PeerRow.Source? {
         switch self {
         case .tracker: .tracker
         case .magnet: .magnet
@@ -110,6 +112,7 @@ enum PeerOrigin: Sendable, Hashable {
         case .dht: .dht
         case .exchange: .exchange
         case .local: .local
+        case .owner: nil
         }
     }
 }

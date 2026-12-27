@@ -3,7 +3,7 @@ import MacDMModels
 import zlib
 
 /// Ranges of addresses, merged and sorted. Read from the P2P text format (`name:1.2.3.4-1.2.3.9`), from
-/// lines with a network (`1.2.3.0/24`) or an address, or from gzip of either.
+/// the DAT format (`001.002.003.004 - 001.002.003.009 , 100 , name`), from lines with a network (`1.2.3.0/24`) or an address, or from gzip of either.
 struct IPBlocklist: Sendable {
     static let maximumRanges = 500_000
     static let maximumFile = 64 << 20
@@ -89,6 +89,7 @@ struct IPBlocklist: Sendable {
               !(bytes[start] == UInt8(ascii: "/") && end - start > 1 && bytes[start + 1] == UInt8(ascii: "/"))
         else { return .nothing }
         guard end - start <= 1_024 else { return .unknown }
+        if let range = ranked(bytes, start, end) { return range }
         // The name in front may contain anything.
         if let dash = last(UInt8(ascii: "-"), bytes, start, end), let to = address(bytes, dash + 1, end), let from = named(bytes, start, dash) {
             switch (from, to) {
@@ -112,6 +113,22 @@ struct IPBlocklist: Sendable {
         case .four(let a): return .four(a, a)
         case .six(let a): return .six(a, a)
         case nil: return .unknown
+        }
+    }
+
+    /// A line of the DAT format: a range, a level, and a name that may contain anything. nil if it is none.
+    /// From level 128 on the addresses are allowed.
+    private static func ranked(_ bytes: UnsafeRawBufferPointer, _ start: Int, _ end: Int) -> Line? {
+        guard let comma = (start..<end).first(where: { bytes[$0] == UInt8(ascii: ",") }),
+              let dash = last(UInt8(ascii: "-"), bytes, start, comma),
+              let from = address(bytes, start, dash), let to = address(bytes, dash + 1, comma)
+        else { return nil }
+        let next = (comma + 1..<end).first { bytes[$0] == UInt8(ascii: ",") } ?? end
+        if let level = number(bytes, comma + 1, next), level > 127 { return .nothing }
+        switch (from, to) {
+        case (.four(let a), .four(let b)) where a <= b: return .four(a, b)
+        case (.six(let a), .six(let b)) where a <= b: return .six(a, b)
+        default: return .unknown
         }
     }
 

@@ -60,6 +60,16 @@ struct PieceGeometry: Sendable, Equatable {
 
     func servableSize(of piece: Int) -> Int { servesPadding ? fullSize(of: piece) : size(of: piece) }
 
+    /// Whether the padding in a whole piece is anything but zeros.
+    func hasFilledPadding(_ data: Data, piece: Int) -> Bool {
+        var position = data.startIndex
+        for span in spans(offset: offset(of: piece), length: data.count) {
+            if files[span.file].isPadding, data[position..<(position + span.length)].contains(where: { $0 != 0 }) { return true }
+            position += span.length
+        }
+        return false
+    }
+
     /// The files under `length` bytes from `offset`, in order. The range must lie in the torrent.
     func spans(offset: Int64, length: Int) -> [Span] {
         precondition(offset >= 0 && length >= 0 && Int64(length) <= totalLength - offset)

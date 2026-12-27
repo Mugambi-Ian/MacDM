@@ -150,18 +150,8 @@ final class TorrentMover: Sendable {
         }
     }
 
-    /// A name that differs only in case is taken by the file itself on most volumes.
     private static func rename(_ old: String, _ from: Folder, _ new: String, _ to: Folder) -> Bool {
-        if TorrentStorage.renameExclusively(from.descriptor, old, to.descriptor, new) { return true }
-        guard errno == EEXIST, old != new, TorrentStorage.isSameName([old], [new]) else { return false }
-        var (a, b) = (stat(), stat())
-        guard fstatat(from.descriptor, old, &a, AT_SYMLINK_NOFOLLOW) == 0, fstatat(to.descriptor, new, &b, AT_SYMLINK_NOFOLLOW) == 0,
-              a.st_dev == b.st_dev, a.st_ino == b.st_ino
-        else {
-            errno = EEXIST
-            return false
-        }
-        return renameat(from.descriptor, old, to.descriptor, new) == 0
+        TorrentStorage.renameKeepingOthers(from.descriptor, old, to.descriptor, new)
     }
 
     private func copy(_ from: Folder, _ to: Folder) throws(StorageError) {

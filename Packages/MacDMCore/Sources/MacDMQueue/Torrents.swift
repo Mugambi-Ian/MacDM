@@ -10,11 +10,30 @@ final class Seed {
     var task: Task<Void, Never>?
     var isStopping = false
     var ticks = 0
+    let start = Latch()
 
     init(id: Job.ID, isCheckOnly: Bool, previous: Task<Void, Never>?) {
         self.id = id
         self.isCheckOnly = isCheckOnly
         self.previous = previous
+    }
+}
+
+/// Commands wait here until the client has been asked to start the torrent: before that it takes them for
+/// commands to a torrent that rests, and changes its files next to the start. Belongs to the queue.
+final class Latch {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func open() {
+        isOpen = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
+    }
+
+    func wait(isolation: isolated (any Actor)? = #isolation) async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiters.append($0) }
     }
 }
 
@@ -260,6 +279,7 @@ extension QueueController {
                 $0.torrent?.options = old.options
                 $0.torrent?.isPrivate = new.isPrivate
                 $0.torrent?.hasEditedTrackers = !new.isPrivate && old.hasEditedTrackers
+                $0.torrent?.ownTrackers = new.isPrivate ? [] : old.ownTrackers
                 $0.totalBytes = new.wantedBytes
             }
             $0.torrent?.trackers = learns && new.isPrivate ? new.trackers : trackers
@@ -345,14 +365,16 @@ extension QueueController {
     // MARK: Events of the client
 
     /// The session knows its trackers, files and counters; the seeding policy is the owner's.
-    func takeTorrentState(_ new: TorrentState, for id: Job.ID) {
+    /// `isCurrent`: from the session that commands go to now.
+    func takeTorrentState(_ new: TorrentState, for id: Job.ID, isCurrent: Bool = true) {
         guard let job = jobs[id], let old = job.torrent, old.infoHash == new.infoHash else { return }
         change(id) {
             var state = new
             state.seedPolicy = old.seedPolicy
-            // The client only ever turns super-seeding off.
+            // The client turns super-seeding off when it is over. A report from before the owner turned it
+            // on says the same, and is followed by another one.
             state.options = old.options
-            if !new.options.superSeeding { state.options.superSeeding = false }
+            if isCurrent { state.options.superSeeding = new.options.superSeeding }
             // Good for the first start only. After that there is a record.
             if new.metadataComplete { state.options.skipsCheck = false }
             state.magnet = old.magnet ?? new.magnet
@@ -360,6 +382,7 @@ extension QueueController {
                 // The owner's list is kept as the owner left it, whatever order the session works in.
                 state.trackers = old.trackers
                 state.hasEditedTrackers = true
+                state.ownTrackers = old.ownTrackers
             } else if !new.isPrivate, !new.hasEditedTrackers {
                 state.trackers = Self.union(old.trackers, new.trackers)
             }
@@ -545,16 +568,19 @@ extension QueueController {
 
     private func follow(_ seed: Seed) async {
         await seed.previous?.value
+        defer { seed.start.open() }
         let id = seed.id
         guard seeds[id] === seed, var job = jobs[id], let torrents else { return }
         if seed.isCheckOnly { job.torrent?.seedPolicy = .forever }
-        for await event in torrents.start(job, resume: true) {
+        let events = torrents.start(job, resume: true)
+        seed.start.open()
+        for await event in events {
             switch event {
             case .metadata(let state):
                 if seed.isCheckOnly {
                     if [.stopped(.filesMissing), .stopped(.damaged)].contains(state.seeding) { change(id) { $0.torrent?.seeding = state.seeding } }
                 } else {
-                    takeTorrentState(state, for: id)
+                    takeTorrentState(state, for: id, isCurrent: seeds[id] === seed)
                 }
             case .warning(let warning): addWarning(warning.message, to: id)
             case .failed(let error, _): addWarning(error.message(), to: id)
@@ -579,6 +605,12 @@ extension QueueController {
         if jobs[id]?.torrent?.seeding == .stopped(.damaged) { repair(id) }
     }
 
+    /// Returns at once when the torrent is not about to start.
+    func waitForStart(_ id: Job.ID) async {
+        if let seed = seeds[id] { await seed.start.wait() }
+        if let run = runs[id], run.backend == .torrent, run.phase == .preparing { await run.start.wait() }
+    }
+
     /// nil when the job was not seeding.
     @discardableResult
     func stopSeed(_ id: Job.ID) -> Task<Void, Never>? {
@@ -601,6 +633,7 @@ extension QueueController {
         for id in ids {
             guard let job = jobs[id], job.torrent != nil, fileWork[id] == nil else { continue }
             await teardowns[id]?.value
+            await waitForStart(id)
             await torrents.recheck(id)
             guard jobs[id]?.status == .completed, seeds[id] == nil, !isShutDown else { continue }
             startSeed(id, checkOnly: true)

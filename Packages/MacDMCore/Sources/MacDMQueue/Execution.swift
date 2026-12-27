@@ -39,6 +39,8 @@ final class Run {
     /// Wind-down of an earlier attempt that must finish first.
     let previous: Task<Void, Never>?
     var phase = Phase.preparing
+    /// For torrents.
+    let start = Latch()
     var stop: Stop?
     var pauseReason: PauseReason?
     var finished: FinishedDownload?
@@ -184,11 +186,13 @@ extension QueueController {
     // MARK: A run
 
     private func execute(_ run: Run) async {
+        defer { run.start.open() }
         await run.previous?.value
         if let hash = jobs[run.id]?.torrent?.infoHash { await endPreview(hash) }
         guard run.stop == nil, let job = jobs[run.id] else { return }
 
         guard let events = await openStream(run, job) else { return }
+        run.start.open()
         for await event in events {
             handle(event, from: run)
             if run.backend == .torrent { await followTorrent(run, event) }
@@ -286,7 +290,7 @@ extension QueueController {
         let id = run.id
         guard runs[id] === run else {
             // The job was paused or the app is quitting; keep the last checkpoint's count.
-            if case .metadata(let state) = event, run.stop == .pause || run.stop == .quit { takeTorrentState(state, for: id) }
+            if case .metadata(let state) = event, run.stop == .pause || run.stop == .quit { takeTorrentState(state, for: id, isCurrent: false) }
             if case .paused(let state) = event, run.stop == .pause || run.stop == .quit, runs[id] == nil {
                 change(id) {
                     $0.receivedBytes = state.receivedBytes

@@ -29,6 +29,8 @@ final class FakeTorrents: TorrentDownloading {
         var isShutDown = false
         var options: [(Job.ID, TorrentOptions)] = []
         var cancelledChecks: [Job.ID] = []
+        /// What `pause` waits for.
+        var pausing: Task<Void, Never>?
         var created: CreatedTorrent?
         /// What a call that works on files does. nil: it is not possible.
         var fileWork: (@Sendable (String, Job, @Sendable (Double) -> Void) async throws -> TorrentState)?
@@ -57,6 +59,7 @@ final class FakeTorrents: TorrentDownloading {
     }
 
     func pause(_ id: Job.ID) async {
+        await state.withLock { $0.pausing }?.value
         state.withLock {
             $0.paused.append(id)
             $0.streams.removeValue(forKey: id)?.finish()

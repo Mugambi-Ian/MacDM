@@ -196,3 +196,78 @@ private func completed(_ number: Int = 1) -> Job {
         try await h.queue.createTorrent(recipe, output: folder.url.appending(path: "none/t5.torrent"))
     }
 }
+
+// MARK: A seed that is only about to begin
+
+/// The client had not even been asked to seed yet: it changed files and records next to the start.
+@Test func commandsWaitUntilTheClientHasTheSeed() async throws {
+    let job = completed()
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    let gate = AsyncStream<Void>.makeStream()
+    h.torrents.state.withLock {
+        $0.pausing = Task { for await _ in gate.stream { break } }
+        $0.fileWork = { [torrents = h.torrents] _, job, _ in
+            guard torrents.active.contains(job.id) else { throw TorrentFilesError.notAvailable }
+            return moved(job, job.finalPath ?? "")
+        }
+    }
+    await h.queue.setSeeding([job.id], active: false)
+    await h.queue.setSeeding([job.id], active: true)
+    #expect(await h.activity(job.id)?.phase == .seeding)
+    // The fake still has the old one.
+    h.torrents.end(job.id)
+    let check = Task { await h.queue.recheck([job.id]) }
+    let rename = Task { try await h.queue.renameTorrentFile(job.id, 0, to: "new.bin") }
+    await settleTasks()
+    #expect(h.torrents.state.withLock { $0.rechecked.isEmpty })
+    gate.continuation.yield()
+    try await rename.value
+    await check.value
+    #expect(h.torrents.state.withLock { $0.rechecked } == [job.id])
+    await h.expectTorrents([job.id])
+}
+
+/// A report from before the owner turned super-seeding on turned it off, while the client had it on.
+@Test func anOldReportDoesNotUndoSuperSeeding() async throws {
+    let job = completed()
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    let before = try #require(await h.job(job.id)?.torrent)
+    var options = before.options
+    options.superSeeding = true
+    await h.queue.update(job.id, .torrentOptions(options))
+    await eventually { h.torrents.state.withLock { $0.options.last?.1 } == options }
+    h.torrents.send(.metadata(before), to: job.id)
+    // The client says what it has now whenever it has changed.
+    var now = before
+    now.options = options
+    now.uploadedBytes = 77
+    h.torrents.send(.metadata(now), to: job.id)
+    await eventually { await h.job(job.id)?.torrent?.uploadedBytes == 77 }
+    #expect(await h.job(job.id)?.torrent?.options.superSeeding == true)
+
+    // Nor does the last report of a seed that was stopped before.
+    options.superSeeding = false
+    await h.queue.update(job.id, .torrentOptions(options))
+    await h.queue.setSeeding([job.id], active: false)
+    #expect(await h.job(job.id)?.torrent?.options.superSeeding == false)
+}
+
+@Test func filesAreLocatedAsSoonAsTheyAreMissed() async throws {
+    let job = completed()
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    h.torrents.state.withLock { $0.fileWork = { _, job, _ in moved(job, "/found/t") } }
+    var state = try #require(job.torrent)
+    state.seeding = .stopped(.filesMissing)
+    h.torrents.send(.metadata(state), to: job.id)
+    await eventually { await h.job(job.id)?.torrent?.seeding == .stopped(.filesMissing) }
+    // The client is still saying goodbye.
+    let locate = Task { try await h.queue.locateTorrent(job.id, at: URL(filePath: "/found/t", directoryHint: .notDirectory)) }
+    await settleTasks()
+    h.torrents.end(job.id)
+    try await locate.value
+    await eventually { h.torrents.starts(job.id) == 2 }
+    #expect(await h.job(job.id)?.finalPath == "/found/t")
+}

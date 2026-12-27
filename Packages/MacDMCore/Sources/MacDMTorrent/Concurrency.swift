@@ -17,10 +17,13 @@ extension QueueActor {
 struct TimeSource: Sendable {
     let now: @Sendable () -> Duration
     let sleep: @Sendable (Duration) async throws -> Void
+    /// Until `now` has this value, however late the sleep begins.
+    let sleepUntil: @Sendable (Duration) async throws -> Void
 
     static func make(_ clock: some Clock<Duration>) -> TimeSource {
         let start = clock.now
-        return TimeSource(now: { start.duration(to: clock.now) }, sleep: { try await clock.sleep(for: $0) })
+        return TimeSource(now: { start.duration(to: clock.now) }, sleep: { try await clock.sleep(for: $0) },
+                          sleepUntil: { try await clock.sleep(until: start.advanced(by: $0), tolerance: nil) })
     }
 
     /// Runs `operation`, but waits no longer than `limit`. The operation is cancelled then, and it

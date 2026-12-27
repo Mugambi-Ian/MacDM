@@ -103,7 +103,9 @@ extension TorrentState {
     /// reordered. Repeated addresses and empty tiers are left out. An empty list is allowed.
     public mutating func setTrackers(_ tiers: [[String]]) throws(TrackerListError) {
         guard !isPrivate else { throw .isPrivate }
+        let (known, own) = (Set(trackers.joined()), Set(ownTrackers))
         trackers = try Self.checkedTrackers(tiers)
+        ownTrackers = trackers.joined().filter { own.contains($0) || !known.contains($0) }
         hasEditedTrackers = true
     }
 

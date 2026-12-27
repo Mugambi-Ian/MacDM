@@ -119,6 +119,9 @@ public struct NetworkPolicy: Sendable {
     /// Trackers: a name or an address literal.
     public var allowsHost: @Sendable (_ host: String) -> Bool
     var allowsPeer: @Sendable (PeerAddress) -> Bool
+    /// Addresses on this Mac and the local network that came with a torrent from elsewhere are not used
+    /// as trackers and web seeds (`TrackerSchedule.isRefused`).
+    var refusesNearby = false
     /// False while nobody can say whom the blocklist blocks. `allowsPeer` then refuses everybody, and what is
     /// known of peers is kept until it can be judged.
     var judgesPeers: @Sendable () -> Bool = { true }
@@ -129,7 +132,7 @@ public struct NetworkPolicy: Sendable {
 
     /// Anything but addresses that cannot be a peer: trackers and peers must not make MacDM connect
     /// to services on this Mac.
-    public static let live = NetworkPolicy(loopbackOnly: false, allowsHost: { _ in true }, allowsPeer: { $0.isUsablePeer })
+    public static let live = NetworkPolicy(loopbackOnly: false, allowsHost: { _ in true }, allowsPeer: { $0.isUsablePeer }, refusesNearby: true)
 
     /// Web seeds come with torrents made by strangers, who must not make MacDM ask services on this Mac.
     /// `EngineWebSeeds` refuses redirects to nearer networks before it follows them; where a reply came

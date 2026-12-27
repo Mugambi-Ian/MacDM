@@ -19,6 +19,10 @@ struct SuperSeeder {
     /// To how many peers each piece was shown, and how many said that they have it.
     private var shows: [Int]
     private var reports: [Int]
+    /// Networks from which somebody said to have everything.
+    private var claims: Set<Data> = []
+    /// One peer can say what it likes.
+    static let claimsNeeded = 2
 
     init(pieceCount: Int) {
         self.pieceCount = pieceCount
@@ -29,6 +33,13 @@ struct SuperSeeder {
     func mayRequest(_ piece: Int, _ peer: SourceID) -> Bool { informed.contains(peer) || shown[peer]?.contains(piece) == true }
     func isInformed(_ peer: SourceID) -> Bool { informed.contains(peer) }
     mutating func inform(_ peer: SourceID) { informed.insert(peer) }
+
+    /// `address` says that it has everything. True when enough of them do that are not neighbours.
+    mutating func seedClaimed(_ address: PeerAddress) -> Bool {
+        // Whoever has one IPv6 address has the whole /64. On this Mac many peers share one address.
+        claims.insert(address.isLoopback ? Data(address.description.utf8) : address.isIPv6 ? Data(address.ip.prefix(8)) : Data(address.ip))
+        return claims.count >= Self.claimsNeeded
+    }
 
     /// The next piece for this peer: one that nobody was shown and nobody has, if there is such a one.
     mutating func next(for peer: SourceID, _ have: Bitfield) -> Int? {
@@ -98,9 +109,9 @@ extension TorrentSession {
         }
     }
 
-    /// Another peer has everything, so there is no reason to be stingy any more.
-    func seedAppeared() {
-        guard options.superSeeding, phase == .seeding else { return }
+    /// When others have everything there is no reason to be stingy any more.
+    func seedAppeared(_ peer: Peer) {
+        guard options.superSeeding, phase == .seeding, superSeeder?.seedClaimed(peer.stream.remote) == true else { return }
         options.superSeeding = false
         updateSuperSeeding()
         emit(.metadata(state()))

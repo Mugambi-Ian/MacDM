@@ -27,8 +27,11 @@ extension StorageError {
 extension TorrentSession {
     /// Moves a seeding torrent. Peers are served all the time: from the old files until the new ones
     /// are complete and recorded.
-    func relocate(to directory: String, root: String, cancel: CancelFlag,
+    /// `root`: nil when the name stays.
+    func relocate(to directory: String, root: String?, cancel: CancelFlag,
                   progress: @escaping @Sendable (Double) -> Void) async throws(TorrentFilesError) -> TorrentState {
+        let isLate = await turn()
+        defer { if isLate { nextCommand() } }
         guard phase == .seeding, let content, content.isFinished, relocation == nil, !isStopping else { throw .notAvailable }
         relocation = Relocation(cancel: cancel)
         defer {
@@ -39,7 +42,7 @@ extension TorrentSession {
         let source = await storage.layout
         var target = source
         target.directory = directory
-        target.root = root
+        if let root { target.root = root }
         guard target.rootPath != source.rootPath else { return state() }
         let mover = TorrentMover(source: source, target: target, lengths: content.metainfo.files.map(\.length), cancel: cancel,
                                  fault: services.moveFault) { [weak self] fraction in
@@ -105,6 +108,8 @@ extension TorrentSession {
 
     /// Gives one file another name. `file` counts as in `TorrentState.files`.
     func rename(_ file: Int, to name: String) async throws(TorrentFilesError) -> TorrentState {
+        let isLate = await turn()
+        defer { if isLate { nextCommand() } }
         guard [.downloading, .seeding].contains(phase), relocation == nil, !isStopping, formerPaths.isEmpty, let content,
               !content.metainfo.isSingleFile, content.files.indices.contains(file)
         else { throw .notAvailable }
@@ -150,7 +155,7 @@ extension TorrentStorage {
     /// Like `checkpoint`, but a record that cannot be written is an error.
     func commit(_ resume: TorrentResume, for hash: InfoHash, in files: TorrentFiles) throws(StorageError) {
         try sync()
-        do { try files.saveResume(resume, for: hash) } catch {
+        do { try files.saveResume(stamped(resume), for: hash) } catch {
             throw StorageError(code: (error as? POSIXError)?.code.rawValue ?? EIO, path: files.resumeURL(hash).lastPathComponent)
         }
     }

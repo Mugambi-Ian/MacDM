@@ -133,7 +133,7 @@ actor WatchFolder {
                 isResting = false
                 continue
             }
-            await take(name, signature)
+            if await !take(name, signature) { isResting = false }
         }
         seen = now
         refused = refused.filter { now[$0.key] == $0.value }
@@ -149,16 +149,21 @@ actor WatchFolder {
                          nanoseconds: information.st_mtimespec.tv_nsec)
     }
 
-    private func take(_ name: String, _ signature: Signature) async {
+    /// False when there is another file of that name by now, which has to be looked at.
+    private func take(_ name: String, _ signature: Signature) async -> Bool {
         let url = URL(filePath: folder, directoryHint: .isDirectory).appending(path: name, directoryHint: .notDirectory)
         if case .rejected(let error) = await add(url) {
             refused[name] = signature
-            return report(WatchFolderProblem(fileName: name, error: error))
+            report(WatchFolderProblem(fileName: name, error: error))
+            return true
         }
-        guard !putAway(name) else { return }
+        // Nobody has read that one.
+        guard Self.signature(folder + "/" + name) == signature else { return false }
+        guard !putAway(name) else { return true }
         // It would be added again and again.
         refused[name] = signature
         report(WatchFolderProblem(fileName: name, error: EngineError.permissionDenied(path: folder).jobError()))
+        return true
     }
 
     private func putAway(_ name: String) -> Bool {
@@ -166,6 +171,9 @@ actor WatchFolder {
         if deletes { return unlink(path) == 0 }
         let added = folder + "/" + Self.addedFolder
         guard mkdir(added, 0o755) == 0 || errno == EEXIST else { return false }
+        // Not through a link, which can lead anywhere.
+        var information = stat()
+        guard lstat(added, &information) == 0, information.st_mode & S_IFMT == S_IFDIR else { return false }
         for _ in 0..<20 {
             let target = FileName.deduplicated(name, in: URL(filePath: added, directoryHint: .isDirectory))
             if renamex_np(path, added + "/" + target, UInt32(RENAME_EXCL)) == 0 { return true }

@@ -15,7 +15,7 @@ private func payload(_ words: Int...) -> Data { words.reduce(Data()) { $0 + Scri
 
 /// The other end of a connection without a network: what the client writes is kept, and is only taken
 /// from it when the test says so.
-private final class PlayedStream: ByteStream {
+final class PlayedStream: ByteStream {
     private struct State {
         var incoming = Data()
         var isAtEnd = false
@@ -93,7 +93,7 @@ private final class PlayedStream: ByteStream {
     }
 }
 
-private extension TorrentSession {
+extension TorrentSession {
     func connect(_ stream: PlayedStream, _ fixture: TorrentFixture, reserved: PeerCapabilities = []) {
         let id = PeerID([UInt8]("-XX0001-played\(1_000 + nextSourceID)xx".utf8))!
         adopt(stream, PeerHandshake(capabilities: reserved, infoHash: Digest20(fixture.infoHash)!, peerID: id))
