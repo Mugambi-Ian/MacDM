@@ -275,3 +275,122 @@ private func processorTime(_ work: @escaping @Sendable () -> Void) async -> Dura
     let time = await processorTime { #expect((try? Metainfo(torrentFile: torrent))?.files.count == 600) }
     #expect(time < .seconds(4))
 }
+
+// MARK: - Damaged input
+
+/// The small parsers that had no such test: whatever arrives, they answer or refuse.
+@Suite struct ParserFuzz {
+    private static func damaged(_ data: Data, _ random: inout SeededGenerator) -> Data {
+        var bytes = [UInt8](data)
+        for _ in 0..<Int.random(in: 0...4, using: &random) {
+            switch Int.random(in: 0..<4, using: &random) {
+            case 0 where !bytes.isEmpty: bytes[Int.random(in: 0..<bytes.count, using: &random)] = .random(in: .min ... .max, using: &random)
+            case 1: bytes.insert(.random(in: 0x20...0x7E, using: &random), at: Int.random(in: 0...bytes.count, using: &random))
+            case 2 where !bytes.isEmpty: bytes.remove(at: Int.random(in: 0..<bytes.count, using: &random))
+            default:
+                // A part of it once more somewhere else.
+                guard bytes.count > 1 else { continue }
+                let start = Int.random(in: 0..<bytes.count, using: &random)
+                let part = bytes[start..<min(bytes.count, start + Int.random(in: 1...20, using: &random))]
+                bytes.insert(contentsOf: Array(part), at: Int.random(in: 0...bytes.count, using: &random))
+            }
+        }
+        if Int.random(in: 0..<8, using: &random) == 0 { bytes = Array(bytes.prefix(.random(in: 0...bytes.count, using: &random))) }
+        // Slices do not start at 0.
+        return (Data([0]) + bytes).dropFirst()
+    }
+
+    @Test @Simulation func routersTrackersAndNeighbours() throws {
+        let device = Data([192, 168, 1, 1])
+        let nonce = Data(1...12)
+        let location = try #require(DeviceURL("http://192.168.1.1:5000/root.xml", on: device))
+        let hashes = [Digest20(Data(repeating: 1, count: 20))!, Digest20(Data(repeating: 2, count: 20))!]
+        let description = Data("""
+            <?xml version="1.0"?><root><URLBase>http://192.168.1.1:5000/</URLBase><device><serviceList><service>\
+            <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl?a=1</controlURL></service></serviceList></device></root>
+            """.utf8)
+        let search = Data("HTTP/1.1 200 OK\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLOCATION: http://192.168.1.1:5000/root.xml\r\n\r\n".utf8)
+        let pcp = Data([2, 0x81, 0, 0, 0, 0, 0x1C, 0x20]) + Data(count: 16) + nonce + Data([6, 0, 0, 0, 0x1A, 0xE1, 0x1A, 0xE1]) + Data(count: 10) + Data([0xFF, 0xFF, 1, 2, 3, 4])
+        let plain = Data("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".utf8)
+        let chunked = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;x=y\r\nhello\r\n0\r\n\r\n".utf8)
+        let lsd = LocalAnnouncement(port: 6_881, infoHashes: hashes, cookie: "abc").encoded(for: .ipv4)
+        let tracker = Data("d8:completei3e10:incompletei4e8:intervali1800e12:min intervali60e5:peers12:abcdefghijkl6:peers618:abcdefghijklmnopqre".utf8)
+        let list = Data("d8:intervali1800e5:peersld2:ip9:127.0.0.17:peer id20:aaaaaaaaaaaaaaaaaaaa4:porti6881eeee".utf8)
+        let scrape = Data("d5:filesd20:".utf8) + hashes[0].bytes + Data("d8:completei1e10:downloadedi2e10:incompletei3eee5:flagsd20:min_request_intervali900eee".utf8)
+        let udp = Data([0, 0, 0, 1, 0, 0, 0, 9, 0, 0, 7, 8, 0, 0, 0, 1, 0, 0, 0, 2]) + Data(1...18)
+        let udpScrape = Data([0, 0, 0, 2, 0, 0, 0, 9]) + Data(1...24)
+
+        // Untouched, each of them is understood.
+        #expect(PCP.answer(pcp, .tcp, port: 6_881, nonce: nonce) == .mapped(.init(externalPort: 6_881, externalAddress: Data([1, 2, 3, 4]), lifetime: 7_200)))
+        #expect(SSDP.location(search, from: device) == location)
+        #expect(UPnPService.find(in: description, from: location).count == 1)
+        #expect(HTTPReply.parse(chunked, isAtEnd: false) == .complete(HTTPReply(status: 200, body: Data("hello".utf8))))
+        #expect(LocalAnnouncement(lsd)?.infoHashes == hashes)
+        #expect(try HTTPTracker.parse(list).get().peers.count == 1)
+        #expect(try Scrape.parse(scrape, hashes).get().torrents.count == 1)
+
+        var random = SeededGenerator(state: 53)
+        for _ in 0..<4_000 {
+            _ = PCP.answer(Self.damaged(pcp, &random), .tcp, port: 6_881, nonce: nonce)
+            for kind in MappedProtocol.allCases { _ = NATPMP.mapAnswer(Self.damaged(Data([0, 129, 0, 0, 0, 0, 0, 1, 0x1A, 0xE1, 0x1A, 0xE1, 0, 0, 0x1C, 0x20]), &random), kind, port: 6_881) }
+            _ = NATPMP.addressAnswer(Self.damaged(Data([0, 128, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4]), &random))
+            for url in [SSDP.location(Self.damaged(search, &random), from: device)] + UPnPService.find(in: Self.damaged(description, &random), from: location).map(\.control) {
+                // Never another machine than the one that answered, and never a second line in the request.
+                if let url { #expect(url.address == device && url.path.hasPrefix("/") && !url.path.contains { $0.isWhitespace || $0.isNewline }) }
+            }
+            for reply in [plain, chunked] {
+                if case .complete(let answer) = HTTPReply.parse(Self.damaged(reply, &random), isAtEnd: Bool.random(using: &random)) {
+                    #expect(answer.body.count < 200)
+                    _ = UPnPService.outcome(answer, "AddPortMapping")
+                }
+            }
+            if let message = LocalAnnouncement(Self.damaged(lsd, &random)) { #expect(message.port != 0 && message.infoHashes.count <= LocalAnnouncement.maximumHashes) }
+            for body in [tracker, list] {
+                if case .success(let answer)? = try? HTTPTracker.parse(Self.damaged(body, &random)) { #expect(answer.peers.allSatisfy { $0.port != 0 }) }
+            }
+            _ = try? Scrape.parse(Self.damaged(scrape, &random), hashes)
+            _ = try? UDPTracker.parseAnnounce(Self.damaged(udp, &random), isIPv6: Bool.random(using: &random))
+            _ = try? UDPTracker.parseConnect(Self.damaged(udp, &random))
+            _ = try? UDPTracker.parseScrape(Self.damaged(udpScrape, &random), hashes)
+        }
+    }
+
+    /// A peer that acknowledges what it likes while we send to it: the counts stay right, and all ends.
+    @Test @Simulation func acknowledgementsOfAnyKind() {
+        var random = SeededGenerator(state: 54)
+        for round in 0..<60 {
+            // Also around the end of the sequence numbers.
+            let first = UInt16.random(in: 65_000...65_535, using: &random)
+            let syn = UTPPacket(kind: .syn, connectionID: 100, window: 1_000_000, sequence: 500)
+            let connection = UTPConnection(accepting: syn, sequence: first, now: .zero)
+            var now = Duration.zero
+            var last = first &- 1
+            var peerSequence: UInt16 = 501
+            for _ in 0..<400 where connection.state != .over {
+                now += .milliseconds(Int.random(in: 0...400, using: &random))
+                if Int.random(in: 0..<3, using: &random) == 0 { connection.write(Data(count: .random(in: 1...40_000, using: &random)), now) { _ in } }
+                if Int.random(in: 0..<4, using: &random) == 0 { connection.tick(now) }
+                let sent = connection.outstandingCount
+                if Bool.random(using: &random) { last = last &+ UInt16(Int.random(in: 0...max(1, sent), using: &random)) }
+                var packet = UTPPacket(kind: round % 3 == 0 ? .data : .state, connectionID: 101, timestamp: .random(in: .min ... .max, using: &random),
+                                       timestampDifference: .random(in: 0...200_000, using: &random), window: [0, 1, 1_500, 1_000_000].randomElement(using: &random)!,
+                                       sequence: peerSequence, acknowledgement: Int.random(in: 0..<10, using: &random) == 0 ? .random(in: .min ... .max, using: &random) : last)
+                if packet.kind == .data {
+                    packet.payload = Data(count: .random(in: 1...1_400, using: &random))
+                    peerSequence &+= UInt16.random(in: 0...2, using: &random)
+                }
+                if Bool.random(using: &random) {
+                    packet.selectiveAck = Data((0..<4 * Int.random(in: 1...63, using: &random)).map { _ in Bool.random(using: &random) ? 0xFF : .random(in: .min ... .max, using: &random) })
+                }
+                connection.receive(packet, now)
+                connection.acknowledgeIfNeeded(now)
+                connection.outgoing = []
+                let callbacks = connection.callbacks
+                connection.callbacks = []
+                for callback in callbacks { callback() }
+                #expect(connection.inFlight >= 0 && connection.unconfirmed >= connection.inFlight && connection.outstandingCount <= UTPConnection.maximumOutstanding)
+                #expect(connection.bufferedBytes <= UTPConnection.maximumReceiveBuffer + 1_400)
+            }
+        }
+    }
+}
