@@ -531,6 +531,22 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(await Outcome(processor.extract(world.job("j.7z"))).error?.code == "extractionFailed")
     }
 
+    @Test func anExtractionIsAnnouncedToTheWebhook() async throws {
+        var world = try ArchiveWorld()
+        let hook = try LoopbackHook()
+        defer { hook.stop() }
+        world.settings.webhook = Webhook(enabled: true, hasURL: true)
+        try world.secrets.set(hook.address, for: .webhookURL)
+        try world.write("one.txt", Data("one".utf8))
+        try await world.sevenZip(["a", "w.7z", "one.txt"])
+        _ = await Outcome(world.processor().run(try world.place(world.work.appending(path: "w.7z")), partPath: ""))
+        let request = try #require(hook.requests.first)
+        #expect(request.json["event"] as? String == "archive.extracted")
+        let info = try #require(request.json["job"] as? [String: Any])
+        #expect(info["name"] as? String == "w.7z")
+        #expect((info["path"] as? String)?.hasSuffix("/downloads/w") == true)
+    }
+
     @Test func anAdoptedDownloadIsTestedEvenWithAutoExtractOff() async throws {
         var world = try ArchiveWorld()
         world.settings.autoExtract = false

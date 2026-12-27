@@ -2,11 +2,6 @@ import SwiftUI
 
 // Empty tabs, each to be replaced by the work package named beside it.
 
-/// WP21 to WP23.
-struct AfterDownloadSettingsView: View {
-    var body: some View { PlaceholderSettingsView(title: "After Download", symbol: "checkmark.seal") }
-}
-
 /// WP20.
 struct VideoSettingsView: View {
     var body: some View { PlaceholderSettingsView(title: "Video", symbol: "play.rectangle") }

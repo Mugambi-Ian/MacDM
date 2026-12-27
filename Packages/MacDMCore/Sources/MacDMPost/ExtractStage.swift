@@ -53,6 +53,11 @@ struct ExtractStage: PipelineStage {
         if case .extracted = outcome { done = true }
         await coordinator.release(setID, extracted: done)
         Self.record(outcome, source, setID: setID, in: &context)
+        if case .extracted(let folder, _, _) = outcome,
+           let problem = try await context.services.announceExtraction(
+               context, archive: source.first.lastPathComponent, folder: folder) {
+            context.warn(problem)
+        }
     }
 
     static func setID(_ job: Job, _ source: ArchiveSource) -> String {

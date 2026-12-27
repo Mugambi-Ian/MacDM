@@ -11,7 +11,7 @@ struct SettingsView: View {
             Tab("Speed & Schedule", systemImage: "calendar.badge.clock") { SpeedScheduleSettingsView(model: model) }
             Tab("Capture", systemImage: "link") { CaptureSettingsView(model: model, control: CaptureSettingsServices.control) }
             Tab("Notifications", systemImage: "bell") { NotificationSettingsView(model: model) }
-            Tab("After Download", systemImage: "checkmark.seal") { AfterDownloadSettingsView() }
+            Tab("After Download", systemImage: "checkmark.seal") { AfterDownloadSettingsView(model: model) }
             Tab("Video", systemImage: "play.rectangle") { VideoSettingsView() }
             Tab("HyperDM", systemImage: "square.and.arrow.down.on.square") { HyperDMSettingsView(model: model) }
             Tab("Advanced", systemImage: "wrench.and.screwdriver") { AdvancedSettingsView(model: model) }

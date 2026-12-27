@@ -18,9 +18,10 @@ public actor PostProcessor: PostProcessing {
 
     init(environment: PostEnvironment, stages: [any PipelineStage] = PostPipeline.stages,
          availableSpace: @escaping @Sendable (URL) -> Int64? = ArchiveExtraction.volumeSpace,
+         command: PostCommandRunner? = nil,
          trash: @escaping Trash) {
         self.environment = environment
-        self.services = PostServices(availableSpace: availableSpace)
+        self.services = PostServices(availableSpace: availableSpace, command: command)
         self.stages = stages
         self.trash = trash
     }
@@ -89,6 +90,8 @@ public actor PostProcessor: PostProcessing {
                 if case .extracted(let folder, _, let warnings) = outcome {
                     await services.coordinator.release(setID, extracted: true)
                     warnings.forEach { context.warn($0) }
+                    if let problem = try await services.announceExtraction(
+                        context, archive: source.first.lastPathComponent, folder: folder) { context.warn(problem) }
                     services.extractions.send(Extraction(
                         jobID: context.job.id, setID: setID, archiveName: source.first.lastPathComponent, folder: folder))
                     continuation.yield(.done(context.job))
@@ -110,8 +113,18 @@ public actor PostProcessor: PostProcessing {
     }
 
     /// "Test" buttons in settings. The first returns the command's output.
-    public func testCommand(_ command: PostCommand) async throws -> String { fatalError("WP23") }
-    public func testWebhook() async throws { fatalError("WP23") }
+    public func testCommand(_ command: PostCommand) async throws -> String {
+        try await actions.testCommand(command)
+    }
+
+    public func testWebhook() async throws { try await actions.testWebhook() }
+
+    /// The command and webhook for what happens outside the pipeline.
+    public nonisolated var actions: PostActions {
+        let settings = environment.settings
+        return PostActions(settings: { settings() }, secrets: environment.secrets, clock: environment.clock,
+                           command: services.command ?? PostCommandRunner(clock: environment.clock))
+    }
 }
 
 public struct PostEnvironment: Sendable {
@@ -141,30 +154,26 @@ public struct PostEnvironment: Sendable {
     }
 }
 
-/// Sleep, shut down, or quit once everything is done, after a countdown the owner can cancel
-/// (spec/09 section 7).
-public actor AfterAllController {
-    public enum Event: Sendable, Equatable {
-        case countdown(AfterAll, secondsLeft: Int)
-        case cancelled
-        /// The setting must now go back to `.none`.
-        case fired(AfterAll)
-        /// macOS refused permission to shut down.
-        case denied
-    }
-
-    public init(settings: any SettingsStoring, system: any SystemActions, clock: any Clock<Duration>) { fatalError("WP23") }
-    public func events() -> AsyncStream<Event> { fatalError("WP23") }
-    /// Feed it the queue's events.
-    public func handle(_ event: QueueEvent) async { fatalError("WP23") }
-    public func cancel() async { fatalError("WP23") }
-}
-
 /// What the stages of one processor share.
 struct PostServices: Sendable {
     let coordinator = ExtractionCoordinator()
     let extractions = Broadcast<PostProcessor.Extraction>()
     var availableSpace: @Sendable (URL) -> Int64?
+    /// Set by tests, which must not run a shell with the owner's environment.
+    var command: PostCommandRunner?
+
+    func actions(_ context: PostContext) -> PostActions {
+        let settings = context.settings
+        return PostActions(settings: { settings }, secrets: context.environment.secrets, clock: context.environment.clock,
+                           command: command ?? PostCommandRunner(clock: context.environment.clock))
+    }
+
+    /// The `archive.extracted` webhook. Returns a warning when it was not accepted.
+    func announceExtraction(_ context: PostContext, archive: String, folder: URL) async throws -> String? {
+        guard PostActions.wantsWebhook(context.settings, context.job) else { return nil }
+        let path = folder.path(percentEncoded: false).trimmingSuffix("/")
+        return try await actions(context).post(.make("archive.extracted", job: context.job, path: path, name: archive))
+    }
 
     func extraction(_ context: PostContext) -> ArchiveExtraction {
         ArchiveExtraction(environment: context.environment, trash: context.trash, availableSpace: availableSpace)

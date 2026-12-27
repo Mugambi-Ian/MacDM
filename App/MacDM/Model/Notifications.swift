@@ -192,9 +192,14 @@ final class NotificationService {
     }
 
     /// For the after-all stage (WP23). Always shown, even with the window in front.
-    func sleepCountdown() {
+    func sleepCountdown(_ action: AfterAll = .sleep) {
+        let title = switch action {
+        case .shutDown: String(localized: "Mac will shut down in 60 seconds")
+        case .quit: String(localized: "MacDM will quit in 10 seconds")
+        case .sleep, .none: String(localized: "Mac will sleep in 60 seconds")
+        }
         post(NotificationMessage(
-            identifier: Self.sleepID, title: String(localized: "Mac will sleep in 60 seconds"), body: "",
+            identifier: Self.sleepID, title: title, body: "",
             category: .sleepCountdown), isFailure: true)
     }
 
