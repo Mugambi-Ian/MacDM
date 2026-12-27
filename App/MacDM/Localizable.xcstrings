@@ -17,6 +17,9 @@
         }
       }
     },
+    "%@ downloaded" : {
+
+    },
     "%@ free" : {
 
     },
@@ -173,6 +176,9 @@
 
     },
     "%lld missing" : {
+
+    },
+    "%lld missing pieces are at none of them" : {
 
     },
     "%lld not wanted" : {
@@ -493,6 +499,9 @@
     "At most (MB)" : {
 
     },
+    "At no connected peer" : {
+
+    },
     "Authorization header" : {
 
     },
@@ -502,10 +511,22 @@
     "Automatic (%@)" : {
 
     },
+    "Availability" : {
+
+    },
     "Being tried out for a while" : {
 
     },
+    "BitTorrent version 1" : {
+
+    },
+    "BitTorrent version 2" : {
+
+    },
     "Blocked Sites" : {
+
+    },
+    "Both BitTorrent versions" : {
 
     },
     "Browser Integration" : {
@@ -607,6 +628,9 @@
     "Command" : {
 
     },
+    "Comment" : {
+
+    },
     "Compact rows" : {
 
     },
@@ -673,6 +697,9 @@
 
     },
     "Copy" : {
+
+    },
+    "Copy %@" : {
 
     },
     "Copy (needs %@ free)" : {
@@ -822,6 +849,9 @@
     "Downloading %@" : {
 
     },
+    "Downloading, %@" : {
+
+    },
     "Downloads" : {
 
     },
@@ -847,6 +877,9 @@
 
     },
     "Download…" : {
+
+    },
+    "Each piece is at %lld connected peers" : {
 
     },
     "Edit…" : {
@@ -969,10 +1002,16 @@
     "Force Re-announce" : {
 
     },
+    "Format" : {
+
+    },
     "Forward the port automatically" : {
 
     },
     "Forwarded by your router (%@)" : {
+
+    },
+    "Found through" : {
 
     },
     "Fraction Done" : {
@@ -1117,10 +1156,19 @@
     "Info hash" : {
 
     },
+    "Info hash, version 1" : {
+
+    },
+    "Info hash, version 2" : {
+
+    },
     "Install 7-Zip to extract RAR archives" : {
 
     },
     "Integrity" : {
+
+    },
+    "It connected here" : {
 
     },
     "It runs with your own rights. Only allow a command you understand." : {
@@ -1145,6 +1193,9 @@
 
     },
     "Keyboard Shortcuts" : {
+
+    },
+    "Known from before" : {
 
     },
     "Large torrents show several pieces in one square." : {
@@ -1220,6 +1271,12 @@
 
     },
     "Low" : {
+
+    },
+    "Made on" : {
+
+    },
+    "Made with" : {
 
     },
     "MB/s" : {
@@ -1426,6 +1483,9 @@
     "Normal" : {
 
     },
+    "Not needed now" : {
+
+    },
     "Not Now" : {
 
     },
@@ -1469,6 +1529,9 @@
 
     },
     "Not selected" : {
+
+    },
+    "Not used any more" : {
 
     },
     "Not verified" : {
@@ -1628,10 +1691,26 @@
     "Peers from other peers" : {
 
     },
+    "Piece" : {
+
+    },
     "Piece map" : {
 
     },
     "Pieces" : {
+
+    },
+    "Pieces are at %lld to %lld connected peers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Pieces are at %1$lld to %2$lld connected peers"
+          }
+        }
+      }
+    },
+    "Pieces being downloaded" : {
 
     },
     "Play a sound" : {
@@ -1749,6 +1828,9 @@
 
     },
     "Reading…" : {
+
+    },
+    "Received" : {
 
     },
     "Recent" : {
@@ -2546,7 +2628,13 @@
     "Waiting to seed" : {
 
     },
+    "Waiting to try again" : {
+
+    },
     "Watch the clipboard for download links" : {
+
+    },
+    "Web Seeds" : {
 
     },
     "Webhook" : {

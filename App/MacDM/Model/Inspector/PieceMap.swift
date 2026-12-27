@@ -4,7 +4,11 @@ import MacDMModels
 /// Which pieces are there, for drawing and for saying.
 struct PieceMap: Equatable, Sendable {
     struct Cell: Equatable, Sendable {
-        enum State: Equatable, Sendable { case missing, partial, have, downloading, unwanted }
+        enum State: Equatable, Sendable {
+            case missing, partial, have, downloading, unwanted
+            /// Missing, and no connected peer has it.
+            case unavailable
+        }
         var state: State
         /// Part of the cell's wanted pieces that is there, 0...1.
         var fraction: Double
@@ -18,6 +22,8 @@ struct PieceMap: Equatable, Sendable {
     /// Neighbouring pieces were already joined by the sender, so the positions are approximate.
     var isApproximate = false
     var cells: [Cell] = []
+    /// nil when nobody said.
+    var availability: Availability?
 
     var piecesPerCell: Int { cells.isEmpty ? 0 : (pieceCount + cells.count - 1) / cells.count }
 
@@ -65,38 +71,162 @@ struct PieceMap: Equatable, Sendable {
     }
 
     /// A finished download: every chosen file is there.
-    init?(completed pieceCount: Int, pieceLength: Int64, files: [TorrentFile], cellLimit: Int) {
-        guard pieceCount > 0, pieceLength > 0, cellLimit > 0 else { return nil }
-        var segments: [SegmentSnapshot] = []
-        // Where the files lie is only known without padding files between them.
-        var total: Int64 = 0
-        for file in files {
-            let (sum, overflow) = total.addingReportingOverflow(max(0, file.length))
-            total = overflow ? .max : sum
-        }
-        let (size, overflow) = Int64(pieceCount).multipliedReportingOverflow(by: pieceLength)
-        let end = overflow ? .max : size
-        let isLaidOut = !overflow && total < .max && total > end - pieceLength && total <= end
-        if isLaidOut, files.contains(where: { !$0.wanted }) {
-            var offset: Int64 = 0
-            for file in files {
-                // Cannot overflow: the sum of the lengths was checked against the size of the pieces.
-                defer { offset += max(0, file.length) }
-                guard file.wanted, file.length > 0 else { continue }
-                let first = offset / pieceLength * pieceLength
-                let (last, tooFar) = ((offset + file.length - 1) / pieceLength + 1).multipliedReportingOverflow(by: pieceLength)
-                if tooFar { return nil }
-                if let previous = segments.last, first <= previous.end {
-                    segments[segments.count - 1].end = max(previous.end, last)
-                    segments[segments.count - 1].cursor = segments[segments.count - 1].end
-                } else {
-                    segments.append(SegmentSnapshot(start: first, end: last, cursor: last, state: .complete))
-                }
+    init?(completed torrent: TorrentState, cellLimit: Int) {
+        let pieceCount = torrent.pieceCount
+        guard pieceCount > 0, torrent.pieceLength > 0, cellLimit > 0 else { return nil }
+        let wanted = Self.wantedPieces(torrent, pieceCount: pieceCount) ?? [0..<pieceCount]
+        self.pieceCount = pieceCount
+        have = wanted.reduce(0) { $0 + $1.count }
+        unwanted = pieceCount - have
+        cells = Self.cells(wanted.map { Run(first: $0.lowerBound, end: $0.upperBound, fraction: 1, isActive: false) },
+                           pieceCount: pieceCount, cellCount: min(cellLimit, pieceCount))
+    }
+
+    /// The torrent client's own account, piece by piece. `wanted` is in order and does not overlap; nil:
+    /// not known, so every piece counts as wanted.
+    init?(_ pieces: TorrentProgress.PieceMap, wanted: [Range<Int>]?, cellLimit: Int) {
+        guard pieces.pieceCount > 0, cellLimit > 0 else { return nil }
+        pieceCount = pieces.pieceCount
+        let cellCount = min(cellLimit, pieceCount)
+        let bits = Bits(pieces.verified)
+        let wanted = wanted ?? [0..<pieceCount]
+        let started = pieces.started.filter { $0.piece >= 0 && $0.piece < pieceCount && !pieces.isVerified($0.piece) }
+            .sorted { $0.piece < $1.piece }
+        let availability = pieces.availability
+        let group = max(1, pieces.availabilityGroup)
+
+        cells.reserveCapacity(cellCount)
+        var range = 0
+        var next = 0
+        var open = 0
+        for cell in 0..<cellCount {
+            let first = cell * pieceCount / cellCount
+            let end = (cell + 1) * pieceCount / cellCount
+            let verified = bits.count(first..<end)
+            var needed = 0
+            while range < wanted.count && wanted[range].upperBound <= first { range += 1 }
+            var at = range
+            while at < wanted.count && wanted[at].lowerBound < end {
+                let part = max(first, wanted[at].lowerBound)..<min(end, wanted[at].upperBound)
+                needed += part.count - bits.count(part)
+                at += 1
             }
-        } else {
-            segments = [SegmentSnapshot(start: 0, end: end, cursor: end, state: .complete)]
+            var received = 0.0
+            var active = 0
+            while next < started.count && started[next].piece < end {
+                received += min(1, max(0, Double(started[next].received) / Double(max(1, started[next].size))))
+                active += 1
+                next += 1
+            }
+            open += active
+            have += verified
+            // A piece under way that nobody wants any more still counts as one of the cell.
+            needed = max(needed, active)
+            missing += needed - active
+            let covered = verified + needed
+            unwanted += end - first - covered
+            let fraction = covered > 0 ? (Double(verified) + received) / Double(covered) : 0
+            var state: Cell.State = if covered == 0 { .unwanted }
+            else if active > 0 { .downloading }
+            else if needed == 0 { .have }
+            else if verified == 0 { .missing }
+            else { .partial }
+            if needed > active, !availability.isEmpty {
+                let groups = (first / group)...max(first / group, (end - 1) / group)
+                let lowest = groups.compactMap { availability.indices.contains($0) ? availability[$0] : nil }.min()
+                // Where a group is larger than the cell this may be a neighbour's, so it is not said of a cell.
+                if lowest == 0, group == 1 { state = verified == 0 && active == 0 ? .unavailable : state }
+            }
+            cells.append(Cell(state: state, fraction: fraction))
         }
-        self.init(segments: segments, pieceCount: pieceCount, pieceLength: pieceLength, cellLimit: cellLimit)
+        downloading = open
+        self.availability = Availability(pieces, bits: bits, wanted: wanted)
+    }
+
+    /// The pieces that the chosen files touch. Files follow one another, or each begins with a new piece,
+    /// as in version 2 and where padding was put between them. nil: neither fits, so it is not known.
+    static func wantedPieces(_ torrent: TorrentState, pieceCount: Int) -> [Range<Int>]? {
+        let files = torrent.files, pieceLength = torrent.pieceLength
+        guard pieceCount > 0, pieceLength > 0, !files.isEmpty else { return nil }
+        guard files.contains(where: { !$0.wanted }) else { return [0..<pieceCount] }
+        var total: Int64 = 0
+        var aligned: Int64 = 0
+        for file in files {
+            let length = max(0, file.length)
+            let (sum, overflow) = total.addingReportingOverflow(length)
+            if overflow { return nil }
+            total = sum
+            // Smaller than the sum, so it cannot overflow either.
+            aligned += length / pieceLength + (length % pieceLength > 0 ? 1 : 0)
+        }
+        let isContiguous = total / pieceLength + (total % pieceLength > 0 ? 1 : 0) == Int64(pieceCount)
+        let isVersion2 = torrent.metaVersion == .v2 || torrent.metaVersion == .hybrid
+        let isAligned = aligned == Int64(pieceCount) && (isVersion2 || !isContiguous)
+        guard isAligned || isContiguous else { return nil }
+        var result: [Range<Int>] = []
+        var offset: Int64 = 0
+        for file in files where file.length > 0 {
+            let first = isAligned ? offset : offset / pieceLength
+            let end = isAligned ? offset + (file.length - 1) / pieceLength + 1 : (offset + file.length - 1) / pieceLength + 1
+            offset = isAligned ? end : offset + file.length
+            guard file.wanted else { continue }
+            if let last = result.last, Int(first) <= last.upperBound {
+                result[result.count - 1] = last.lowerBound..<max(last.upperBound, Int(end))
+            } else {
+                result.append(Int(first)..<Int(end))
+            }
+        }
+        return result
+    }
+
+    /// How many connected peers have the pieces, for a bar over the whole torrent.
+    struct Availability: Equatable, Sendable {
+        /// The lowest number in each part, in order.
+        var parts: [Int]
+        /// Wanted and missing pieces that no connected peer has. nil: too many pieces to tell one by one.
+        var nowhere: Int?
+
+        static let maximumParts = 200
+
+        init?(_ pieces: TorrentProgress.PieceMap, bits: Bits, wanted: [Range<Int>]) {
+            guard !pieces.availability.isEmpty else { return nil }
+            let count = min(Self.maximumParts, pieces.availability.count)
+            parts = (0..<count).map { part in
+                let first = part * pieces.availability.count / count
+                let end = (part + 1) * pieces.availability.count / count
+                return pieces.availability[first..<end].min() ?? 0
+            }
+            guard pieces.availabilityGroup == 1 else { return }
+            nowhere = wanted.reduce(0) { sum, range in
+                sum + range.count { pieces.availability.indices.contains($0) && pieces.availability[$0] == 0 && bits.count($0..<($0 + 1)) == 0 }
+            }
+        }
+
+        var summary: String {
+            let lowest = parts.min() ?? 0, highest = parts.max() ?? 0
+            let spread = lowest == highest ? String(localized: "Each piece is at \(lowest) connected peers")
+                : String(localized: "Pieces are at \(lowest) to \(highest) connected peers")
+            guard let nowhere, nowhere > 0 else { return spread }
+            return [spread, String(localized: "\(nowhere) missing pieces are at none of them")].joined(separator: ". ")
+        }
+    }
+
+    /// Set bits, the first in the highest place of the first byte.
+    struct Bits {
+        private let bytes: [UInt8]
+        init(_ data: Data) { bytes = [UInt8](data) }
+
+        func count(_ range: Range<Int>) -> Int {
+            let range = range.clamped(to: 0..<(bytes.count * 8))
+            guard !range.isEmpty else { return 0 }
+            let first = range.lowerBound / 8, last = (range.upperBound - 1) / 8
+            let head = UInt8(0xFF) >> UInt8(range.lowerBound % 8)
+            let tail = UInt8(0xFF) << UInt8(7 - (range.upperBound - 1) % 8)
+            if first == last { return (bytes[first] & head & tail).nonzeroBitCount }
+            var sum = (bytes[first] & head).nonzeroBitCount + (bytes[last] & tail).nonzeroBitCount
+            for index in (first + 1)..<last { sum += bytes[index].nonzeroBitCount }
+            return sum
+        }
     }
 
     private struct Run {

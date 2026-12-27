@@ -40,7 +40,12 @@ final class InspectorModel {
     let peers = LiveRows<PeerValue>()
     let trackers = LiveRows<TrackerValue>()
     let files = FileOutline()
+    /// Pieces under way, those that have been so for longest first.
+    let startedPieces = LiveRows<TorrentProgress.PieceMap.Started>()
     private(set) var numbers: Numbers?
+    /// Exact. nil while the torrent is not active.
+    private(set) var pieces: TorrentProgress.PieceMap?
+    private(set) var webSeeds: [WebSeedValue] = []
     /// What the job allows, kept here so that a table is not rebuilt with every progress report.
     private(set) var canChooseFiles = false
     private(set) var canReannounce = false
@@ -157,6 +162,13 @@ final class InspectorModel {
                     encryptedPeers: $0.peers.count(where: \.isEncrypted))
         }
         if next != numbers { numbers = next }
+        if new?.pieces != pieces {
+            pieces = new?.pieces
+            maps = [:]
+        }
+        startedPieces.apply((new?.pieces?.started ?? []).map { ("\($0.piece)", $0) })
+        let seeds = webSeedRows(job, new)
+        if seeds != webSeeds { webSeeds = seeds }
         allow(job)
         return update
     }
@@ -260,12 +272,29 @@ final class InspectorModel {
 
     // MARK: Pieces
 
+    // Kept so that a progress report, which changes none of this, does not count a large torrent again.
+    @ObservationIgnored private var maps: [Int: PieceMap] = [:]
+    @ObservationIgnored private var mapFiles: [TorrentFile] = []
+    @ObservationIgnored private var wantedPieces: [Range<Int>]?
+
     /// nil when nobody has said which pieces are there.
     func pieceMap(cellLimit: Int) -> PieceMap? {
         guard let row, let torrent = row.job.torrent, torrent.metadataComplete else { return nil }
+        if let pieces, shown == row.id {
+            if torrent.files != mapFiles {
+                mapFiles = torrent.files
+                maps = [:]
+                wantedPieces = PieceMap.wantedPieces(torrent, pieceCount: pieces.pieceCount)
+            }
+            if let map = maps[cellLimit] { return map }
+            let map = PieceMap(pieces, wanted: wantedPieces, cellLimit: cellLimit)
+            // One for the drawing and one for the text; more only while the window is resized.
+            if maps.count >= 4 { maps = [:] }
+            maps[cellLimit] = map
+            return map
+        }
         if row.job.status == .completed {
-            return PieceMap(completed: torrent.pieceCount, pieceLength: torrent.pieceLength, files: torrent.files,
-                            cellLimit: cellLimit)
+            return PieceMap(completed: torrent, cellLimit: cellLimit)
         }
         return PieceMap(segments: row.progress?.segments ?? [], pieceCount: torrent.pieceCount,
                         pieceLength: torrent.pieceLength, cellLimit: cellLimit)

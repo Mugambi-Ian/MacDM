@@ -65,6 +65,7 @@ struct InspectorPeersTab: View {
             column(.encrypted) { $0.isEncrypted ? String(localized: "Yes") : String(localized: "No") }
                 .width(min: 50, ideal: 70)
             column(.connection, PeerColumn.connectionText).width(min: 60, ideal: 100)
+            column(.source, PeerColumn.sourceText).width(min: 60, ideal: 110)
         } rows: {
             ForEach(inspector.peers.rows) { TableRow($0) }
         }

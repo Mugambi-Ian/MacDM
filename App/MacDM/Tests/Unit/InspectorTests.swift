@@ -382,7 +382,7 @@ struct InspectorTests {
         #expect(value(.encryption) == "Preferred, 1 of 2 peers encrypted")
         #expect(value(.availability) == Format.ratio(1.5))
         #expect(inspector.saveLocation == "/nonexistent")
-        inspector.copyInfoHash()
+        inspector.copyHash(.infoHash)
         #expect(fixture.system.copied == hash)
         inspector.peerSelection = inspector.peers.ids
         inspector.copyPeerAddresses(inspector.peerSelection)
@@ -489,6 +489,8 @@ struct InspectorLiveTests {
         #expect(inspector.trackers.rows.first?.value.host == "127.0.0.1")
         #expect(inspector.files.files.count == 2 && inspector.files.roots.map(\.name) == ["one.bin", "two.bin"])
         #expect(inspector.pieceMap(cellLimit: 100)?.pieceCount == fixture.pieceCount)
+        #expect(inspector.pieces?.pieceCount == fixture.pieceCount && inspector.pieceMap(cellLimit: 100)?.isApproximate == false)
+        #expect(inspector.peers.rows.first?.value.source == .tracker)
         #expect(inspector.generalSections.flatMap(\.lines).contains { $0.id == .portForwarding })
 
         inspector.peerSelection = inspector.peers.ids
