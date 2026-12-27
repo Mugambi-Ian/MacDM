@@ -525,4 +525,15 @@ private let piece = 256 * 1024
         // It seeds, without the piece that ends in the file nobody wants.
         #expect(try await h.check(job) == 3 * Int64(piece))
     }
+
+    @Test func aFileCannotTakeTheNameOfAFolder() async throws {
+        for (index, name) in ["Album/x", "Album/x.txt", "Album/y"].enumerated() { try fixture.writePart(folder, index, bytes: 10, to: name) }
+        try fixture.addTransmission(folder, ["destination": .string(path(fixture.media)),
+                                             "files": .list(["Album/x", "Album/X/b.bin", "Album/y"].map(Bencode.string))])
+        let h = Harness(fixture)
+        #expect(try await h.importAll().continued == 1)
+        let job = try await h.job()
+        #expect(job.torrent?.files.map(\.path) == [["a.bin"], ["sub", "b.bin"], ["c.bin"]])
+        #expect(try await h.check(job) == 0)
+    }
 }

@@ -172,7 +172,7 @@ struct OtherAppResolver {
         var names = state.files.map(\.path)
         if !torrent.isSingleFile {
             for (index, path) in renamed.enumerated() { if let path, path.count > 1 { names[index] = Array(path.dropFirst()) } }
-            if Set(names.map { $0.joined(separator: "/").lowercased().precomposedStringWithCanonicalMapping }).count != names.count { names = state.files.map(\.path) }
+            if !Self.areApart(names) { names = state.files.map(\.path) }
             for index in names.indices { job.torrent?.files[index].path = names[index] }
         }
         let roots = Set(renamed.map { $0.flatMap { torrent.isSingleFile ? $0.last : $0.count > 1 ? $0.first : nil } })
@@ -217,7 +217,7 @@ struct OtherAppResolver {
             if let path = present[index].flatMap({ $0.isNamed ? $0.path : nil }) ?? renamed[index], path.count > 1, path[0] == root { return Array(path.dropFirst()) }
             return torrent.files[index].rawPath
         }
-        guard Set(names.map { $0.joined(separator: "/").lowercased().precomposedStringWithCanonicalMapping }).count == names.count else { return nil }
+        guard Self.areApart(names) else { return nil }
         return (first.directory + "/" + root, names)
     }
 
@@ -236,6 +236,13 @@ struct OtherAppResolver {
             }
         }
         return nil
+    }
+
+    /// Whether no two are in one place, and none is a file where another needs a folder.
+    private static func areApart(_ names: [[String]]) -> Bool {
+        // NUL is in no name and comes before everything else, so what is inside a folder follows it at once.
+        let keys = names.map { Array($0.joined(separator: "\0").lowercased().precomposedStringWithCanonicalMapping.utf8) }.sorted { $0.lexicographicallyPrecedes($1) }
+        return zip(keys, keys.dropFirst()).allSatisfy { !$1.starts(with: $0) || ($1.count > $0.count && $1[$0.count] != 0) }
     }
 
     /// nil when it was not renamed, or to somewhere outside its folder.
