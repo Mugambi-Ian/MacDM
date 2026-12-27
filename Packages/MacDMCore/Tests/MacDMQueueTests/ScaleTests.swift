@@ -5,12 +5,14 @@ import MacDMTestSupport
 import Testing
 
 /// How much longer `work` takes on a list `large / small` times as long: the best of five of each,
-/// taken in turn, so that what else the Mac is doing cancels out.
-private func growth(from small: Int, to large: Int, _ work: (Int) async throws -> Duration) async rethrows -> Double {
+/// taken in turn. Other work can only make a time longer, so a figure over `limit` is not believed
+/// until many more rounds have confirmed it.
+private func growth(from small: Int, to large: Int, limit: Double, _ work: (Int) async throws -> Duration) async rethrows -> Double {
     var best = (small: Duration.seconds(600), large: Duration.seconds(600))
-    for _ in 0..<5 {
+    for round in 1...40 {
         best.small = min(best.small, try await work(small))
         best.large = min(best.large, try await work(large))
+        if round >= 5, best.large / best.small < limit { break }
     }
     return best.large / best.small
 }
@@ -42,7 +44,7 @@ private func finished(_ count: Int, _ suffix: String) -> [Job] {
 
 /// Every `.zip` may be the last volume of a set, so its siblings are looked at.
 @Test func manyZipFilesInOneFolderAreNotComparedWithEachOther() async throws {
-    let ratio = try await growth(from: 200, to: 1_600) { count in
+    let ratio = try await growth(from: 200, to: 1_600, limit: 20) { count in
         let queue = try await queue()
         let jobs = finished(count, "zip")
         return await ContinuousClock().measure { await queue.insert(jobs) }
@@ -52,7 +54,7 @@ private func finished(_ count: Int, _ suffix: String) -> [Job] {
 
 /// A pasted list of links.
 @Test func addingManyLinksToALongListIsQuick() async throws {
-    let ratio = try await growth(from: 100, to: 3_200) { count in
+    let ratio = try await growth(from: 100, to: 3_200, limit: 6) { count in
         let queue = try await queue(finished(count, "bin"))
         let drafts = (0..<600).map { index in
             var draft = draft("new\(index).bin")
