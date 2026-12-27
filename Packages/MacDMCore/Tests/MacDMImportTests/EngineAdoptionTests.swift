@@ -1,0 +1,94 @@
+import Foundation
+import MacDMEngine
+@testable import MacDMImport
+import MacDMModels
+import MacDMTestSupport
+import Testing
+
+/// THE SWITCH: these cases need the finished `DownloadEngine`. Set `MACDM_TEST_REAL_ENGINE=1`, or
+/// after merging the engine make this constant `true`.
+let realEngineIsAvailable = ProcessInfo.processInfo.environment["MACDM_TEST_REAL_ENGINE"] == "1"
+
+extension Trait where Self == ConditionTrait {
+    static var needsRealEngine: Self { .enabled(if: realEngineIsAvailable, "needs the real DownloadEngine (WP1)") }
+}
+
+private let mebibyte = HyperDMFixture.mebibyte
+
+/// Imports `item`, resumes it with the real engine, and returns the last event.
+private func resume(_ item: HyperDMFixture.Download, in harness: ImportHarness) async throws -> JobEvent? {
+    let state = try await harness.checkAdopted(item)
+    let job = try #require(await harness.inserter.jobs.first)
+    let factory = SessionFactory { configuration, delegate, queue in
+        LoopbackGuard.install(in: configuration)
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
+    }
+    let engine = DownloadEngine(environment: EngineEnvironment(
+        resumeStore: harness.resume, secrets: harness.secrets, hostProfiles: MemoryHostProfileStore(),
+        settings: { EngineSettings() }, sessionFactory: factory))
+    var last: JobEvent?
+    for await event in await engine.start(JobRequest(job: job), resume: state) { last = event }
+    return last
+}
+
+/// Body bytes of every range answered, without the one-byte probes.
+private func fetchedBytes(_ server: RangeServer) throws -> Int64 {
+    try server.requests().filter { $0.range != "bytes=0-0" && $0.status == 206 }.reduce(0) { total, request in
+        guard let first = request.first, let last = request.last else { return total }
+        return total + last - first + 1
+    }
+}
+
+private func adoptable(_ server: RangeServer, etag: String = "v1", metaETag: String = "v1", dataMissing: Int64 = 0) -> HyperDMFixture.Download {
+    let size = 48 * mebibyte
+    var item = HyperDMFixture.Download(name: "e.bin", url: server.url("e.bin", size: size, seed: 3, ["etag": etag]).absoluteString,
+                                       size: size, seed: 3,
+                                       segments: HyperDMFixture.segments(total: size, count: 2, progress: 12 * mebibyte))
+    item.etag = "\"\(metaETag)\""
+    item.dataEnd = { $0.cursor - dataMissing }
+    // One connection per segment, so that no range is split or asked for twice and bytes can be counted.
+    item.fields = ["follows_default": .bool(false), "connections": .int(2)]
+    return item
+}
+
+@Test(.needsRealEngine) func I8_adoptedDownloadCompletes() async throws { try await completeAdopted(dataMissing: 0) }
+
+@Test(.needsRealEngine) func I9_missingDataIsFetchedAgain() async throws {
+    try await completeAdopted(dataMissing: 8 * mebibyte + 30_000)
+}
+
+private func completeAdopted(dataMissing: Int64) async throws {
+    let server = try await RangeServer.start()
+    defer { server.stop() }
+    let fixture = try HyperDMFixture()
+    let item = adoptable(server, dataMissing: dataMissing)
+    try fixture.write([item])
+    let before = try fixture.fingerprints()
+    let harness = ImportHarness(fixture)
+    let entry = try #require(try await harness.run().entry(item.id))
+    let adopted = try #require(entry.adoptedBytes)
+
+    guard case .finished(let finished) = try await resume(item, in: harness) else { Issue.record("did not finish"); return }
+    #expect(finished.bytes == item.size)
+    #expect(try HyperDMFixture.sha256(finished.partPath) == RangeContent(seed: 3, size: item.size).sha256)
+    // `adopted` is already net of the rewind. Re-splitting near the end may ask for a tail twice, so
+    // the requested ranges can exceed the remainder, but never by as much as the adopted part.
+    let fetched = try fetchedBytes(server)
+    #expect(fetched >= item.size - adopted)
+    #expect(fetched < item.size)
+    #expect(try fixture.fingerprints() == before)
+}
+
+@Test(.needsRealEngine) func I10_changedETagFailsTheJob() async throws {
+    let server = try await RangeServer.start()
+    defer { server.stop() }
+    let fixture = try HyperDMFixture()
+    let item = adoptable(server, etag: "new", metaETag: "old")
+    try fixture.write([item])
+    let before = try fixture.fingerprints()
+    let harness = ImportHarness(fixture)
+    try await harness.run()
+    guard case .failed(let error, _) = try await resume(item, in: harness) else { Issue.record("did not fail"); return }
+    #expect(error == .resourceChanged)
+    #expect(try fixture.fingerprints() == before)
+}
