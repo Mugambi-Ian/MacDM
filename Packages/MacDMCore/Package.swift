@@ -27,11 +27,13 @@ let package = Package(
     name: "MacDMCore",
     platforms: [.macOS(.v26)],
     products: modules.map { .library(name: $0.name, targets: [$0.name]) }
+        // For the app's unit tests, which run the real queue against the range server.
+        + [.library(name: "MacDMTestSupport", targets: ["MacDMTestSupport"])]
         + [.executable(name: "macdm-cli", targets: ["macdm-cli"])],
     targets: modules.map { .target(name: $0.name, dependencies: $0.dependencies, swiftSettings: settings) }
         + [
             .executableTarget(name: "macdm-cli", dependencies: everything, swiftSettings: settings),
-            // Shared by test targets only; not a product.
+            // Shared by test targets only; nothing that ships may depend on it.
             .target(name: "MacDMTestSupport", dependencies: base, swiftSettings: settings),
         ]
         + modules.map {

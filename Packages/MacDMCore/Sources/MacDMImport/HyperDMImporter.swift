@@ -196,7 +196,7 @@ public actor HyperDMImporter {
         if !jobs.isEmpty { await environment.inserter.insert(jobs) }
 
         var report = ImportReport(
-            date: hooks.now().roundedToMilliseconds, hyperdmVersion: nil, hyperdmWasRunning: plan.hyperDMWasRunning,
+            date: hooks.now().roundedToMilliseconds, hyperdmVersion: await environment.hyperDMVersion(), hyperdmWasRunning: plan.hyperDMWasRunning,
             settingsImported: appliesSettings ? plan.settingsImported.count : 0,
             settingsSkipped: appliesSettings ? plan.settingsSkipped : (plan.settingsImported + plan.settingsSkipped).sorted(),
             jobs: entries, unmappedKeys: plan.unmapped.keys.sorted(), warnings: plan.warnings)
@@ -263,10 +263,13 @@ public struct ImportEnvironment: Sendable {
     public var settings: any SettingsStoring
     /// `NSRunningApplication` lives in AppKit, so the app supplies the check.
     public var isHyperDMRunning: @Sendable () async -> Bool
+    /// The installed HyperDM's version, for the report only. nil: unknown.
+    public var hyperDMVersion: @Sendable () async -> String?
 
     public init(paths: AppPaths, existingJobs: @escaping @Sendable () async -> [Job], inserter: any JobInserting,
                 resumeStore: any ResumeStoring, secrets: any SecretStoring, settings: any SettingsStoring,
-                isHyperDMRunning: @escaping @Sendable () async -> Bool) {
+                isHyperDMRunning: @escaping @Sendable () async -> Bool,
+                hyperDMVersion: @escaping @Sendable () async -> String? = { nil }) {
         self.paths = paths
         self.existingJobs = existingJobs
         self.inserter = inserter
@@ -274,6 +277,7 @@ public struct ImportEnvironment: Sendable {
         self.secrets = secrets
         self.settings = settings
         self.isHyperDMRunning = isHyperDMRunning
+        self.hyperDMVersion = hyperDMVersion
     }
 }
 

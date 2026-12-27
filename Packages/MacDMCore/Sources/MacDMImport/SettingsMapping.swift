@@ -140,7 +140,9 @@ struct SettingsMapping {
         guard let value = object.integer(key) else { return skip(key) }
         settings[keyPath: target] = max(value, 0)
         if value > 0 {
-            warnings.append("The \(what) speed limit was imported as \(value.formatted(.byteCount(style: .file))) per second (unit assumed). Check it.")
+            // The global limit has a switch of its own in MacDM, and an assumed unit is no reason to turn it on.
+            let state = target == \.globalLimit && !settings.limitEnabled ? "It is switched off; check it before you turn it on." : "Check it."
+            warnings.append("The \(what) speed limit was imported as \(value.formatted(.byteCount(style: .file))) per second (unit assumed). \(state)")
         }
         take(key)
     }

@@ -109,7 +109,7 @@ private func imported(_ fields: [String: JSONValue], name: String = "a.rar") asy
     #expect(settings.feeds.allSatisfy { !$0.enabled })
     #expect(settings.captureAllowedSites == ["example.com"] && settings.captureBlockedSites == [])
     let warnings = try #require(report.warnings).joined(separator: "\n")
-    for text in ["unit assumed", "shutdown", "UTC", "max_running_jobs", "1 feeds"] { #expect(warnings.contains(text), "\(text)") }
+    for text in ["unit assumed", "It is switched off", "shutdown", "UTC", "max_running_jobs", "1 feeds"] { #expect(warnings.contains(text), "\(text)") }
     #expect(report.unmappedKeys == ["extensions.blocked", "settings.max_running_jobs", "settings.p2p_enabled", "settings.p2p_port", "settings.rss_feeds"])
     #expect(Set(["theme", "locale", "telemetry", "user_agent"]).isSubset(of: report.settingsSkipped))
 }
