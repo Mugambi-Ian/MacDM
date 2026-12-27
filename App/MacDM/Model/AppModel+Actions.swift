@@ -241,7 +241,7 @@ extension AppModel {
             if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
                 system.open(file)
             } else {
-                alertMessage = String(localized: "“\(file.lastPathComponent)” can't be found. It may have been moved or deleted.")
+                alertMessage = String(localized: "“\(file.lastPathComponent)” can’t be found. It may have been moved or deleted.")
             }
         }
     }

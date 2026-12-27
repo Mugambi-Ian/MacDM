@@ -42,14 +42,16 @@ struct InspectorOptionsTab: View {
 
     private func seeding(_ row: JobRow, _ options: TorrentOptions) -> some View {
         Section("Seeding") {
-            Toggle("Force Start", isOn: Binding(get: { options.isForced }, set: { inspector.app.forceStart([row.id], $0) }))
-            note("Runs whatever the queue limits say. Pausing it, or stopping to seed, turns this off.")
+            Toggle(isOn: Binding(get: { options.isForced }, set: { inspector.app.forceStart([row.id], $0) })) {
+                Text("Force Start")
+                Text("Runs whatever the queue limits say. Pausing it, or stopping to seed, turns this off.")
+            }
             SeedingPicker(title: "Seeding", choice: Binding(
                 get: { SeedingChoice(row.job.torrent?.seedPolicy) },
                 set: { inspector.app.update(row.id, .seedPolicy($0.policy)) }))
             if JobAction.superSeeding.isEnabled(for: [ActionItem(row.job)]) {
-                toggle("Super-seeding", \.superSeeding, row, options)
-                note("Shows each piece to one peer at a time, so that a new torrent spreads with little upload.")
+                toggle("Super-seeding", \.superSeeding, row, options,
+                       note: "Shows each piece to one peer at a time, so that a new torrent spreads with little upload.")
             }
         }
     }
@@ -75,9 +77,12 @@ struct InspectorOptionsTab: View {
     }
 
     private func toggle(_ title: LocalizedStringKey, _ value: WritableKeyPath<TorrentOptions, Bool> & Sendable,
-                        _ row: JobRow, _ options: TorrentOptions) -> some View {
-        Toggle(title, isOn: Binding(get: { options[keyPath: value] },
-                                    set: { new in change(row.id) { $0[keyPath: value] = new } }))
+                        _ row: JobRow, _ options: TorrentOptions, note: LocalizedStringKey? = nil) -> some View {
+        Toggle(isOn: Binding(get: { options[keyPath: value] },
+                             set: { new in change(row.id) { $0[keyPath: value] = new } })) {
+            Text(title)
+            if let note { Text(note) }
+        }
     }
 
     private func note(_ text: LocalizedStringKey) -> some View {

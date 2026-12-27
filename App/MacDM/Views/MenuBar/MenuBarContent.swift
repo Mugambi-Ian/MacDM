@@ -61,6 +61,7 @@ struct MenuBarContent: View {
             if !lists.recent.isEmpty {
                 Divider()
                 Text("Recently Completed")
+                    .padding(.horizontal, 4)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ForEach(lists.recent, id: \.self) { recentRow($0) }
@@ -114,6 +115,7 @@ struct MenuBarContent: View {
                     .accessibilityLabel("Overall progress")
             }
         }
+        .padding(.horizontal, 4)
     }
 
     @ViewBuilder
@@ -168,11 +170,14 @@ struct MenuBarContent: View {
                 button("Resume All", .resumeAll)
             }
             Toggle(isOn: Binding(get: { model.settings.limitEnabled }, set: { _ in model.toggleLimit() })) {
-                if model.settings.globalLimit > 0 {
-                    Text("Limit Speed (\(Format.speed(Double(model.settings.globalLimit))))")
-                } else {
-                    Text("Limit Speed")
+                Group {
+                    if model.settings.globalLimit > 0 {
+                        Text("Limit Speed (\(Format.speed(Double(model.settings.globalLimit))))")
+                    } else {
+                        Text("Limit Speed")
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)
             .controlSize(.small)
@@ -194,6 +199,8 @@ struct MenuBarContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }
+        // As dark as the text of a menu; borderless buttons are gray.
+        .buttonStyle(.plain)
         .modifier(Highlight(on: highlighted == row))
     }
 

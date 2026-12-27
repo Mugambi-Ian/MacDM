@@ -125,7 +125,7 @@ struct JobTable: View {
             TableColumn(TableColumnID.title(.speed), sortUsing: ColumnSort(column: .speed)) { box in
                 SpeedCell(box: box)
             }
-            .width(min: 74, ideal: 76)
+            .width(min: 78, ideal: 82)
             .customizationID(SortColumn.speed.rawValue)
 
             TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { box in

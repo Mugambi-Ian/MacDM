@@ -127,29 +127,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func wantsAnotherTry(_ problem: String) -> Bool {
+        Self.saveAlert(problem).runModal() == .alertFirstButtonReturn
+    }
+
+    static func saveAlert(_ problem: String) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Your download list could not be saved")
         alert.informativeText = problem
         alert.addButton(withTitle: String(localized: "Try Again"))
         alert.addButton(withTitle: String(localized: "Quit Anyway"))
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert
     }
 
     private func confirmQuit(_ model: AppModel) -> Bool {
         let running = model.boxes.values.map(\.row).filter(\.isRunning)
         guard !running.isEmpty else { return true }
-        let alert = NSAlert()
-        alert.messageText = QuitWording.message(active: running.count,
-                                                nonResumable: running.count { $0.progress?.resumable == false })
-        alert.addButton(withTitle: String(localized: "Quit"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = String(localized: "Don't ask again")
+        let alert = Self.quitAlert(active: running.count, nonResumable: running.count { $0.progress?.resumable == false })
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         if alert.suppressionButton?.state == .on {
             model.updateSettings { $0.confirmQuitWhileDownloading = false }
         }
         return true
+    }
+
+    static func quitAlert(active: Int, nonResumable: Int) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = QuitWording.title(active: active)
+        alert.informativeText = QuitWording.detail(active: active, nonResumable: nonResumable)
+        alert.addButton(withTitle: String(localized: "Quit"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = String(localized: "Don’t ask again")
+        return alert
     }
 }

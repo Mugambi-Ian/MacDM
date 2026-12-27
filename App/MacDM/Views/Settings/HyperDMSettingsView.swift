@@ -22,7 +22,7 @@ struct HyperDMSettingsView: View {
                 }
                 .disabled(report == nil)
             } footer: {
-                Text("MacDM does not change Hyper Download Manager's files.")
+                Text("MacDM does not change Hyper Download Manager’s files.")
             }
         }
         .formStyle(.grouped)

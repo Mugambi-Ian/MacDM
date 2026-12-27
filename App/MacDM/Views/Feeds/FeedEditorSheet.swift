@@ -98,7 +98,7 @@ struct FeedEditorSheet: View {
         } header: {
             Text("Filters")
         } footer: {
-            Text("Press Return after each word. Write /…/ for a regular expression. Include empty means everything.")
+            Text("Press Return after each word. Write /…/ for a regular expression. Leave Include empty to match everything.")
         }
     }
 

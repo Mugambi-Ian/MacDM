@@ -131,6 +131,9 @@
     "%lld address ranges" : {
 
     },
+    "%lld downloads are in progress." : {
+
+    },
     "%lld downloads could not be moved to the Trash. They are still in your list." : {
 
     },
@@ -180,9 +183,6 @@
 
     },
     "%lld downloads and your settings" : {
-
-    },
-    "%lld downloads are in progress. They will resume when you open MacDM again." : {
 
     },
     "%lld downloads cannot be resumed and will restart." : {
@@ -287,7 +287,7 @@
     "1 download cannot be resumed and will restart." : {
 
     },
-    "1 download is in progress. It will resume when you open MacDM again." : {
+    "1 download is in progress." : {
 
     },
     "1 download, %@" : {
@@ -322,6 +322,9 @@
 
     },
     "7-Zip not found" : {
+
+    },
+    "7-Zip, included with MacDM" : {
 
     },
     "A limit for all downloads, hours for downloading, and pausing on hotspots and Low Data Mode networks are in Settings > Speed & Schedule. The limit for one download is in the Download menu." : {
@@ -800,7 +803,7 @@
     "Cookie" : {
 
     },
-    "Copied. Paste it into the extension's options." : {
+    "Copied. Paste it into the extension’s options." : {
 
     },
     "Copy" : {
@@ -917,16 +920,16 @@
     "Documents" : {
 
     },
-    "Don't Ask Again" : {
-
-    },
-    "Don't Download" : {
-
-    },
-    "Don't ask again" : {
-
-    },
     "Done" : {
+
+    },
+    "Don’t Ask Again" : {
+
+    },
+    "Don’t ask again" : {
+
+    },
+    "Don’t Download" : {
 
     },
     "Down" : {
@@ -1387,6 +1390,9 @@
     "It runs with your own rights. Only allow a command you understand." : {
 
     },
+    "It will resume when you open MacDM again." : {
+
+    },
     "Job ID" : {
 
     },
@@ -1414,10 +1420,10 @@
     "Large torrents show several pieces in one square." : {
 
     },
-    "Last announce" : {
+    "Last Announce" : {
 
     },
-    "Last error" : {
+    "Last Error" : {
 
     },
     "Launch at login" : {
@@ -1498,6 +1504,12 @@
     "MacDM can check a SHA-256 checksum, extract archives, open or reveal the file, and run a command or webhook. Choose what happens in Settings > After Download. If an archive could not be extracted, its row says why." : {
 
     },
+    "MacDM does not change Hyper Download Manager’s files." : {
+
+    },
+    "MacDM does not change Hyper Download Manager’s files. Imported downloads arrive paused." : {
+
+    },
     "MacDM’s own copy of 7-Zip is missing or damaged. Install MacDM again to restore it: RAR archives need it." : {
 
     },
@@ -1523,12 +1535,6 @@
 
     },
     "MacDM did not finish starting." : {
-
-    },
-    "MacDM does not change Hyper Download Manager's files." : {
-
-    },
-    "MacDM does not change Hyper Download Manager's files. Imported downloads arrive paused." : {
 
     },
     "MacDM hands the password to 7-Zip privately. If only unar is installed, other programs on this Mac can see it while unar runs." : {
@@ -1648,10 +1654,10 @@
     "Newest %lld" : {
 
     },
-    "Next Section" : {
+    "Next Announce" : {
 
     },
-    "Next announce" : {
+    "Next Section" : {
 
     },
     "Next check %@" : {
@@ -1819,7 +1825,7 @@
     "On" : {
 
     },
-    "One address on each line. Trackers on neighbouring lines share a tier; an empty line starts the next one." : {
+    "One address on each line. Trackers on neighboring lines share a tier; an empty line starts the next one." : {
 
     },
     "One in each line. An empty line begins the next group, which is asked when the one before does not answer." : {
@@ -2013,7 +2019,7 @@
     "Preparing “%@”…" : {
 
     },
-    "Press Return after each word. Write /…/ for a regular expression. Include empty means everything." : {
+    "Press Return after each word. Write /…/ for a regular expression. Leave Include empty to match everything." : {
 
     },
     "Prevent sleep while downloading" : {
@@ -2097,7 +2103,7 @@
     "Quit MacDM" : {
 
     },
-    "Randomise" : {
+    "Randomize" : {
 
     },
     "Ratio" : {
@@ -2262,15 +2268,6 @@
     "Retry" : {
 
     },
-    "Reveal" : {
-
-    },
-    "Reveal Data Folder" : {
-
-    },
-    "Reveal in Finder" : {
-
-    },
     "Router" : {
 
     },
@@ -2410,6 +2407,9 @@
 
     },
     "Show Address" : {
+
+    },
+    "Show Data Folder in Finder" : {
 
     },
     "Show Extension Folder" : {
@@ -2817,6 +2817,9 @@
     "They are recorded while the torrent downloads or seeds" : {
 
     },
+    "They will resume when you open MacDM again." : {
+
+    },
     "This Mac lets the peer download" : {
 
     },
@@ -3093,7 +3096,7 @@
     "Waiting for the disk “%@” to be connected" : {
 
     },
-    "Waiting for the disk, which is full or can't be written to" : {
+    "Waiting for the disk, which is full or can’t be written to" : {
 
     },
     "Waiting for the other parts" : {
@@ -3217,7 +3220,7 @@
     "“%@” and its saved key are deleted." : {
 
     },
-    "“%@” can't be found. It may have been moved or deleted." : {
+    "“%@” can’t be found. It may have been moved or deleted." : {
 
     },
     "“%@” could not be moved to the Trash. It is still in your list." : {
