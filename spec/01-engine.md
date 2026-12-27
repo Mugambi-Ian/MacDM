@@ -249,7 +249,7 @@ Two token buckets: one global (shared by all jobs), one per job. Either may be a
 
 Per connection: 1, 2, 4, 8, 16, 30, 30... seconds, with plus or minus 20 percent jitter. The sequence resets after the connection has written 1 MiB successfully. A segment that failed is returned to the unassigned pool so another connection can take it.
 
-Stall rule: if no connection has written a byte for `settings.stallTimeout` (default 120 s) and every connection is in back-off, the job fails with `.stalled`. Otherwise the job keeps trying indefinitely.
+Stall rule: if no connection has written a byte for `settings.stallTimeout` (default 120 s) and every connection is in back-off, the job fails with `.stalled`. Otherwise the job keeps trying indefinitely. While the engine waits because a `Retry-After` asked it to, no stall time passes: the count starts when that wait is over. This holds for 5 such waits without a byte in between, so that a server that only ever refuses still ends in `.stalled`.
 
 A source without ranges starts from the first byte on every try, so what a broken response brought is no progress. After 5 responses that ended before the file did, with the back-off above between them, the job fails: with `.protocolViolation` and the message "The server keeps closing the connection before the file is complete.", or with `.stalled` if the last one fell silent instead.
 

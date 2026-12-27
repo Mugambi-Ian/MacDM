@@ -121,7 +121,10 @@ struct JobState: Sendable {
     var lastCheckpoint: Duration = .zero
     var limiterWaited = false
     var limiterActive = false
+    /// The stall rule counts from here.
     var lastActivity: Duration = .zero
+    /// Waits that the server asked for since the last byte.
+    var grantedWaits = 0
     var offlineSince: Duration?
 
     /// The newest state known to be on the disk.
@@ -130,6 +133,16 @@ struct JobState: Sendable {
     var isCheckpointing = false
     /// `fsync` failed: what was written since `durable` may be lost, so no newer state may be saved.
     var isDurabilityLost = false
+
+    /// How often a server may ask for patience without delivering anything.
+    static let maximumGrantedWaits = 5
+
+    /// The server said when to come back: until then, silence is no stall.
+    mutating func grantWait(_ retryAfter: Duration?, now: Duration) {
+        guard let retryAfter, grantedWaits < Self.maximumGrantedWaits else { return }
+        grantedWaits += 1
+        lastActivity = max(lastActivity, now + min(retryAfter, RetryAfter.cap))
+    }
 
     var total: Int64? { map.total }
     var aggregateSpeed: Double { meter.bytesPerSecond }

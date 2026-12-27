@@ -491,7 +491,7 @@ final class JobRunner: @unchecked Sendable {
             if interval >= Self.suspensionInterval {
                 // The Mac was asleep, which says nothing about the server. This can run before the
                 // queue hears that the Mac woke, and it may never hear of a brief wake.
-                state.lastActivity = min(now, state.lastActivity + interval)
+                state.lastActivity = max(state.lastActivity, min(now, state.lastActivity + interval))
                 state.offlineSince = state.offlineSince.map { min(now, $0 + interval) }
             }
             let bytes = state.written - state.sampledWritten
@@ -698,6 +698,7 @@ final class JobRunner: @unchecked Sendable {
             // The server may still be counting a connection we just closed.
             limit.lastLocalCancel = nil
             state.hosts[host] = limit
+            state.grantWait(retryAfter, now: now)
             let delay = max(retryAfter ?? .zero, nextDelay(&state, record.connection.id))
             state.connections[record.connection.id]?.phase = .backingOff
             return .backOff(delay)
@@ -707,6 +708,7 @@ final class JobRunner: @unchecked Sendable {
                                    backOff: { BackOff.delay(attempt: $0, jitter: environment.jitter()) }, now: now)
         state.hosts[host] = limit
         if let ceiling {
+            state.grantWait(retryAfter, now: now)
             // Connections that do deliver are kept, even above the new ceiling.
             let working = state.connections.values.count { $0.phase == .fetching }
             state.controller.refused(allowed: max(state.hostCeiling(now), working, 1), now: now)
@@ -986,6 +988,7 @@ final class JobRunner: @unchecked Sendable {
             let count = Int64(result.written)
             state.written += count
             state.lastActivity = now
+            state.grantedWaits = 0
             state.offlineSince = nil
             state.sources[plan.sourceIndex].bytes += count
             state.connections[id]?.bytesSinceFailure += count

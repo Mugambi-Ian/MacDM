@@ -177,4 +177,25 @@ private final class JumpingClock: Clock, Sendable {
         #expect(await harness.run(request).failure == .linkExpired(host: "127.0.0.1"))
         harness.expectNoProblems()
     }
+
+    /// The server asks for more patience than the stall timeout allows.
+    @Test(arguments: [2, 1000]) func aWaitTheServerAskedForIsNoStall(refusals: Int) async throws {
+        let server = try await TestServer()
+        let clock = JumpingClock()
+        var settings = EngineSettings()
+        settings.stallTimeout = 30
+        let harness = try Harness(settings: settings, clock: clock)
+        let url = server.url("a.bin", size: MiB, ["after": "1", "failfirst": "\(refusals)", "failstatus": "503", "retryafter": "60"])
+        let outcome = await harness.run(harness.request(url, policy: .fixed(1))) { event in
+            // Less than what counts as sleep.
+            if case .progress(let progress) = event, progress.connectionsActive == 0 { clock.jump(by: .seconds(5)) }
+        }
+        if refusals == 2 {
+            #expect(outcome.finished != nil, "\(String(describing: outcome.failure))")
+        } else {
+            // Not for ever either.
+            #expect(outcome.failure == .stalled)
+            #expect((3...10).contains(try server.requests().fetches.count))
+        }
+    }
 }
