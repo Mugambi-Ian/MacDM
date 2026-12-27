@@ -16,7 +16,10 @@ private extension TorrentSession {
     }
 
     /// Stops like a killed process once the download is complete, before anybody hears of it.
-    func dieWhenFinishing() async {
+    /// `watching` is called once it sees every step of the session: a download that began
+    /// earlier could be over unseen, and this would then wait for ever.
+    func dieWhenFinishing(watching: @Sendable () -> Void) async {
+        watching()
         while phase != .finishing { await Task.yield() }
         await abandon()
     }
@@ -165,11 +168,17 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
     @Test func theRecordIsCompleteBeforeTheFilesGetTheirNames() async throws {
         let fixture = TorrentFixture.single("complete.bin", size: 600_000, trackers: nowhere)
         let seeder = try await ScriptedSeeder.start(fixture) { fixture.data(offset: $0, length: $1) }
-        let client = try TestClient(environment: { $0.tracker = FakeTracker.peers { [seeder.port] } })
+        let client = try TestClient(environment: { $0.tracker = FakeTracker { _, _ in noPeers } })
         let job = try await client.job(fixture)
         _ = client.client.start(job, resume: false)
         let session = try #require(client.client.session(job.id))
-        await session.dieWhenFinishing()
+        // Nobody to download from until the session is watched: on a busy Mac so small a
+        // download was over before, and the wait for its last step never ended.
+        let (watched, watching) = AsyncStream<Void>.makeStream()
+        async let death: Void = session.dieWhenFinishing { watching.yield() }
+        for await _ in watched { break }
+        try await client.client.addPeer(job.id, "127.0.0.1", port: Int(seeder.port))
+        await death
         let store = TorrentFiles(paths: client.folder.paths), hash = InfoHash(v1: Digest20(fixture.infoHash)!)
         await eventually(within: .seconds(20)) { store.loadResume(hash).flatMap { Bitfield(count: fixture.pieceCount, wire: $0.pieces) }?.isComplete == true }
     }
@@ -351,8 +360,9 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
         // The owner can also do without.
         try Data("nonsense".utf8).write(to: list)
         await second.client.shutDown()
-        let third = try client()
+        // Out of reach before the client starts: one that fetched a good list first refuses nobody.
         isReachable.withLock { $0 = false }
+        let third = try client()
         await eventually { await third.client.blocklistStatus().refusesEverybody }
         // Turned off, it is out of the way too, and turned on it is as before.
         await third.changeSettings { $0.torrentBlocklistEnabled = false; $0.torrentBlocklistURL = "" }

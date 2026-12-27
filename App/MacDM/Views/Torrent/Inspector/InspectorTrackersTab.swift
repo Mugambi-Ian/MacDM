@@ -91,7 +91,7 @@ struct InspectorTrackersTab: View {
                 .width(min: 26, ideal: 28, max: 50)
                 .customizationID("tier")
             TableColumn("Tracker") { row in TrackerAddressCell(inspector: inspector, row: row) }
-                .width(min: 100, ideal: 168, max: 500)
+                .width(min: 100, ideal: 150, max: 500)
                 .customizationID("tracker")
             TableColumn("Status") { row in
                 Label {
@@ -106,7 +106,7 @@ struct InspectorTrackersTab: View {
             .customizationID("status")
             // Next to the status, so that the reason is in sight without scrolling.
             TableColumn("Last Error") { row in cell(row.value.error).help(row.value.error) }
-                .width(min: 80, ideal: 104, max: .infinity)
+                .width(min: 80, ideal: 92, max: .infinity)
                 .customizationID("error")
             TableColumn("Announced") { row in cell(row.value.lastAnnounce) }
                 .width(min: 60, ideal: 68, max: 90)
