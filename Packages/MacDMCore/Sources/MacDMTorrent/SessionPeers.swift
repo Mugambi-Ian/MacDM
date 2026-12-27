@@ -3,8 +3,13 @@ import Foundation
 import MacDMModels
 
 /// A block of a piece that failed its check, and who sent it.
+enum BlockSource: Sendable, Hashable {
+    case peer(PeerIdentity)
+    case webSeed(SourceID)
+}
+
 struct Suspect: Sendable {
-    var source: PeerIdentity
+    var source: BlockSource
     var block: Int
     var digest: Data
 }
@@ -250,10 +255,13 @@ extension TorrentSession {
         }
     }
 
-    func disconnectAll() { for peer in Array(peers.values) { disconnect(peer, .useless) } }
+    func disconnectAll() {
+        for peer in Array(peers.values) { disconnect(peer, .useless) }
+        stopWebSeeds()
+    }
 
     /// The peer sent wrong data. Counted by address, so that reconnecting does not clear it.
-    func strike(_ source: PeerIdentity) {
+    private func strike(_ source: PeerIdentity) {
         let key = source.address.banKey
         strikes[key, default: 0] += 1
         guard strikes[key, default: 0] >= Self.maximumStrikes else { return }
@@ -262,7 +270,17 @@ extension TorrentSession {
         for address in known.keys where address.banKey == key { known[address] = nil }
     }
 
-    func strike(_ id: SourceID) { if let source = peers[id]?.identity ?? identities[id] { strike(source) } }
+    func strike(_ source: BlockSource) {
+        switch source {
+        case .peer(let peer): strike(peer)
+        case .webSeed(let id): strikeWebSeed(id)
+        }
+    }
+
+    /// Also after it has left.
+    private func blockSource(_ id: SourceID) -> BlockSource? { id < 0 ? .webSeed(id) : (peers[id]?.identity ?? identities[id]).map { .peer($0) } }
+
+    func strike(_ id: SourceID) { if let source = blockSource(id) { strike(source) } }
 
     /// Timeouts and rates, four times a second.
     func maintainPeers(_ now: Duration) {
@@ -469,8 +487,14 @@ extension TorrentSession {
         peer.downloaded += Int64(data.count)
         downloadMeter.add(data.count)
         sessionDownloaded += Int64(data.count)
-        guard phase == .downloading, case .accepted(let others, let completed)? = self.content?.picker.receive(block, data, from: peer.id)
-        else { return true }
+        accept(block, data, from: peer.id)
+        return true
+    }
+
+    /// Takes a block that a peer or a web seed was asked for.
+    func accept(_ block: BlockRequest, _ data: Data, from source: SourceID) {
+        guard phase == .downloading, case .accepted(let others, let completed)? = content?.picker.receive(block, data, from: source)
+        else { return }
         for id in others {
             guard let other = peers[id], other.requests[block] != nil else { continue }
             other.drop(block)
@@ -478,7 +502,6 @@ extension TorrentSession {
             requestMore(other)
         }
         if let completed { verify(completed) }
-        return true
     }
 
     /// Hashes a complete piece, writes it if it is right, and comes back with the result.
@@ -555,7 +578,7 @@ extension TorrentSession {
             // Any of them may have lied. The piece now comes from one source, which settles it.
             content?.picker.pieceFailed(completed.piece, excluding: nil)
             suspects[completed.piece] = zip(completed.suppliers, digests).enumerated().compactMap { block, entry in
-                identities[entry.0].map { Suspect(source: $0, block: block, digest: entry.1) }
+                blockSource(entry.0).map { Suspect(source: $0, block: block, digest: entry.1) }
             }
         }
     }

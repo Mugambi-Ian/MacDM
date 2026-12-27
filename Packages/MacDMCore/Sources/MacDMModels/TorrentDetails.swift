@@ -135,7 +135,7 @@ extension TorrentState {
 /// checks every byte against the torrent; speed limits are its business too.
 public protocol WebSeedFetching: Sendable {
     /// One connection, used for one request at a time and closed at the end.
-    func makeConnection() async -> any WebSeedConnection
+    func makeConnection() -> any WebSeedConnection
 }
 
 public protocol WebSeedConnection: Sendable {
@@ -159,8 +159,8 @@ public struct WebSeedReply: Sendable {
 
 public enum WebSeedFailure: Error, Sendable, Equatable {
     case stopped
-    /// Worth another try later.
-    case temporary(retryAfter: Duration?)
+    /// Worth another try later. The text is for the owner and does not contain the address.
+    case temporary(String)
     /// The server wants fewer connections.
     case busy(retryAfter: Duration?)
     /// No use asking again: no ranges, another length, no such file. The text is for the owner and

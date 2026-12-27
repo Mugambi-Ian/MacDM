@@ -115,6 +115,16 @@ public struct NetworkPolicy: Sendable {
     /// to services on this Mac.
     public static let live = NetworkPolicy(loopbackOnly: false, allowsHost: { _ in true }, allowsPeer: { $0.isUsablePeer })
 
+    /// Web seeds come with torrents made by strangers, who must not make MacDM ask services on this Mac.
+    /// Redirects are followed first and judged afterwards.
+    func allowsWebSeed(_ host: String) -> Bool {
+        guard allowsHost(host) else { return false }
+        guard !loopbackOnly else { return true }
+        let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        if let address = PeerAddress(host: name, port: 1) { return address.isUsablePeer }
+        return !name.isEmpty && name != "localhost" && !name.hasSuffix(".localhost")
+    }
+
     /// For tests. `allowsHost` is asked for every host, and what it refuses is not contacted.
     public static func loopback(allowsHost: @escaping @Sendable (String) -> Bool) -> NetworkPolicy {
         NetworkPolicy(loopbackOnly: true, allowsHost: allowsHost, allowsPeer: { $0.port != 0 && allowsHost($0.hostText) })

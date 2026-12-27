@@ -1,8 +1,7 @@
 import Foundation
 import MacDMModels
 
-/// Whoever supplies blocks: a connected peer, or later a web seed, which has every piece and is
-/// never choked. The picker knows sources only by this number.
+/// Whoever supplies blocks: a connected peer, or a web seed, which has every piece and is never choked. The picker knows sources only by this number.
 typealias SourceID = Int
 
 /// What a selection strategy may know about a piece.
@@ -94,6 +93,8 @@ struct PiecePicker {
     private var availability: [Int]
     /// Sources that have everything are counted once instead of in every piece.
     private var completeSources = 0
+    /// They have everything too, but are no copies among peers.
+    var webSeeds = 0
     private var partials: [Int: Partial] = [:]
     /// Complete and being checked or written.
     private var settling: Set<Int> = []
@@ -180,7 +181,7 @@ struct PiecePicker {
         releaseAll(of: source)
         for piece in Array(excluded.keys) { excluded[piece]?.remove(source) }
         // A started piece that nobody can finish must not hold memory that others need.
-        guard cachedBytes >= cacheLimit / 2, completeSources == 0 else { return }
+        guard cachedBytes >= cacheLimit / 2, completeSources + webSeeds == 0 else { return }
         for piece in Array(partials.keys) where availability[piece] == 0 { restart(piece) }
     }
 
@@ -211,7 +212,7 @@ struct PiecePicker {
     /// When everybody who has the piece failed at it, any of them may try again.
     private func isExcluded(_ piece: Int, _ source: SourceID) -> Bool {
         guard let failed = excluded[piece], failed.contains(source) else { return false }
-        return failed.count < completeSources + availability[piece]
+        return failed.count < completeSources + webSeeds + availability[piece]
     }
 
     private func mayUse(_ piece: Int, _ source: SourceID) -> Bool {
@@ -268,6 +269,45 @@ struct PiecePicker {
                 result.append(request(piece, index))
             }
         }
+    }
+
+    // MARK: Web seeds
+
+    /// Whether there is anything a web seed could be asked for.
+    var hasUnassigned: Bool { !waiting.isEmpty || !partials.isEmpty }
+
+    /// A web seed takes whole pieces: first started ones that nobody works on or that no peer has, then a
+    /// new one, best one that no peer has. Only then does it help with the pieces of others.
+    mutating func claimPiece(for source: SourceID) -> [BlockRequest] {
+        let whole = Bitfield(count: geometry.pieceCount, filled: true)
+        let started = partials.filter { $0.value.open > 0 && mayUse($0.key, source) }.sorted {
+            let (first, second) = (priorities[$0.key] ?? -1, priorities[$1.key] ?? -1)
+            return first != second ? first > second : $0.value.order < $1.value.order
+        }
+        var result: [BlockRequest] = []
+        if let orphan = started.first(where: { piece, partial in !hasPeer(piece) || partial.blocks.allSatisfy { $0.data != nil || $0.requested.isEmpty } }) {
+            take(from: orphan.key, source, .max, &result)
+        } else if let piece = startPiece(for: source, whole, waiting.filter { !hasPeer($0) }) {
+            take(from: piece, source, .max, &result)
+        } else if let shared = started.first {
+            take(from: shared.key, source, .max, &result)
+        } else if waiting.isEmpty, openBlocks == 0 {
+            endGame(source, whole, .max, &result)
+            // One piece at a time.
+            let (first, all) = (result.first?.piece, result)
+            for request in all where request.piece != first { release(request, of: source) }
+            result.removeAll { $0.piece != first }
+        }
+        return result
+    }
+
+    private func hasPeer(_ piece: Int) -> Bool { completeSources + availability[piece] > 0 }
+
+    /// Whether this source is still expected to send the block.
+    func isAwaited(_ block: BlockRequest, from source: SourceID) -> Bool {
+        guard let blocks = partials[block.piece]?.blocks, blocks.indices.contains(block.offset / PieceGeometry.blockSize) else { return false }
+        let entry = blocks[block.offset / PieceGeometry.blockSize]
+        return entry.data == nil && entry.requested.contains(source)
     }
 
     private func request(_ piece: Int, _ block: Int) -> BlockRequest {

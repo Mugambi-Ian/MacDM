@@ -14,6 +14,9 @@ public struct TorrentEnvironment: Sendable {
     /// client keeps its own, set with `setLimits`.
     public var sharedDownloadLimiter: (any TransferLimiting)?
 
+    /// Fetches from web seeds. nil: they are not used.
+    public var webSeeds: (any WebSeedFetching)?
+
     // Where later features plug in.
     var extensions: [@Sendable () -> any PeerExtension]
     var metadataFetcher: (@Sendable () -> any MetadataFetching)? = { MetadataExchange() }
@@ -327,7 +330,8 @@ public final class TorrentClient: TorrentDownloading {
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
             extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: own.compactMap { $0 } + environment.peerSources,
-            external: external, ipv6: ipv6,
+            external: external, ipv6: ipv6, webSeeds: environment.webSeeds,
+            allowsWebSeed: { [policy = environment.network] in policy.allowsWebSeed($0) },
             claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false })
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,

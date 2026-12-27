@@ -18,6 +18,9 @@ struct TorrentServices: Sendable {
     let external: ExternalAddresses
     /// Our address on the IPv6 internet, for trackers.
     let ipv6: @Sendable () -> PeerAddress?
+    /// nil: web seeds are not used.
+    let webSeeds: (any WebSeedFetching)?
+    let allowsWebSeed: @Sendable (_ host: String) -> Bool
     /// The torrent turned out to have these hashes. False when another job has it.
     let claimHashes: @Sendable (_ hash: InfoHash, _ job: Job.ID) -> Bool
 }
@@ -54,6 +57,7 @@ actor TorrentSession: QueueActor {
     nonisolated let infoHash: InfoHash
     var identity: InfoHash
     var hashWork = HashWork()
+    var webSeeds = WebSeeds()
     let services: TorrentServices
     let peerID: PeerID
     let capabilities: PeerCapabilities
@@ -575,6 +579,8 @@ actor TorrentSession: QueueActor {
             compareHashSets()
         }
         if !content.isFinished, content.picker.isComplete { return finishDownload() }
+        await startWebSeeds()
+        guard !isStopping else { return }
         tick()
     }
 
@@ -605,6 +611,7 @@ actor TorrentSession: QueueActor {
         }
         if now >= nextChoke { rechoke(now) }
         for peer in peers.values where peer.isReady { requestMore(peer) }
+        maintainWebSeeds(now)
         maintainHashes(now)
         announceDue(now)
         scrapeDue(now)
@@ -643,9 +650,14 @@ actor TorrentSession: QueueActor {
             let count = connected(from: kind)
             if count > 0 { sources.append(SourceStatus(index: sources.count, host: name, state: .ok, connections: count)) }
         }
+        for seed in webSeeds.list {
+            let state: SourceState = if seed.isDropped { .dead(reason: seed.problem ?? "") } else { seed.isProven ? .ok : .unknown }
+            sources.append(SourceStatus(index: sources.count, host: seed.host, state: state, bytes: seed.downloaded,
+                                        bytesPerSecond: seed.meter.bytesPerSecond, connections: seed.workers.count))
+        }
         emit(.progress(JobProgress(
             jobID: job.id, received: received, total: total, bytesPerSecond: rate, eta: eta,
-            connectionsActive: peers.values.count(where: \.isReady), connectionsTarget: limits.maximumPeers,
+            connectionsActive: peers.values.count(where: \.isReady) + webSeeds.list.reduce(0) { $0 + $1.workers.count }, connectionsTarget: limits.maximumPeers,
             segments: phase == .seeding ? [] : content?.pieceRuns() ?? [], sources: sources,
             limiterActive: limits.download.contains { ($0 as? TokenBucket)?.isLimited ?? true })))
     }
@@ -673,7 +685,8 @@ actor TorrentSession: QueueActor {
             availability: (content?.picker.distributedCopies() ?? 0) + (content?.picker.verified.isComplete == true ? 1 : 0),
             files: content?.fileProgress ?? [], trackers: schedule.rows(now), peersFromDHT: connected(from: .dht),
             peersFromExchange: connected(from: .exchange), peers: ready.map { $0.row(optimistic: choker.optimistic, origin: known[$0.listenAddress ?? $0.stream.remote]?.origin) },
-            peersFromLocalDiscovery: connected(from: .local), pieces: content?.pieceMap)
+            peersFromLocalDiscovery: connected(from: .local), pieces: content?.pieceMap,
+            webSeeds: webSeeds.list.map(\.row))
     }
 
     func state() -> TorrentState {
@@ -870,6 +883,7 @@ actor TorrentSession: QueueActor {
     func finishDownload() {
         guard phase == .downloading, compareHashSets(), let content else { return }
         phase = .finishing
+        stopWebSeeds()
         let storage = content.storage
         let name = finalName(content.metainfo)
         Task {
