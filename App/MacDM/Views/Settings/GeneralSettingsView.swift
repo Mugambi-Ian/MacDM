@@ -31,7 +31,7 @@ struct GeneralSettingsView: View {
                     LabeledContent("Remove completed downloads") { Text(removalText) }
                 }
             }
-            MenuBarAndLoginSettings()
+            MenuBarAndLoginSettings(model: model)
         }
         .formStyle(.grouped)
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
@@ -48,7 +48,23 @@ struct GeneralSettingsView: View {
     }
 }
 
-/// WP10 puts launch at login and the menu bar toggles here.
 struct MenuBarAndLoginSettings: View {
-    var body: some View { EmptyView() }
+    let model: AppModel
+
+    var body: some View {
+        Section {
+            Toggle("Launch at login", isOn: Binding(get: { model.settings.launchAtLogin },
+                                                    set: { model.desktop?.setLaunchAtLogin($0) }))
+            if let message = model.desktop?.loginItemMessage {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            }
+            Toggle("Show in menu bar", isOn: model.setting(\.showMenuBarItem))
+            Toggle("Show speed in menu bar", isOn: model.setting(\.showSpeedInMenuBar))
+                .disabled(!model.settings.showMenuBarItem)
+        }
+        .onAppear { model.desktop?.syncLoginItem() }
+    }
 }

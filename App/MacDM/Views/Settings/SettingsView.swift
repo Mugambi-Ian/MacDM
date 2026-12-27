@@ -10,7 +10,7 @@ struct SettingsView: View {
             Tab("Downloads", systemImage: "bolt") { DownloadsSettingsView(model: model) }
             Tab("Speed & Schedule", systemImage: "calendar.badge.clock") { SpeedScheduleSettingsView() }
             Tab("Capture", systemImage: "link") { CaptureSettingsView() }
-            Tab("Notifications", systemImage: "bell") { NotificationSettingsView() }
+            Tab("Notifications", systemImage: "bell") { NotificationSettingsView(model: model) }
             Tab("After Download", systemImage: "checkmark.seal") { AfterDownloadSettingsView() }
             Tab("Video", systemImage: "play.rectangle") { VideoSettingsView() }
             Tab("HyperDM", systemImage: "square.and.arrow.down.on.square") { HyperDMSettingsView(model: model) }

@@ -44,6 +44,19 @@
         }
       }
     },
+    "%@, and %lld more" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, and %2$lld more"
+          }
+        }
+      }
+    },
+    "%@. Choose Update Link." : {
+
+    },
     "%@/s" : {
 
     },
@@ -82,6 +95,19 @@
     "%lld downloads cannot be resumed and will restart." : {
 
     },
+    "%lld downloads complete" : {
+
+    },
+    "%lld downloads, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld downloads, %2$@"
+          }
+        }
+      }
+    },
     "%lld links" : {
 
     },
@@ -111,6 +137,9 @@
 
     },
     "1 download is in progress. It will resume when you open MacDM again." : {
+
+    },
+    "1 download, %@" : {
 
     },
     "1 setting was imported." : {
@@ -152,6 +181,9 @@
     "Added" : {
 
     },
+    "Added from clipboard: %@" : {
+
+    },
     "Advanced" : {
 
     },
@@ -167,7 +199,13 @@
     "All" : {
 
     },
+    "All Downloads Finished" : {
+
+    },
     "All, Active, Queued, Completed, Failed" : {
+
+    },
+    "Allow MacDM in System Settings > General > Login Items." : {
 
     },
     "Already downloaded." : {
@@ -309,6 +347,9 @@
     "Diagnostics list versions, settings without passwords, and numbers of downloads. They contain no links, cookies, or tokens." : {
 
     },
+    "Dismiss" : {
+
+    },
     "Documents" : {
 
     },
@@ -324,7 +365,16 @@
     "Download" : {
 
     },
+    "Download %@?" : {
+
+    },
     "Download Again" : {
+
+    },
+    "Download Complete" : {
+
+    },
+    "Download Failed" : {
 
     },
     "Download folder" : {
@@ -349,6 +399,9 @@
 
     },
     "Extract" : {
+
+    },
+    "Extracted" : {
 
     },
     "Failed" : {
@@ -400,6 +453,9 @@
 
     },
     "ID" : {
+
+    },
+    "Ignore" : {
 
     },
     "Images" : {
@@ -460,16 +516,25 @@
     "Keyboard Shortcuts" : {
 
     },
+    "Launch at login" : {
+
+    },
     "Library" : {
 
     },
     "Limit Speed" : {
 
     },
+    "Limit Speed (%@)" : {
+
+    },
     "Limit the download speed. Hold for more choices." : {
 
     },
     "Link" : {
+
+    },
+    "Link Expired" : {
 
     },
     "Links" : {
@@ -484,10 +549,16 @@
     "Location" : {
 
     },
+    "Login items are turned off in this development run." : {
+
+    },
     "Low" : {
 
     },
     "MB/s" : {
+
+    },
+    "Mac will sleep in 60 seconds" : {
 
     },
     "MacDM" : {
@@ -500,6 +571,21 @@
 
     },
     "MacDM does not change Hyper Download Manager's files. Imported downloads arrive paused." : {
+
+    },
+    "MacDM, a download failed" : {
+
+    },
+    "MacDM, downloading" : {
+
+    },
+    "MacDM, idle" : {
+
+    },
+    "MacDM, waiting" : {
+
+    },
+    "Magnet link" : {
 
     },
     "Messages" : {
@@ -595,6 +681,9 @@
     "Notifications" : {
 
     },
+    "Notifications are turned off in System Settings" : {
+
+    },
     "OK" : {
 
     },
@@ -607,7 +696,16 @@
     "Open" : {
 
     },
+    "Open MacDM" : {
+
+    },
+    "Open Notification Settings…" : {
+
+    },
     "Other" : {
+
+    },
+    "Overall progress" : {
 
     },
     "Partial files will be deleted." : {
@@ -622,6 +720,9 @@
     "Pause" : {
 
     },
+    "Pause %@" : {
+
+    },
     "Pause All" : {
 
     },
@@ -629,6 +730,9 @@
 
     },
     "Paused" : {
+
+    },
+    "Play a sound" : {
 
     },
     "Preparing “%@”…" : {
@@ -673,6 +777,9 @@
     "Quit Hyper Download Manager to carry over partial downloads" : {
 
     },
+    "Quit MacDM" : {
+
+    },
     "Raw header instead" : {
 
     },
@@ -683,6 +790,9 @@
 
     },
     "Recent" : {
+
+    },
+    "Recently Completed" : {
 
     },
     "Referer" : {
@@ -766,7 +876,13 @@
     "Set Speed Limit" : {
 
     },
+    "Settings…" : {
+
+    },
     "Show" : {
+
+    },
+    "Show %@ in Finder" : {
 
     },
     "Show Last Report" : {
@@ -778,7 +894,16 @@
     "Show in Finder" : {
 
     },
+    "Show in MacDM" : {
+
+    },
+    "Show in menu bar" : {
+
+    },
     "Show or Hide Sidebar" : {
+
+    },
+    "Show speed in menu bar" : {
 
     },
     "Simultaneous downloads" : {
@@ -931,13 +1056,25 @@
     "Waiting for the other parts" : {
 
     },
+    "When a download completes" : {
+
+    },
+    "When a download fails" : {
+
+    },
     "When a file already exists" : {
+
+    },
+    "When all downloads finish" : {
 
     },
     "Working" : {
 
     },
     "You can get files back from the Trash." : {
+
+    },
+    "and %lld more…" : {
 
     },
     "limited to %@" : {

@@ -12,6 +12,7 @@ struct MainWindow: View {
                 .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
         } detail: {
             JobTable(model: model)
+                .modifier(ClipboardOfferBanner(model: model))
                 .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar(model: model) }
         }
         .frame(minWidth: 720, minHeight: 420)

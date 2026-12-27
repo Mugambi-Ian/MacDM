@@ -5,13 +5,14 @@ import MacDMModels
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var model: AppModel?
 
-    /// Set when the menu bar item (spec/06) exists: without it, closing the window quits.
-    private let hasMenuBarItem = false
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let model = Self.model else { return }
+        if LoginLaunch.isLoginItem(NSAppleEventManager.shared().currentAppleEvent) {
+            model.desktop?.suppressMainWindow()
+        }
         Task {
             await model.start()
+            model.desktop?.start()
             #if DEBUG
             await Self.loadLaunchSample(model)
             #endif
@@ -38,12 +39,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !(hasMenuBarItem && Self.model?.settings.keepRunningWhenWindowCloses == true)
+        guard let model = Self.model, model.settings.showMenuBarItem else { return true }
+        // After a login launch there has been no window to close yet.
+        if model.desktop?.mainWindowWasShown == false { return false }
+        return !model.settings.keepRunningWhenWindowCloses
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // SwiftUI reopens the single window.
-        true
+        Self.model?.desktop?.allowMainWindow()
+        return true
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        Self.model?.desktop?.dockMenu()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
