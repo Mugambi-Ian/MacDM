@@ -91,10 +91,9 @@ struct LiveAppTests {
         app.model.perform(.resume, on: [id])
         await app.waitFor(.completed, id)
         #expect(try sha256(try #require(app.job(id)?.finalPath)) == RangeContent(seed: 7, size: size).sha256)
-        // The second half fetched no more than what was missing, plus a tail asked for twice.
-        let later = fetchedBytes(try server.requests().dropFirst(requests))
-        #expect(later >= size - before.receivedBytes)
-        #expect(later < size)
+        let later = try server.requests().dropFirst(requests)
+        #expect(fetchedBytes(later) >= size - before.receivedBytes)
+        expectNothingSavedIsAskedForAgain(later, before)
         await app.quit()
     }
 
@@ -102,17 +101,26 @@ struct LiveAppTests {
         let server = try await RangeServer.start()
         let app = try LiveApp()
         await app.launch()
-        app.model.updateSettings { $0.maxRunningJobs = 1 }
+        // At this speed the first download needs a minute more than the test wants from it.
+        app.model.updateSettings {
+            $0.maxRunningJobs = 1
+            $0.globalLimit = 256 * 1024
+            $0.limitEnabled = true
+        }
+        // Until then the queue would start the second one as well.
+        await app.model.settingsSave?.value
         let size = 16 * mebibyte
-        let running = try await app.add(JobDraft(url: server.url("a.bin", size: size, seed: 8, ["throttle": "1500000"]), origin: .manual))
+        let running = try await app.add(JobDraft(url: server.url("a.bin", size: size, seed: 8), origin: .manual))
         await app.waitFor(.running, running)
         let queued = try await app.add(JobDraft(url: server.url("b.bin", size: 200_000, seed: 9), origin: .manual))
-        await app.wait { (app.model.boxes[running]?.row.received ?? 0) > 2 * mebibyte }
+        await app.wait { (app.model.boxes[running]?.row.received ?? 0) > mebibyte / 2 }
         let seen = app.model.boxes[running]?.row.received ?? 0
         await app.quit()
 
         // What a relaunch finds: both queued, and every byte the owner had seen.
-        #expect(Dictionary(uniqueKeysWithValues: try app.savedJobs().map { ($0.id, $0.status) }) == [running: .queued, queued: .queued])
+        let saved = try app.savedJobs()
+        #expect(Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0.status) }) == [running: .queued, queued: .queued],
+                "\(saved.map { ($0.name, $0.status, $0.receivedBytes) })")
         let state = try #require(try FileResumeStore(paths: app.paths).load(running))
         #expect(state.receivedBytes >= seen)
         #expect(FileManager.default.fileExists(atPath: state.partPath))
@@ -121,13 +129,14 @@ struct LiveAppTests {
         await app.launch()
         #expect(app.model.settings.maxRunningJobs == 1)
         #expect(app.model.alertMessage == nil)
+        app.model.updateSettings { $0.limitEnabled = false }
         await app.waitFor(.completed, running)
         await app.waitFor(.completed, queued)
         #expect(try sha256(try #require(app.job(running)?.finalPath)) == RangeContent(seed: 8, size: size).sha256)
         #expect(try sha256(try #require(app.job(queued)?.finalPath)) == RangeContent(seed: 9, size: 200_000).sha256)
         let later = try server.requests().dropFirst(requests).filter { $0.path.hasSuffix("a.bin") }
-        #expect(fetchedBytes(later) < size)
         #expect(!later.contains { $0.status == 200 })
+        expectNothingSavedIsAskedForAgain(later, state)
         await app.quit()
     }
 

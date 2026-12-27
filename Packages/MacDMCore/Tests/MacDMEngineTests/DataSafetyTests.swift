@@ -45,9 +45,8 @@ private final class JumpingClock: Clock, Sendable {
         let content = RangeContent(seed: 1, size: 8 * MiB)
         let file = server.staticDirectory.appending(path: "a.bin")
         try content.data(0..<content.size).write(to: file)
-        let request = harness.request(server.staticURL("a.bin", ["noetag": "1", "nolastmodified": "1", "throttle": "\(MiB)"]))
-        let state = try #require(await harness.run(request, pausingAt: 0.2).paused)
-        #expect(state.receivedBytes > 0)
+        let request = harness.request(server.staticURL("a.bin", ["noetag": "1", "nolastmodified": "1"]))
+        let state = try #require(await harness.runSlowlyAndPause(request))
         try RangeContent(seed: 2, size: content.size).data(0..<content.size).write(to: file)
         #expect(await harness.run(request, resume: state).failure == .resourceChanged)
         // Nothing was added to the saved bytes, and the right file can still be continued.
@@ -144,17 +143,17 @@ private final class JumpingClock: Clock, Sendable {
         let server = try await TestServer()
         let content = RangeContent(seed: 1, size: 8 * MiB)
         let harness = try Harness(content: content)
-        var request = harness.request(server.url("a.bin", size: content.size, ["throttle": "\(MiB)"]))
+        var request = harness.request(server.url("a.bin", size: content.size))
         request.name = "a.bin"
-        let state = try #require(await harness.run(request, pausingAt: 0.2).paused)
+        let state = try #require(await harness.runSlowlyAndPause(request))
         // On resume.
         request.sources = [Source(url: server.url("b.bin", size: content.size, ["loginafter": "0"]))]
         var outcome = await harness.run(request, resume: state)
         #expect(outcome.failure == .linkExpired(host: "127.0.0.1"))
         #expect(outcome.failedState?.segments == state.segments)
         // A page that belongs there is a changed file.
-        var page = harness.request(server.url("a.html", size: content.size, ["throttle": "\(MiB)"]))
-        let half = try #require(await harness.run(page, pausingAt: 0.2).paused)
+        var page = harness.request(server.url("a.html", size: content.size))
+        let half = try #require(await harness.runSlowlyAndPause(page))
         page.sources = [Source(url: server.url("b.html", size: 100))]
         outcome = await harness.run(page, resume: half)
         #expect(outcome.failure == .resourceChanged)
