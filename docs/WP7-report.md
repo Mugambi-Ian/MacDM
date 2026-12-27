@@ -20,6 +20,8 @@
 2. `SupportServices.make` creates its own secret store and `FileHostProfileStore`. Replace them with
    the instances the engine and queue use, or "Reset Host Profiles" can be undone by the engine's copy.
 3. `isFirstLaunch` is read in `MacDMApp.init`. Nothing may write `settings.json` before that.
+4. The proxy password is stored under `SecretKey.proxyPassword`, but a search of `MacDMEngine` and
+   `MacDMQueue` found nothing that reads it.
 
 ## Acceptance cases
 
