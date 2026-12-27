@@ -26,17 +26,20 @@ struct Metainfo: Sendable, Equatable {
     let name: String
     let isSingleFile: Bool
     let pieceLength: Int64
+    /// Version 1. Empty for a pure version 2 torrent.
     let pieceHashes: [Digest20]
+    /// nil: a version 1 torrent.
+    private(set) var v2: Version2?
+    let pieceCount: Int
     let files: [File]
     let totalLength: Int64
     let isPrivate: Bool
     let trackers: [[String]]
     let webSeeds: [String]
 
-    var pieceCount: Int { pieceHashes.count }
-
-    /// Parses a `.torrent` file. Throws `.invalidTorrent`, `.unsafePath`, or `.v2Unsupported`.
-    init(torrentFile data: Data) throws(EngineError) {
+    /// Parses a `.torrent` file. Throws `.invalidTorrent`, `.unsafePath`, or `.hybridMismatch`.
+    /// `isStored`: our own copy, in which piece layers can still be missing after a magnet link.
+    init(torrentFile data: Data, isStored: Bool = false) throws(EngineError) {
         let top: (values: [Data: Bencode], ranges: [Data: Range<Int>])
         do {
             top = try BencodeDecoder.decodeDictionary(data, limit: BencodeDecoder.metainfoLimit)
@@ -48,7 +51,7 @@ struct Metainfo: Sendable, Equatable {
         let start = data.startIndex
         let raw = Data(data[(start + range.lowerBound)..<(start + range.upperBound)])
         let values = Bencode.dictionary(top.values)
-        try self.init(info: info, raw: raw, trackers: Self.trackers(values), webSeeds: Self.webSeeds(values["url-list"]))
+        try self.init(info: info, raw: raw, layers: values["piece layers"], needsLayers: !isStored, trackers: Self.trackers(values), webSeeds: Self.webSeeds(values["url-list"]))
     }
 
     /// For metadata fetched from peers (BEP 9). The caller compares `infoHash` with the one it wanted.
@@ -59,21 +62,43 @@ struct Metainfo: Sendable, Equatable {
         } catch {
             throw .invalidTorrent("bencode: \(error)")
         }
-        try self.init(info: info, raw: rawInfo, trackers: Self.cleanTiers(trackers), webSeeds: webSeeds)
+        try self.init(info: info, raw: rawInfo, layers: nil, needsLayers: false, trackers: Self.cleanTiers(trackers), webSeeds: webSeeds)
+        // It is stored with its piece layers, and must be readable then.
+        let layers = filesWithoutLayer.reduce(0) { $0 + ($1.pieceCount + 2) * 32 }
+        guard rawInfo.count + layers <= BencodeDecoder.metainfoLimit * 9 / 10 || layers == 0 else { throw .invalidTorrent("too many pieces") }
     }
 
-    private init(info: Bencode, raw: Data, trackers: [[String]], webSeeds: [String]) throws(EngineError) {
+    private init(info: Bencode, raw: Data, layers: Bencode?, needsLayers: Bool, trackers: [[String]], webSeeds: [String]) throws(EngineError) {
         guard info.dictionaryValue != nil else { throw .invalidTorrent("info is not a dictionary") }
-        guard let pieces = info["pieces"]?.bytesValue else {
-            if info["meta version"]?.integerValue == 2 { throw .v2Unsupported }
-            throw .invalidTorrent("no piece hashes")
-        }
+        let version = info["meta version"]?.integerValue ?? 1
+        guard version <= 2 else { throw .invalidTorrent("made for a later version of BitTorrent") }
         guard let pieceLength = info["piece length"]?.integerValue, Self.pieceLengths.contains(pieceLength),
               pieceLength.nonzeroBitCount == 1
         else { throw .invalidTorrent("piece length") }
         guard let rawName = (info["name.utf-8"] ?? info["name"])?.bytesValue else { throw .invalidTorrent("no name") }
         name = try Self.component(rawName)
+        self.pieceLength = pieceLength
+        self.trackers = trackers
+        self.webSeeds = webSeeds
+        isPrivate = info["private"]?.integerValue == 1
+        rawInfo = raw
 
+        let tree = version == 2 ? try FileTree(info, name: name, pieceLength: pieceLength) : nil
+        if let tree, info["pieces"] == nil, info["files"] == nil, info["length"] == nil {
+            let (files, roots) = tree.aligned(pieceLength: pieceLength)
+            try Self.checkCollisions(files)
+            let map = Version2Map(files, roots: roots, pieceLength: pieceLength)
+            self.files = files
+            isSingleFile = tree.isSingleFile
+            totalLength = files.last.map { $0.offset + $0.length } ?? 0
+            pieceCount = map.files.reduce(0) { $0 + $1.pieceCount }
+            pieceHashes = []
+            infoHash = InfoHash(sha1: false, sha256: true, of: raw)
+            v2 = Version2(roots: roots, layers: try FileTree.layers(layers, map, isComplete: needsLayers))
+            return
+        }
+
+        guard let pieces = info["pieces"]?.bytesValue else { throw .invalidTorrent("no piece hashes") }
         var files: [File] = []
         switch (info["length"], info["files"]) {
         case (let length?, nil):
@@ -108,14 +133,20 @@ struct Metainfo: Sendable, Equatable {
         else { throw .invalidTorrent("piece hashes do not match the size") }
         pieceHashes = stride(from: pieces.startIndex, to: pieces.endIndex, by: 20).compactMap { Digest20(pieces[$0..<($0 + 20)]) }
 
+        pieceCount = pieceHashes.count
         self.files = files
-        self.pieceLength = pieceLength
-        self.trackers = trackers
-        self.webSeeds = webSeeds
-        isPrivate = info["private"]?.integerValue == 1
-        rawInfo = raw
-        infoHash = InfoHash(v1: Digest20(sha1: raw))
+        infoHash = InfoHash(sha1: true, sha256: tree != nil, of: raw)
+        if let tree {
+            let roots = try tree.roots(for: files, isSingleFile: isSingleFile, pieceLength: pieceLength)
+            let map = Version2Map(files, roots: roots, pieceLength: pieceLength)
+            // Pieces that are nothing but padding belong to no file.
+            guard map.files.reduce(0, { $0 + $1.pieceCount }) == pieceCount else { throw .hybridMismatch }
+            v2 = Version2(roots: roots, layers: try FileTree.layers(layers, map, isComplete: needsLayers))
+        }
     }
+
+    /// The caller has checked the hashes against the root.
+    mutating func addLayer(_ hashes: [Hash32], root: Hash32) { v2?.layers[root] = hashes }
 
     /// A `.torrent` file with the same `info` bytes.
     func torrentFile() -> Data {
@@ -130,6 +161,7 @@ struct Metainfo: Sendable, Equatable {
             append("announce-list", Bencode.list(trackers.map { .list($0.map(Bencode.string)) }).encoded())
         }
         append("info", rawInfo)
+        if let v2 { append("piece layers", Bencode.dictionary(Dictionary(uniqueKeysWithValues: v2.layers.map { ($0.key.data, .bytes(Hash32.joined($0.value))) })).encoded()) }
         if !webSeeds.isEmpty { append("url-list", Bencode.list(webSeeds.map(Bencode.string)).encoded()) }
         output.append(UInt8(ascii: "e"))
         return output
@@ -142,12 +174,12 @@ struct Metainfo: Sendable, Equatable {
         TorrentState(infoHash: infoHash.hex, magnet: magnet, metadataComplete: true, pieceLength: pieceLength,
                      pieceCount: pieceCount, isPrivate: isPrivate,
                      files: visibleFiles.map { TorrentFile(path: files[$0].path, length: files[$0].length) },
-                     trackers: trackers, webSeeds: webSeeds)
+                     trackers: trackers, webSeeds: webSeeds, infoHashV2: infoHash.v2Hex, metaVersion: metaVersion)
     }
 
     // MARK: Paths
 
-    private static func component(_ bytes: Data) throws(EngineError) -> String {
+    static func component(_ bytes: Data) throws(EngineError) -> String {
         // Text that is not UTF-8 gets replacement characters; two files that then look alike are refused.
         let text = String(decoding: bytes, as: UTF8.self)
         guard !text.isEmpty, text != ".", text != "..", !text.hasPrefix("/"), bytes.count <= maximumPathBytes else { throw .unsafePath }

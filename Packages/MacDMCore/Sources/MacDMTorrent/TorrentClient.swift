@@ -21,7 +21,7 @@ public struct TorrentEnvironment: Sendable {
     var dht: DHTConfiguration? = DHTConfiguration()
     /// In addition to the DHT.
     var peerSources: [any PeerSourcing] = []
-    var capabilities: PeerCapabilities = [.extensionProtocol, .dht]
+    var capabilities: PeerCapabilities = [.extensionProtocol, .dht, .version2]
     var strategy: @Sendable (Job) -> any PieceSelecting = { _ in RarestFirst() }
     /// nil: TCP.
     var connector: (any StreamConnecting)?
@@ -50,6 +50,8 @@ public struct TorrentEnvironment: Sendable {
 public final class TorrentClient: TorrentDownloading {
     private struct Entry {
         let session: TorrentSession
+        /// Grows when the metadata of a magnet link shows a second hash.
+        var hashes: InfoHash
         let download: TokenBucket
         var partialPath: String?
     }
@@ -152,7 +154,7 @@ public final class TorrentClient: TorrentDownloading {
             output.finish()
             return stream
         }
-        guard let hash = job.torrent.flatMap({ Digest20(hex: $0.infoHash) }).map({ InfoHash(v1: $0) }) else {
+        guard let hash = job.torrent.flatMap({ InfoHash($0) }) else {
             return refuse(.invalidTorrent("The job has no info-hash."))
         }
         let settings = environment.settings()
@@ -163,10 +165,10 @@ public final class TorrentClient: TorrentDownloading {
         let outcome: Outcome = state.withLock { state in
             guard !state.isShutDown else { return .refuse(.jobAlreadyRunning) }
             if let entry = state.entries[job.id] { return job.status == .completed ? .attach(entry.session) : .refuse(.jobAlreadyRunning) }
-            guard !state.entries.values.contains(where: { $0.session.infoHash == hash }) else { return .refuse(.jobAlreadyRunning) }
+            guard !state.entries.values.contains(where: { $0.hashes.overlaps(hash) }) else { return .refuse(.jobAlreadyRunning) }
             download.setRate(state.jobLimits[job.id] ?? job.speedLimit)
             let session = makeSession(job, hash, resume, settings, limits, output)
-            state.entries[job.id] = Entry(session: session, download: download)
+            state.entries[job.id] = Entry(session: session, hashes: hash, download: download)
             return .start(session, previous: state.ending[job.id])
         }
         switch outcome {
@@ -198,7 +200,7 @@ public final class TorrentClient: TorrentDownloading {
         else { return }
         let hash = InfoHash(v1: digest)
         if !resume.isComplete, resume.path.hasSuffix(FileName.partSuffix), let data = files.loadMetainfo(hash),
-           let metainfo = try? Metainfo(torrentFile: data) {
+           let metainfo = try? Metainfo(torrentFile: data, isStored: true) {
             let url = URL(filePath: resume.path, directoryHint: .notDirectory)
             let wanted = TorrentContent.wanted(metainfo, metainfo.state().files)
             let layout = FileLayout(directory: url.deletingLastPathComponent().path(percentEncoded: false), root: url.lastPathComponent,
@@ -296,7 +298,8 @@ public final class TorrentClient: TorrentDownloading {
             preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
-            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: (dht.map { [$0] } ?? []) + environment.peerSources)
+            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: (dht.map { [$0] } ?? []) + environment.peerSources,
+            claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false })
         let id = job.id
         return TorrentSession(job: job, infoHash: hash, resume: resume, services: services, limits: limits,
                               seedPolicy: settings.torrentSeedPolicy, capabilities: environment.capabilities,
@@ -320,11 +323,20 @@ public final class TorrentClient: TorrentDownloading {
         }
     }
 
+    /// Two jobs added by the two hashes of one hybrid torrent are found out here.
+    private func claim(_ hash: InfoHash, for id: Job.ID) -> Bool {
+        state.withLock { state in
+            guard !state.entries.contains(where: { $0.key != id && $0.value.hashes.overlaps(hash) }) else { return false }
+            state.entries[id]?.hashes = hash
+            return true
+        }
+    }
+
     /// Every torrent a peer may ask for.
-    private var wireHashes: [Digest20] { state.withLock { $0.entries.values.flatMap(\.session.infoHash.wireHashes) } }
+    private var wireHashes: [Digest20] { state.withLock { $0.entries.values.flatMap(\.hashes.wireHashes) } }
 
     private func route(_ hash: Digest20, _ stream: any ByteStream, _ handshake: PeerHandshake) -> Bool {
-        guard let session = state.withLock({ $0.entries.values.first { $0.session.infoHash.wireHashes.contains(hash) }?.session }) else { return false }
+        guard let session = state.withLock({ $0.entries.values.first { $0.hashes.wireHashes.contains(hash) }?.session }) else { return false }
         session.post { $0.adopt(stream, handshake) }
         return true
     }

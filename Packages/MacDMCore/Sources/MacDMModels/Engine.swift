@@ -474,7 +474,8 @@ public enum EngineError: Error, Sendable, Equatable {
     // Torrents (spec/13 section 10.5)
     case unsafePath
     case invalidTorrent(String)
-    case v2Unsupported
+    /// The two hash sets of a hybrid torrent disagree.
+    case hybridMismatch
     case noPeers
     case metadataTimeout
     case filesMissing
@@ -509,7 +510,7 @@ public enum EngineError: Error, Sendable, Equatable {
         case .manifestInvalid: "manifestInvalid"
         case .unsafePath: "unsafePath"
         case .invalidTorrent: "invalidTorrent"
-        case .v2Unsupported: "v2Unsupported"
+        case .hybridMismatch: "hybridMismatch"
         case .noPeers: "noPeers"
         case .metadataTimeout: "metadataTimeout"
         case .filesMissing: "filesMissing"
@@ -551,7 +552,7 @@ public enum EngineError: Error, Sendable, Equatable {
         case .manifestInvalid: "This video stream could not be read."
         case .unsafePath: "This torrent contains file names MacDM can't save safely."
         case .invalidTorrent: "This torrent file is damaged or not a torrent."
-        case .v2Unsupported: "This is a version 2 torrent, which MacDM can't download yet."
+        case .hybridMismatch: "This torrent contradicts itself and may be malicious. Its files can't be trusted."
         case .noPeers: "No one sharing this torrent could be reached."
         case .metadataTimeout: "Couldn't get this torrent's information from other peers."
         case .filesMissing: "The downloaded files were moved or deleted."

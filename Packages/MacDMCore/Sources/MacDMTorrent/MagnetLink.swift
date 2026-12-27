@@ -14,14 +14,14 @@ struct MagnetLink: Sendable, Equatable {
 
     private static let maximumLength = 64 * 1024
 
-    /// Throws `.invalidTorrent` or, when it only names a version 2 torrent, `.v2Unsupported`.
+    /// Throws `.invalidTorrent`.
     init(_ text: String) throws(EngineError) {
         let scheme = "magnet:?"
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.utf8.count <= Self.maximumLength, text.lowercased().hasPrefix(scheme) else { throw .invalidTorrent("magnet link") }
 
         var hash: Digest20?
-        var hasV2 = false
+        var hashV2: Data?
         var name: String?
         var trackers: [String] = []
         var webSeeds: [String] = []
@@ -40,7 +40,9 @@ struct MagnetLink: Sendable, Equatable {
                     let code = String(value.dropFirst("urn:btih:".count))
                     hash = hash ?? Digest20(hex: code) ?? Digest20(base32: code)
                 } else if lower.hasPrefix("urn:btmh:") {
-                    hasV2 = true
+                    // A multihash: SHA-256, 32 bytes.
+                    let code = lower.dropFirst("urn:btmh:".count)
+                    if hashV2 == nil, code.hasPrefix("1220") { hashV2 = Hash32(hex: String(code.dropFirst(4)))?.data }
                 }
             case "dn":
                 let shown = String(parts[1]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? value
@@ -51,8 +53,8 @@ struct MagnetLink: Sendable, Equatable {
             default: break
             }
         }
-        guard let hash else { throw hasV2 ? .v2Unsupported : .invalidTorrent("magnet link without an info-hash") }
-        infoHash = InfoHash(v1: hash)
+        guard hash != nil || hashV2 != nil else { throw .invalidTorrent("magnet link without an info-hash") }
+        infoHash = InfoHash(checkedV1: hash, v2: hashV2)
         displayName = name
         self.trackers = Metainfo.cleanTiers(trackers.map { [$0] })
         self.webSeeds = Metainfo.cleanWebSeeds(webSeeds)
@@ -60,6 +62,7 @@ struct MagnetLink: Sendable, Equatable {
     }
 
     func state(uri: String) -> TorrentState {
-        TorrentState(infoHash: infoHash.hex, magnet: uri, metadataComplete: false, trackers: trackers, webSeeds: webSeeds)
+        TorrentState(infoHash: infoHash.hex, magnet: uri, metadataComplete: false, trackers: trackers, webSeeds: webSeeds,
+                     infoHashV2: infoHash.v2Hex)
     }
 }

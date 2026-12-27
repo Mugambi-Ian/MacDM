@@ -127,10 +127,11 @@ private func torrent(_ info: String, _ extra: String = "") -> Data { Data("d\(ex
 @Test func T3_metainfoHybridAndVersion2() throws {
     let tree = "9:file treed5:a.bind0:d6:lengthi16384e11:pieces root32:\(String(repeating: "R", count: 32))eee"
     let hybrid = "d\(tree)6:lengthi16384e12:meta versioni2e4:name5:a.bin12:piece lengthi16384e6:pieces20:\(String(repeating: "C", count: 20))e"
-    #expect(try Metainfo(torrentFile: torrent(hybrid)).infoHash.hex == "299c39d8da37ef68542be8efd28a451fbc993c31")
-    #expect(throws: EngineError.v2Unsupported) {
-        try Metainfo(torrentFile: torrent("d\(tree)12:meta versioni2e4:name5:a.bin12:piece lengthi16384ee"))
-    }
+    let both = try Metainfo(torrentFile: torrent(hybrid))
+    #expect(both.infoHash.hex == "299c39d8da37ef68542be8efd28a451fbc993c31" && both.isHybrid && both.metaVersion == .hybrid)
+    let pure = try Metainfo(torrentFile: torrent("d\(tree)12:meta versioni2e4:name5:a.bin12:piece lengthi16384ee"))
+    #expect(pure.infoHash.v1 == nil && pure.pieceCount == 1 && pure.isSingleFile && pure.metaVersion == .v2)
+    #expect(pure.v2?.roots == [Hash32(Data(repeating: UInt8(ascii: "R"), count: 32))])
 }
 
 @Test func T3_fixtureHashMatches() throws {
@@ -197,8 +198,14 @@ private func torrent(_ info: String, _ extra: String = "") -> Data { Data("d\(ex
     #expect(try MagnetLink("MAGNET:?xt=urn:btih:\(base32)").infoHash.hex == hex)
     #expect(try MagnetLink("magnet:?xt=urn:btih:\(base32.lowercased())").infoHash.hex == hex)
 
-    #expect(throws: EngineError.v2Unsupported) { try MagnetLink("magnet:?xt=urn:btmh:1220\(String(repeating: "ab", count: 32))") }
-    for bad in ["", "http://a.test", "magnet:?dn=x", "magnet:?xt=urn:btih:123", "magnet:?xt=urn:btih:\(hex)0", "magnet:?xt=urn:btih:\(String(repeating: "g", count: 40))"] {
+    let v2 = String(repeating: "ab", count: 32)
+    let second = try MagnetLink("magnet:?xt=urn:btmh:1220\(v2.uppercased())")
+    #expect(second.infoHash.v1 == nil && second.infoHash.v2Hex == v2 && second.infoHash.hex == String(v2.prefix(40)))
+    let both = try MagnetLink("magnet:?xt=urn:btmh:1220\(v2)&xt=urn:btih:\(hex)")
+    #expect(both.infoHash.hex == hex && both.infoHash.v2Hex == v2)
+    for link in [link, second, both] { #expect(InfoHash(link.state(uri: "")) == link.infoHash) }
+    // Another hash function, and another length.
+    for bad in ["magnet:?xt=urn:btmh:1120\(v2)", "magnet:?xt=urn:btmh:1220\(v2.dropLast(2))", "", "http://a.test", "magnet:?dn=x", "magnet:?xt=urn:btih:123", "magnet:?xt=urn:btih:\(hex)0", "magnet:?xt=urn:btih:\(String(repeating: "g", count: 40))"] {
         #expect("\(bad)") { try MagnetLink(bad) } throws: { ($0 as? EngineError)?.code == "invalidTorrent" }
     }
 }

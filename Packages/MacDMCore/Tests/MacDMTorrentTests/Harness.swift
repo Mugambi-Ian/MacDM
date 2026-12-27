@@ -106,7 +106,8 @@ final class EventLog: Sendable {
     }
 }
 
-/// Real sockets need real time; polls instead of sleeping for a fixed time.
+/// Real sockets need real time; polls instead of sleeping for a fixed time. The limit only ends a test
+/// that hangs: on a busy Mac a client may take most of a minute to start.
 @discardableResult
 func eventually(within limit: Duration = .seconds(180), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now.advanced(by: limit)

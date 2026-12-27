@@ -68,6 +68,13 @@ All additive. Data written before still loads.
 | MacDMStore | `SingleInstanceLock.holder(paths:)`; the lock file holds the process id | The second copy brings the right one forward. |
 | MacDMCapture | `CaptureServer.listeningPort()`, `listenerFailures()`; header `X-MacDM-Browser`; body field `request`; `POST /v1/requests/<id>/withdraw`; reply field `completed`; answers 400 `streamingUnavailable`, 409 `withdrawn` | Capture decisions. The extension has to be 1.1.0. |
 
+## WP31: version 2 and hybrid torrents (spec/13 section 17), granted in its brief
+
+Data written before still loads.
+
+- `TorrentState.infoHashV2: String?` and `metaVersion: TorrentMetaVersion?`, last in its initialiser, default nil.
+- New `enum TorrentMetaVersion { v1, v2, hybrid }`.
+- `EngineError.hybridMismatch` is new. `EngineError.v2Unsupported` is gone: nothing raises it any more.
 ## WP28: torrent integration
 
 Additive unless it says otherwise.
