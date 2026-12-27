@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Takes packets that arrive on the torrent port: the DHT and uTP.
 protocol DatagramHandler: AnyObject, Sendable {
@@ -17,7 +18,10 @@ actor UDPPort: QueueActor {
     private var descriptor: Int32 = -1
     private var source: (any DispatchSourceRead)?
     private var handlers: [any DatagramHandler] = []
-    private(set) var port: UInt16?
+    private(set) var port: UInt16? { didSet { current.withLock { $0 = port } } }
+    private let current = Mutex<UInt16?>(nil)
+    /// The same, for those who cannot wait.
+    nonisolated var openPort: UInt16? { current.withLock { $0 } }
 
     init(policy: NetworkPolicy) { self.policy = policy }
 

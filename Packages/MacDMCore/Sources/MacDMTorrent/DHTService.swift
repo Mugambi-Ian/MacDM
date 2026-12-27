@@ -72,7 +72,8 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
 
     // MARK: PeerSourcing
 
-    nonisolated var nodePort: UInt16? { openPort.withLock { $0 } }
+    /// Asked of the socket, because uTP may move it.
+    nonisolated var nodePort: UInt16? { openPort.withLock { $0 } == nil ? nil : udp.openPort }
 
     nonisolated func start(_ infoHash: InfoHash, port: @escaping @Sendable () -> UInt16?, found: @escaping @Sendable ([PeerAddress]) -> Void) {
         post { service in

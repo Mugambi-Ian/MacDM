@@ -394,6 +394,29 @@ private func onQueue<T: Sendable>(_ service: UTPService, _ body: @escaping @Send
         #expect(left == 0 && open == nil)
     }
 
+    /// Run by hand: MACDM_TORRENT_BENCH=<MiB> swift test -c release --filter utpThroughput
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MACDM_TORRENT_BENCH"] != nil))
+    func utpThroughput() async throws {
+        let size = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT_BENCH"] ?? "") ?? 256
+        let fixture = TorrentFixture.single("bench.bin", size: size * mebibyte, pieceLength: 1 << 20, trackers: elsewhere)
+        let seeder = try client(encryption: .off)
+        try await seeder.seed(fixture)
+        let port = try #require(seeder.client.portStatus.listening)
+        let leecher = try client({ [port] }, encryption: .off)
+        let job = try await leecher.job(fixture)
+        func processorTime() -> Double {
+            var usage = rusage()
+            getrusage(RUSAGE_SELF, &usage)
+            return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+        }
+        let (start, before) = (ContinuousClock.now, processorTime())
+        _ = try #require(await EventLog(leecher.client.start(job, resume: false)).finish(within: .seconds(600)))
+        let (seconds, processor) = ((ContinuousClock.now - start).seconds, processorTime() - before)
+        print("BENCH uTP: \(size) MiB in \(seconds) s: \(Double(size) / seconds) MiB/s, \(processor) s of processor time, both ends")
+        await leecher.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
     @Test func T26_transferThroughABadNetwork() async throws {
         let fixture = TorrentFixture.single("t26.bin", size: 6 * mebibyte + 5, trackers: elsewhere)
         let shim = DatagramShim(seed: 26, .init(loss: 0.05, duplication: 0.05, reordering: 0.1))
