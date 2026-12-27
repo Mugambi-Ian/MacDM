@@ -476,4 +476,20 @@ private let piece = 256 * 1024
         #expect(try await h.job().torrent?.path == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: path(fixture.media)) == ["disk image.iso.part"])
     }
+
+    @Test func aLockedPartialFileIsClonedAndLeavesNothing() async throws {
+        try fixture.writePart(single, bytes: 2 * Int64(piece), to: "disk image.iso.part")
+        let file = path(fixture.media) + "/disk image.iso.part"
+        try fixture.addTransmission(single, ["destination": .string(path(fixture.media))])
+        #expect(chflags(file, UInt32(UF_IMMUTABLE)) == 0)
+        defer {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: path(fixture.media))) ?? [] { chflags(path(fixture.media) + "/" + name, 0) }
+        }
+        let h = Harness(fixture)
+        #expect(try await h.importAll() == OtherAppImportSummary(imported: [.unfinishedTorrent: 1], continued: 1))
+        #expect(try await h.check(try await h.job()) == 2 * Int64(piece))
+        // The original is still locked.
+        var info = stat()
+        #expect(lstat(file, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
+    }
 }

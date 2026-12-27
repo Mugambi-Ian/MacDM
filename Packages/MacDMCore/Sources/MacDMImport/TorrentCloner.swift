@@ -72,7 +72,11 @@ struct TorrentCloner {
         case ENOSPC, EDQUOT: throw AdoptionRefusal.noSpace
         case let code: throw AdoptionRefusal(reason: "Its files could not be cloned (error \(code))")
         }
-        // A clone takes over the original's permissions, which may not allow writing.
+        // A clone takes over the original's permissions, which may not allow writing, and the lock of Finder,
+        // under which it could not even be deleted.
+        var info = stat()
+        let locks = UInt32(UF_IMMUTABLE | UF_APPEND)
+        if lstat(target, &info) == 0, info.st_flags & locks != 0 { lchflags(target, info.st_flags & ~locks) }
         guard fchmodat(AT_FDCWD, target, 0o644, AT_SYMLINK_NOFOLLOW) == 0 else {
             unlink(target)
             throw AdoptionRefusal.unreadable
