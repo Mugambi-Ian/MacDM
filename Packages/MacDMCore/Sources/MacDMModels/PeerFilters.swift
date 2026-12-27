@@ -47,7 +47,32 @@ public enum BlocklistError: Error, Sendable, Equatable {
     }
 }
 
-/// A peer that sent wrong data three times. It stays out until MacDM quits or the owner lets it in.
+/// Why "Add Peer…" or "Ban Peer" was refused.
+public enum PeerCommandError: Error, Sendable, Equatable {
+    /// Not an IP address with a port from 1 to 65535, or one that no peer can have. Names are not looked up.
+    case invalidAddress
+    /// The torrent is not running.
+    case notActive
+    /// A private torrent takes peers from its trackers only.
+    case isPrivate
+    /// On the blocklist, or the list cannot be read, so that nobody is let in.
+    case isBlocked
+    /// In `bannedPeers()`: let it in again first.
+    case isBanned
+
+    /// For an alert.
+    public var message: String {
+        switch self {
+        case .invalidAddress: "Enter the IP address and the port of a peer."
+        case .notActive: "The torrent is not active."
+        case .isPrivate: "A private torrent gets its peers from its trackers only."
+        case .isBlocked: "The blocklist does not allow this address."
+        case .isBanned: "This peer is banned."
+        }
+    }
+}
+
+/// A peer that sent wrong data three times, or that the owner banned. It stays out until MacDM quits or the owner lets it in.
 public struct BannedPeer: Sendable, Equatable, Identifiable {
     /// Without a port, except for peers on this Mac.
     public var address: String

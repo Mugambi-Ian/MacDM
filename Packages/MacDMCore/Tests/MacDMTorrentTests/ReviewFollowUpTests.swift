@@ -387,6 +387,61 @@ private let noPeers = AnnounceResponse(interval: 1_800, peers: [])
 
     // MARK: Add Peer and Ban Peer
 
+    @Test func thePeersOfTheOwner() async throws {
+        let seeder = try TestClient()
+        try await seeder.seed(pair)
+        let port = Int(try #require(seeder.client.portStatus.listening))
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        let job = try await client.job(pair) { $0.speedLimit = 1 << 16 }
+        await #expect(throws: PeerCommandError.notActive) { try await client.client.addPeer(job.id, "127.0.0.1", port: port) }
+        let log = EventLog(client.client.start(job, resume: false))
+        // Also while the torrent opens.
+        try await client.client.addPeer(job.id, " 127.0.0.1 ", port: port)
+        await eventually { await client.client.torrentSnapshot(job.id)?.peersConnected == 1 }
+
+        let row = try #require(await client.client.torrentSnapshot(job.id)?.peers.first)
+        #expect(row.address == "127.0.0.1:\(port)" && row.source == nil)
+        try await client.client.banPeer("127.0.0.1", port: port)
+        #expect(await client.client.torrentSnapshot(job.id)?.peersConnected == 0)
+        #expect(await client.client.bannedPeers().map(\.address) == [row.address])
+        await #expect(throws: PeerCommandError.isBanned) { try await client.client.addPeer(job.id, "127.0.0.1", port: port) }
+        #expect(await client.client.session(job.id)?.known.isEmpty == true && !log.isOver)
+
+        await client.client.unban(row.address)
+        try await client.client.addPeer(job.id, "127.0.0.1", port: port)
+        await eventually { await client.client.torrentSnapshot(job.id)?.peersConnected == 1 }
+        await client.client.setLimits(global: nil, perJob: [:])
+        #expect(await log.finish() != nil)
+        await client.client.shutDown()
+        await seeder.client.shutDown()
+    }
+
+    @Test func whomTheOwnerCannotAdd() async throws {
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker { _, _ in noPeers } }
+        let secret = TorrentFixture.single("secret.bin", size: 100_000, trackers: nowhere, isPrivate: true)
+        let (open, _) = try await client.seed(pair), (closed, _) = try await client.seed(secret)
+        for (address, port) in [("", 1), ("example.invalid", 1), ("1.2.3", 1), ("1", 1), ("127.0.0.1", 0), ("127.0.0.1", 65_536), ("127.0.0.1", -1), ("0.0.0.0", 1),
+                                ("224.0.0.1", 1), ("::", 1), ("ff02::1", 1), ("fe80::1%en0", 1), ("127.0.0.1:5", 1)] {
+            await #expect(throws: PeerCommandError.invalidAddress, "\(address) \(port)") { try await client.client.addPeer(open.id, address, port: port) }
+            await #expect(throws: PeerCommandError.invalidAddress, "\(address) \(port)") { try await client.client.banPeer(address, port: port) }
+        }
+        // Not for the policy of the tests, which knows only this Mac.
+        await #expect(throws: PeerCommandError.invalidAddress) { try await client.client.addPeer(open.id, "9.9.9.9", port: 1) }
+        await #expect(throws: PeerCommandError.isPrivate) { try await client.client.addPeer(closed.id, "127.0.0.1", port: 9) }
+        #expect(await client.client.session(closed.id)?.known.isEmpty == true)
+
+        let list = client.folder.url.appending(path: "list.txt")
+        try Data("127.0.0.0/8\n".utf8).write(to: list)
+        try await client.client.importBlocklist(list)
+        await client.changeSettings { $0.torrentBlocklistEnabled = true }
+        await #expect(throws: PeerCommandError.isBlocked) { try await client.client.addPeer(open.id, "127.0.0.1", port: 9) }
+        // Whoever is banned needs no torrent, and stays out by every port.
+        try await client.client.banPeer("[2001:db8::1]", port: 5)
+        #expect(await client.client.bannedPeers().map(\.address) == ["2001:db8::1"])
+        await client.client.shutDown()
+        #expect(PeerAddress(entered: "127.0.0.1", port: 9).map(NetworkPolicy.live.allowsPeer) == false)
+    }
+
     // MARK: Files of others, and the proxy
 
     /// Where upper and lower case are different names, "A.bin" can be somebody's own file.

@@ -406,6 +406,26 @@ public final class TorrentClient: TorrentDownloading {
 
     /// Of all torrents, since MacDM was opened. The latest first.
     public func bannedPeers() async -> [BannedPeer] { bans.all }
+    /// "Ban Peer": closes its connections in every torrent and lets it into none until `unban`, or until
+    /// MacDM quits. It is in `bannedPeers()` from then on, without the port: another port of the same
+    /// address is the same peer, except on this Mac. `address` and `port` as in `TorrentProgress.PeerRow.address`.
+    public func banPeer(_ address: String, port: Int) async throws(PeerCommandError) {
+        guard let key = PeerAddress(entered: address, port: port)?.banKey else { throw .invalidAddress }
+        bans.insert(key)
+        for session in state.withLock({ $0.entries.values.map(\.session) }) { await session.expel(key) }
+    }
+
+    /// "Add Peer…": connects to an address the owner knows, as soon as there is room for another peer.
+    /// Returns before it is known whether anybody answers there.
+    public func addPeer(_ id: Job.ID, _ address: String, port: Int) async throws(PeerCommandError) {
+        guard let peer = PeerAddress(entered: address, port: port) else { throw .invalidAddress }
+        guard !blocklist.blocks(peer) else { throw .isBlocked }
+        guard environment.network.allowsPeer(peer) else { throw .invalidAddress }
+        guard !bans.contains(peer.banKey) else { throw .isBanned }
+        guard let session = session(id) else { throw .notActive }
+        try await session.addPeer(peer)
+    }
+
 
     /// `address`: as in the list.
     public func unban(_ address: String) async {

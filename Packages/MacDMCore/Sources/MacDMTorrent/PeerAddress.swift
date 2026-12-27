@@ -29,6 +29,18 @@ struct PeerAddress: Hashable, Sendable, CustomStringConvertible {
         }
     }
 
+    /// What somebody typed: an address in full, not a name. nil also for what no peer can have; whether this
+    /// Mac is allowed is for the network policy to say.
+    init?(entered text: String, port: Int) {
+        var host = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        guard let port = UInt16(exactly: port), port != 0, !host.contains("%"),
+              host.contains(":") || host.split(separator: ".", omittingEmptySubsequences: false).count == 4,
+              let address = PeerAddress(host: host, port: port), address.isLoopback || address.isUsablePeer
+        else { return nil }
+        self = address
+    }
+
     /// `1.2.3.4:5` or `[::1]:5`.
     init?(_ text: String) {
         guard let colon = text.lastIndex(of: ":"), let port = UInt16(text[text.index(after: colon)...]) else { return nil }

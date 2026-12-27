@@ -316,7 +316,7 @@ actor TorrentSession: QueueActor {
         for source in activeSources { source.stop(identity) }
         activeSources = []
         handlers.removeAll(where: \.isForbiddenForPrivateTorrents)
-        for (address, peer) in known where [.dht, .exchange, .local].contains(peer.origin) {
+        for (address, peer) in known where [.dht, .exchange, .local, .owner].contains(peer.origin) {
             if let id = peer.connection, let peer = peers[id] { disconnect(peer, .useless) }
             known[address] = nil
         }

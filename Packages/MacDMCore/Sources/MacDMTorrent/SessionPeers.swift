@@ -62,6 +62,19 @@ extension TorrentSession {
         }
     }
 
+    /// The owner knows of a peer. It is tried now, or as soon as there is room.
+    func addPeer(_ address: PeerAddress) throws(PeerCommandError) {
+        guard !isStopping, phase != .draining else { throw .notActive }
+        guard !isPrivate, job.torrent?.isPrivate != true else { throw .isPrivate }
+        guard !selfAddresses.contains(address) else { throw .invalidAddress }
+        if known[address] == nil {
+            if known.count >= KnownPeer.maximum, let idle = known.first(where: { $0.value.connection == nil })?.key { known[idle] = nil }
+            known[address] = KnownPeer(origin: .owner)
+        }
+        known[address]?.nextAttempt = .zero
+        connectMore(now)
+    }
+
     func connectMore(_ now: Duration) {
         guard isNetworking, phase != .finishing, peers.count < limits.maximumPeers else { return }
         let ready = known.filter { address, peer in
@@ -78,7 +91,7 @@ extension TorrentSession {
     func order(_ ready: [PeerAddress: KnownPeer]) -> [PeerAddress] {
         let port = services.port().announced
         return ready.map { address, peer in
-            (address: address, group: peer.origin == .local ? 2 : peer.hasConnected ? 1 : 0,
+            (address: address, group: peer.origin == .owner ? 3 : peer.origin == .local ? 2 : peer.hasConnected ? 1 : 0,
              priority: services.external.priority(of: address, port: port) ?? UInt32.random(in: .min ... .max))
         }.sorted { ($0.group, $0.priority) > ($1.group, $1.priority) }.map(\.address)
     }
@@ -269,6 +282,11 @@ extension TorrentSession {
         strikes[key, default: 0] += 1
         guard strikes[key, default: 0] >= Self.maximumStrikes else { return }
         services.bans.insert(key)
+        expel(key)
+    }
+
+    /// It is banned.
+    func expel(_ key: PeerAddress) {
         for peer in Array(peers.values) where peer.identity.address == key || peer.stream.remote.banKey == key { disconnect(peer, .banned) }
         for address in known.keys where address.banKey == key { known[address] = nil }
     }
