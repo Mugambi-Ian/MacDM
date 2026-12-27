@@ -60,6 +60,9 @@ MACDM_TORRENT_BENCH=1 swift test -c release -Xswiftc -enable-testing --package-p
 **These figures were taken while other work kept the Mac (M1 Pro, 6 fast and 2 slow cores) at a load of 36 to 156.
 The first two are not settled and have to be measured on a quiet Mac.**
 
+**Measured again on 2026-12-27 at a load of 6 (1 GiB, release build):** transfer v1 310 MiB/s (needs 150), recheck v1
+5,658 MiB/s (needs 500), transfer v2 344 MiB/s, recheck v2 5,531 MiB/s, create v1 8,111 MiB/s. Both open rows of T69 pass.
+
 | Measure | Required | Measured | State |
 |---|---|---|---|
 | Transfer, version 1, 1 GiB | 150 MiB/s | 211, 39, 90 MiB/s; about 8 s of processor time for both ends | Open |
