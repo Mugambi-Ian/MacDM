@@ -492,4 +492,14 @@ private let piece = 256 * 1024
         var info = stat()
         #expect(lstat(file, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
     }
+
+    @Test(.timeLimit(.minutes(1))) func longListsOfFilesTakeNoTime() async throws {
+        let file = try fixture.write(folder.metainfo, "torrents/a.torrent")
+        let many = Array(repeating: "1-100000", count: 200_000).joined(separator: ",")
+        let names = Array(repeating: " index-out=1=\(String(repeating: "n", count: 40))", count: 200_000).joined(separator: "\n")
+        try aria("\(path(file))\n dir=\(path(fixture.media))\n select-file=\(many)\n\(names)\n")
+        let start = ContinuousClock.now
+        #expect(try await Harness(fixture).only().counts == [.unfinishedTorrent: 1])
+        #expect(ContinuousClock.now - start < .seconds(20))
+    }
 }

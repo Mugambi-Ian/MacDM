@@ -5,6 +5,8 @@ import MacDMModels
 struct AriaReader: AppReading {
     static let sessionLimit = 64 * 1024 * 1024
     private static let settingsLimit = 1024 * 1024
+    /// As many files as a torrent can have.
+    private static let fileLimit = 100_000
     /// aria2's own record of a download that is not complete. It is never opened.
     static let controlSuffix = ".aria2"
 
@@ -61,10 +63,12 @@ struct AriaReader: AppReading {
 
         var links: [String] = []
         var options: [String: String] = [:]
+        /// `index-out`, the one option that matters each time it is there.
+        var renames: [String] = []
         func finish() throws {
             guard !links.isEmpty else { return }
-            try body(entry(links, options, settings))
-            (links, options) = ([], [:])
+            try body(entry(links, options, renames, settings))
+            (links, options, renames) = ([], [:], [])
         }
         var start = data.startIndex
         while start < data.endIndex {
@@ -73,13 +77,12 @@ struct AriaReader: AppReading {
             start = end == data.endIndex ? end : end + 1
             if line.hasPrefix("#") || line.allSatisfy(\.isWhitespace) { continue }
             if line.hasPrefix(" ") || line.hasPrefix("\t") {
-                // An option can be there several times (`header`, `index-out`): only `index-out` matters here.
                 guard !links.isEmpty, let (name, value) = Self.option(line[...]) else { continue }
-                if name == "index-out", let old = options[name] { options[name] = old + "\n" + value } else { options[name] = value }
+                if name != "index-out" { options[name] = value } else if renames.count < Self.fileLimit { renames.append(value) }
             } else {
                 try Task.checkCancellation()
                 try finish()
-                links = line.split(separator: "\t").prefix(100).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                links = line.split(separator: "\t", maxSplits: 100).prefix(100).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             }
         }
         try finish()
@@ -97,13 +100,13 @@ struct AriaReader: AppReading {
         return AppFiles.directory(text)
     }
 
-    private func entry(_ links: [String], _ options: [String: String], _ settings: Settings) -> AppEntry {
+    private func entry(_ links: [String], _ options: [String: String], _ renames: [String], _ settings: Settings) -> AppEntry {
         let directory = options["dir"].map(place) ?? settings.directory
         let first = links[0]
         if first.lowercased().hasPrefix("magnet:") {
             return .torrent(TorrentEntry(source: .magnet(first), directory: directory))
         }
-        if let file = place(first) { return .torrent(torrent(file, directory, options)) }
+        if let file = place(first) { return .torrent(torrent(file, directory, options, renames)) }
 
         let web = links.compactMap { URL(string: $0) }.filter(\.isWebURL).map { $0.separatingUserInfo().url }
         guard !web.isEmpty else {
@@ -122,25 +125,33 @@ struct AriaReader: AppReading {
         return .link(link)
     }
 
-    private func torrent(_ file: String, _ directory: String?, _ options: [String: String]) -> TorrentEntry {
+    private func torrent(_ file: String, _ directory: String?, _ options: [String: String], _ renames: [String]) -> TorrentEntry {
         var entry = TorrentEntry(source: .file(file), directory: directory)
         entry.controlSuffix = Self.controlSuffix
         /// Numbers from 1.
-        for line in (options["index-out"] ?? "").split(separator: "\n") {
-            guard let split = line.firstIndex(of: "="), let number = Int(line[..<split]), (1...100_000).contains(number) else { continue }
+        for line in renames {
+            guard let split = line.firstIndex(of: "="), let number = Int(line[..<split]), (1...Self.fileLimit).contains(number) else { continue }
             if entry.paths.count < number { entry.paths += Array(repeating: "", count: number - entry.paths.count) }
             entry.paths[number - 1] = String(line[line.index(after: split)...])
         }
         if let text = options["select-file"], !text.isEmpty {
-            var wanted: [Bool] = []
+            // Where ranges begin and end, so that many long ones take no longer than short ones.
+            var changes = [Int](repeating: 0, count: Self.fileLimit + 1)
+            var count = 0
             for part in text.split(separator: ",") {
                 let ends = part.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
-                guard let first = ends.first ?? nil, let last = ends.last ?? nil, ends.count <= 2, first >= 1, first <= last, last <= 100_000 else { continue }
-                if wanted.count < last { wanted += Array(repeating: false, count: last - wanted.count) }
-                for number in first...last { wanted[number - 1] = true }
+                guard let first = ends.first ?? nil, let last = ends.last ?? nil, ends.count <= 2, first >= 1, first <= last, last <= Self.fileLimit else { continue }
+                count = max(count, last)
+                changes[first - 1] += 1
+                changes[last] -= 1
+            }
+            var depth = 0
+            let wanted = changes.prefix(count).map { change in
+                depth += change
+                return depth > 0
             }
             // Those beyond the last one that is named are not wanted either.
-            if wanted.contains(true) { (entry.unwanted, entry.isRestUnwanted) = (wanted.map { !$0 }, true) }
+            if !wanted.isEmpty { (entry.unwanted, entry.isRestUnwanted) = (wanted.map { !$0 }, true) }
         }
         return entry
     }
