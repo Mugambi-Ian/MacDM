@@ -64,8 +64,10 @@ actor FakeEngine: Downloading {
         return probeResult
     }
 
-    func checkpointAll() async {}
-    func resetStallTimers() async {}
+    private(set) var checkpoints = 0
+    private(set) var stallResets = 0
+    func checkpointAll() async { checkpoints += 1 }
+    func resetStallTimers() async { stallResets += 1 }
 
     // MARK: Script
 
