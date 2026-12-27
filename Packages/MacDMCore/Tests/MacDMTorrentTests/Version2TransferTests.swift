@@ -392,10 +392,17 @@ private struct NoTCP: StreamConnecting {
         #expect(kept > 0 && kept < fixture.contentLength)
 
         // With the record, nothing verified is fetched again.
-        let quiet = try TestClient(folder: leecher.folder) { _ in } environment: { $0.tracker = FakeTracker.peers { [] } }
+        // The record names the seeder too, so this one cannot call anybody.
+        let quiet = try TestClient(folder: leecher.folder) { $0.torrentUTPEnabled = false } environment: {
+            $0.tracker = FakeTracker.peers { [] }
+            $0.connector = NoTCP()
+        }
         job.speedLimit = nil
         let second = EventLog(quiet.client.start(job, resume: true))
-        await eventually { second.progress.last?.received == kept }
+        guard await eventually({ second.progress.last?.received == kept || second.isOver }), !second.isOver else {
+            Issue.record("Kept \(kept), then \(second.events)")
+            return
+        }
         // Checked again after damage: that piece is missing, the others are not.
         let session = try #require(quiet.client.session(job.id))
         let geometry = try #require(await session.content?.geometry)
