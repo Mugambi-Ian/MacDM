@@ -43,7 +43,8 @@ private final class FakeMulticast: Sendable {
 
 private let hash = Digest20(hex: "0123456789abcdef0123456789abcdef01234567")!
 private let other = Digest20(hex: "ffffffffffffffffffffffffffffffffffffffff")!
-private let loopback = NetworkPolicy.loopback(allowsHost: { LoopbackGuard.allows(host: $0) })
+/// Not `LoopbackGuard`, whose record of refusals is for mistakes: here one is refused on purpose.
+private let loopback = NetworkPolicy.loopback(allowsHost: { ["127.0.0.1", "::1"].contains($0) })
 
 struct LocalDiscoveryTests {
     /// Typed from the text of the standard.

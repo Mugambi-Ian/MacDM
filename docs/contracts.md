@@ -150,6 +150,10 @@ and are noted in `docs/contract-changes.md`.
 | Torrent.swift | protocol | `TorrentDownloading` (implemented by `TorrentClient`) |
 | Torrent.swift | protocol | `TorrentFileStoring` (implemented by `FileTorrentStore`) |
 | Torrent.swift | struct | `TorrentActivity` |
+| TorrentDetails.swift | structs | `TorrentProgress.PieceMap`, `TorrentProgress.WebSeedRow` |
+| TorrentDetails.swift | enum | `TrackerListError` |
+| TorrentDetails.swift | protocols | `WebSeedFetching`, `WebSeedConnection` (implemented by `EngineWebSeeds`) |
+| TorrentDetails.swift | struct, enum | `WebSeedReply`, `WebSeedFailure` |
 | Torrent.swift | enum | `TorrentLink` (which links and files are torrents; `MacDMSearch` has a struct of the same name: qualify it where both are imported) |
 
 ## MacDMStore — WP2; `ToolLocator` built by the integrator
@@ -252,6 +256,7 @@ and are noted in `docs/contract-changes.md`.
 |---|---|---|
 | QueueController.swift | actor | `QueueController` (implements `DraftAccepting`, `JobInserting`). Torrents: `inspectTorrent`, `fetchMetadata`, `forgetPreview`, `setSeeding`, `recheck`, `reannounce`, `torrentSnapshot` |
 | QueueController.swift | class | `LiveSystemConditions` |
+| EngineWebSeeds.swift | struct | `EngineWebSeeds` (implements `WebSeedFetching`; needs a `DownloadEngine` of its own) |
 | TorrentPostProcessor.swift | struct | `TorrentPostProcessor` (implements `PostProcessing` around another one) |
 
 ## MacDMTorrent — WP26, WP27, WP29

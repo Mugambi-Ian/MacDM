@@ -53,6 +53,9 @@ private func reply(_ fixture: TorrentFixture, _ url: URL, _ range: Range<Int64>)
     WebSeedReply(data: fixture.data(offset: range.lowerBound, length: range.count), total: fixture.totalLength, url: url)
 }
 
+/// For refusals on purpose: `LoopbackGuard` keeps a record of them, which is for mistakes.
+private let onlyHere = NetworkPolicy.loopback(allowsHost: { ["127.0.0.1", "::1"].contains($0) })
+
 @Suite(.serialized) struct WebSeedTests {
     private static let mixed: [TorrentFixture.File] = [
         .init(["one & two.bin"], size: 700_001, seed: 1), .init(["Übung 100%", "what?#.bin"], size: 900_003, seed: 2), .init(["empty"], size: 0),
@@ -63,6 +66,7 @@ private func reply(_ fixture: TorrentFixture, _ url: URL, _ range: Range<Int64>)
         try TestClient { _ in } environment: {
             $0.webSeeds = fetcher ?? engineWebSeeds()
             $0.tracker = FakeTracker.peers(ports)
+            $0.network = onlyHere
         }
     }
 
@@ -308,7 +312,7 @@ private func reply(_ fixture: TorrentFixture, _ url: URL, _ range: Range<Int64>)
         let live = NetworkPolicy.live
         for host in ["localhost", "LOCALHOST.", "a.localhost", "127.0.0.1", "127.9.9.9", "::1", "[::1]", "0.0.0.0", "::", ""] { #expect(!live.allowsWebSeed(host), "\(host)") }
         for host in ["mirror.invalid", "192.0.2.7", "2001:db8::1"] { #expect(live.allowsWebSeed(host), "\(host)") }
-        #expect(!NetworkPolicy.loopback { LoopbackGuard.allows(host: $0) }.allowsWebSeed("mirror.invalid"))
+        #expect(!onlyHere.allowsWebSeed("mirror.invalid"))
     }
 
     // MARK: Choice of pieces
