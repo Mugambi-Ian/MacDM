@@ -3,7 +3,7 @@ import Foundation
 /// Stands in for web servers on the internet: answers for every host ending in `.remote.invalid`,
 /// without any network. What to answer is in the query of the address:
 ///
-/// - `to`: a redirect to that address,
+/// - `to`: a redirect to that address, with the user and password of `signin` in it if given,
 /// - `body`: a page with that text,
 /// - `size`: a file of that many zeros, with ranges. Together with `to`, only the first byte is
 ///   served and every other request is redirected.
@@ -28,7 +28,8 @@ public final class RemoteStandIn: URLProtocol {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems ?? []
         let options = Dictionary(items.map { ($0.name, $0.value ?? "") }) { first, _ in first }
         let range = request.value(forHTTPHeaderField: "Range")
-        if let text = options["to"], let target = URL(string: text), options["size"] == nil || range != "bytes=0-0" {
+        let named = options["to"].map { to in options["signin"].map { to.replacing("://", with: "://\($0)@", maxReplacements: 1) } ?? to }
+        if let text = named, let target = URL(string: text), options["size"] == nil || range != "bytes=0-0" {
             guard let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": text]) else { return }
             client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
             return send(response, Data())

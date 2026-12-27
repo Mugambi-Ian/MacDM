@@ -89,7 +89,7 @@ final class Exchange: NSObject, URLSessionDataDelegate, Sendable {
             return state.failure == nil
         }
         guard isAllowed, let url = request.url, url.isWebURL else { return completionHandler(nil) }
-        completionHandler(requests.request(url, range: range, ifRange: nil))
+        completionHandler(requests.redirected(to: url, range: range, ifRange: nil))
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

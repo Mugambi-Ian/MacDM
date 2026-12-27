@@ -310,7 +310,7 @@ package final class FetchConnection: NSObject, URLSessionDataDelegate, @unchecke
             current?.failure = .addressNotAllowed
             return completionHandler(nil)
         }
-        completionHandler(shared.requests.request(url.separatingUserInfo().url, range: fetch.range, ifRange: fetch.ifRange))
+        completionHandler(shared.requests.redirected(to: url, range: fetch.range, ifRange: fetch.ifRange))
     }
 
     package func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

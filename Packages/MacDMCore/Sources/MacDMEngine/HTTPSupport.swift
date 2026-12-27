@@ -276,6 +276,22 @@ final class ProxyLogin: Sendable {
     }
 }
 
+/// Sign-ins that servers put into the addresses they redirect to. Each is used for exactly that address,
+/// which later requests of the same run ask again, and is never written anywhere: a restart gets the
+/// address, and the sign-in with it, from the first server again.
+final class RedirectLogins: Sendable {
+    private let known = OSAllocatedUnfairLock<[URL: String]>(initialState: [:])
+
+    /// Returns the address without the sign-in.
+    func take(_ url: URL) -> URL {
+        let (clean, authorization) = url.separatingUserInfo()
+        if let authorization { known.withLock { $0[clean] = authorization } }
+        return clean
+    }
+
+    func authorization(for url: URL) -> String? { known.withLock { $0[url] } }
+}
+
 /// Builds every request of a job, so that probes, segments, and redirects follow the same rules.
 struct RequestFactory: Sendable {
     /// Sent to this host only.
@@ -294,6 +310,12 @@ struct RequestFactory: Sendable {
     /// The link the job was added for and its mirrors. Only these get the job's own headers and the
     /// whole Referer.
     var origins: [URL] = []
+    var redirectLogins = RedirectLogins()
+
+    /// The request that follows a redirect to `url`. Never ask for `url` itself: it may hold a password.
+    func redirected(to url: URL, range: Range<Int64>?, ifRange: String?) -> URLRequest {
+        request(redirectLogins.take(url), range: range, ifRange: ifRange)
+    }
 
     /// Whether a request for `origin` may go on to `target`. Ask before `target` is contacted.
     func mayFollow(from origin: URL?, to target: URL) -> Bool {
@@ -316,6 +338,8 @@ struct RequestFactory: Sendable {
         if let cookie = jar.header(for: url) { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if let credential = credentials.first(where: { Self.sameOrigin(url, $0.origin) }) {
             request.setValue(credential.authorization, forHTTPHeaderField: "Authorization")
+        } else if let authorization = redirectLogins.authorization(for: url) {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
         }
         if let proxy = proxyLogin?.header(for: url) { request.setValue(proxy, forHTTPHeaderField: "Proxy-Authorization") }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")

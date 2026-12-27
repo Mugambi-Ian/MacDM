@@ -162,7 +162,7 @@ final class Connection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             fetch.outcome = .protocolViolation(FetchFailure.nearerAddress)
             return completionHandler(nil)
         }
-        completionHandler(requests().request(url, range: fetch.plan.range, ifRange: fetch.plan.validators.ifRange))
+        completionHandler(requests().redirected(to: url, range: fetch.plan.range, ifRange: fetch.plan.validators.ifRange))
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

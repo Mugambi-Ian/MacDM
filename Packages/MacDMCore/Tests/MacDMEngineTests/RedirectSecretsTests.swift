@@ -45,4 +45,27 @@ import Testing
             #expect(sent.allSatisfy { $0.headers["x-api-key"] == "k" && $0.headers["referer"] == "https://site.test/account/page?token=1" })
         }
     }
+
+    @Test func aSignInInARedirectIsUsedButNotKept() async throws {
+        let server = try await TestServer()
+        let harness = try harness()
+        let near = server.url("a.bin", size: 3 * MiB, ["auth": "basic:u:hush"])
+        let request = harness.request(RemoteStandIn.url("a.bin", ["to": near.absoluteString, "signin": "u:hush"]))
+        let outcome = await harness.run(request)
+        let finished = try #require(outcome.finished)
+        #expect(finished.finalURL?.absoluteString == near.absoluteString)
+        let saved = try #require(try harness.store.load(request.jobID))
+        #expect(!String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).contains("hush@"))
+        #expect(!"\(outcome.events)".contains("hush@"))
+    }
+
+    @Test func norDoesItGoToTheNextHost() async throws {
+        let server = try await TestServer()
+        let harness = try harness()
+        let last = server.url("a.bin", size: 100_000)
+        let middle = RemoteStandIn.url("b", host: "b.remote.invalid", ["to": last.absoluteString]).absoluteString
+        let first = RemoteStandIn.url("a", ["to": middle, "signin": "u:hush"])
+        #expect(await harness.run(harness.request(first)).finished != nil)
+        #expect(try server.requests().allSatisfy { $0.headers["authorization"] == nil })
+    }
 }
