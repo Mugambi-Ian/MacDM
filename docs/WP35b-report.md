@@ -80,6 +80,11 @@ Second pass, with `build/integration` merged:
 - `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,137 package tests in 89 suites and 316 app unit tests. Two runs before it failed. The first found an old expectation about the Trash, tests of this package that acted before the client had opened a seed, and a real fault in the order of Force Start and other options; all are fixed. The second found that the queue's new check for missing files came too early (T62), also fixed. The other failures (T58, `addingManyLinksToALongListIsQuick`, `aFileChangedWithoutAnySignIsNoticedOnResume`, `quitThenRelaunchResumesWithNothingLost`) came at load averages of up to 200, and did not come back.
 - `scripts/build.sh --release`: passed.
 
+Pictures, with `build/integration` merged:
+
+- `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,137 package tests in 89 suites and 316 app unit tests; the 11 tests of `ViewPictures` were skipped, as they should be.
+- `ViewPictures` with a folder: passed, 208 pictures.
+
 ## Not verified
 
 - **Nobody has seen these views in the running app.** They were looked at as pictures drawn off screen.
