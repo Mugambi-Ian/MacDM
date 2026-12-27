@@ -23,7 +23,9 @@ enum JobsFile {
         var schemaVersion: Int?
     }
 
-    static func decode(_ data: Data, migrations: [Int: Migration]) throws -> Contents {
+    /// `workers`: how many cores to use. With one, all of it happens on the calling thread.
+    static func decode(_ data: Data, migrations: [Int: Migration],
+                       workers: Int = ProcessInfo.processInfo.activeProcessorCount) throws -> Contents {
         let data = Data(data)  // indices from 0
         let layout = Layout.scan(data)
         // Without the elements the envelope is small and shows the version even when a job from a
@@ -50,13 +52,13 @@ enum JobsFile {
             let jobs = try MacDMJSON.decoder().decode(JobsDocument.self, from: data).jobs
             return Contents(schemaVersion: version, jobs: jobs, encoded: [])
         }
-        return Contents(schemaVersion: version, jobs: try decodeElements(layout.elements, of: data),
+        return Contents(schemaVersion: version, jobs: try decodeElements(layout.elements, of: data, workers: workers),
                         encoded: layout.elements.map { Data(data[$0]) })
     }
 
-    private static func decodeElements(_ elements: [Range<Int>], of data: Data) throws -> [Job] {
+    private static func decodeElements(_ elements: [Range<Int>], of data: Data, workers: Int) throws -> [Job] {
         guard !elements.isEmpty else { return [] }
-        let chunks = max(1, min(ProcessInfo.processInfo.activeProcessorCount * 2, elements.count / 64))
+        let chunks = workers == 1 ? 1 : max(1, min(workers * 2, elements.count / 64))
         let size = (elements.count + chunks - 1) / chunks
         let results = Mutex([Result<[Job], any Error>?](repeating: nil, count: chunks))
         DispatchQueue.concurrentPerform(iterations: chunks) { chunk in

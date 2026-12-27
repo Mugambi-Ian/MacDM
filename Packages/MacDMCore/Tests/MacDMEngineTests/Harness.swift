@@ -27,10 +27,10 @@ final class CheckingResumeStore: ResumeStoring {
     func load(_ id: Job.ID) throws -> ResumeState? { try inner.load(id) }
     func delete(_ id: Job.ID) { inner.delete(id) }
     func save(_ state: ResumeState) throws {
-        count.withLock { $0 += 1 }
         do { try Segment.validate(state.segments, total: state.total) } catch { failures.withLock { $0.append("\(error)") } }
         if let content, let problem = PartCheck.problem(state, content) { failures.withLock { $0.append(problem) } }
         try inner.save(state)
+        count.withLock { $0 += 1 }
     }
 }
 
@@ -147,6 +147,24 @@ final class Harness: Sendable {
         #expect(store.problems == [], sourceLocation: sourceLocation)
         // The guard's own test in MacDMModelsTests trips it on purpose, in the same process.
         #expect(guardLog.violations == [], sourceLocation: sourceLocation)
+    }
+}
+
+/// A clock on which every sleep is over at once and time moves only by sleeping.
+final class SkippingClock: Clock, Sendable {
+    struct Instant: InstantProtocol {
+        var offset: Duration
+        func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Duration { other.offset - offset }
+        static func < (a: Instant, b: Instant) -> Bool { a.offset < b.offset }
+    }
+
+    private let time = Mutex(Instant(offset: .zero))
+    var now: Instant { time.withLock { $0 } }
+    var minimumResolution: Duration { .zero }
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
+        time.withLock { $0 = max($0, deadline) }
     }
 }
 

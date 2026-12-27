@@ -46,8 +46,9 @@ public actor DownloadEngine: Downloading {
 
     /// Also works for a job that is not running: then only its files are deleted, if asked.
     public func cancel(_ id: Job.ID, deletePartFile: Bool) async {
-        if let runner = runners[id] { return await runner.stop(.cancelled(deletePartFile: deletePartFile)) }
-        guard deletePartFile else { return }
+        if let runner = runners[id] { await runner.stop(.cancelled(deletePartFile: deletePartFile)) }
+        // A runner that was already pausing or finishing has kept its files.
+        guard deletePartFile, runners[id] == nil else { return }
         if let saved = try? environment.resumeStore.load(id) { PartFile.delete(saved.partPath) }
         environment.resumeStore.delete(id)
     }

@@ -123,8 +123,17 @@ public final class RangeServer: Sendable {
 extension Process {
     /// Use instead of `waitUntilExit()` in tests. Gives up after a minute; the caller's checks then fail
     /// instead of hanging.
+    /// Blocks its thread, and there are only as many as the Mac has cores: for slow tools use `exited`.
     public func waitByPolling(milliseconds: Int = 60_000) {
         for _ in 0..<(milliseconds / 5) where isRunning { usleep(5000) }
+    }
+
+    /// Waits without holding a thread. False when the process still runs after five minutes, which only
+    /// a very busy Mac needs; its `terminationStatus` must not be asked for then.
+    public func exited() async throws -> Bool {
+        let limit = ContinuousClock.now + .seconds(300)
+        while isRunning, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(20)) }
+        return !isRunning
     }
 }
 

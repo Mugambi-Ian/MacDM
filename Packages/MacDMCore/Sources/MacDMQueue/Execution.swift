@@ -495,6 +495,41 @@ extension QueueController {
         setStatus(id, .completed)
     }
 
+    /// The app died after the file got its final name but before the list was saved. The sidecar is
+    /// deleted right after the rename, so without this the whole file would be downloaded again.
+    func finishInterruptedDownload(_ job: inout Job, knownFiles: Set<String>) {
+        guard job.kind == .http, job.status == .queued, let size = job.totalBytes, let started = job.startedAt else { return }
+        do { guard try resumeStore.load(job.id) == nil else { return } } catch { return }
+        let destination = URL(filePath: job.destinationDirectory, directoryHint: .isDirectory)
+        let folders = [destination] + Category.allCases.map { destination.appending(path: $0.folderName, directoryHint: .isDirectory) }
+        for folder in folders {
+            func path(_ name: String) -> String {
+                folder.appending(path: name, directoryHint: .notDirectory).path(percentEncoded: false)
+            }
+            func isDownload(_ path: String) -> Bool {
+                var info = stat()
+                // The rename and the metadata set the change time, whatever date the file itself carries.
+                return !knownFiles.contains(path) && lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+                    && info.st_size == size && Double(info.st_ctimespec.tv_sec) >= started.timeIntervalSince1970.rounded(.down)
+            }
+            // The numbers are given out in order, so the first free name ends the search.
+            let name = FileName.deduplicated(FileName.sanitise(job.name)) { candidate in
+                var info = stat()
+                let path = path(candidate)
+                return lstat(path, &info) == 0 && !isDownload(path)
+            }
+            guard isDownload(path(name)) else { continue }
+            job.status = .completed
+            job.name = name
+            job.finalPath = path(name)
+            job.receivedBytes = size
+            job.completedAt = Date.now.roundedToMilliseconds
+            job.lastError = nil
+            job.warnings.append("MacDM stopped before the steps after the download were done, such as extracting.")
+            return
+        }
+    }
+
     // MARK: Failure
 
     func fail(_ id: Job.ID, _ error: JobError) {

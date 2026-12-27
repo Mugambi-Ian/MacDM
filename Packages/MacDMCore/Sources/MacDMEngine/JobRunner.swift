@@ -18,6 +18,8 @@ final class JobRunner: @unchecked Sendable {
     }
 
     static let sampleInterval: Duration = .milliseconds(250)
+    /// So long between two samples means that the process did not run.
+    static let suspensionInterval: Duration = .seconds(10)
     static let checkpointInterval: Duration = .seconds(2)
     static let restInterval: Duration = .seconds(60)
     static let offlineLimit: Duration = .seconds(30)
@@ -238,14 +240,13 @@ final class JobRunner: @unchecked Sendable {
             let known = saved.validators(for: sources[probe.sourceIndex].url, isPrimary: probe.sourceIndex == 0)
             let comparison = known.compare(probe.validators)
             guard comparison != .different else { throw EngineError.resourceChanged }
-            if saved.source(sources[probe.sourceIndex].url) != nil || saved.state.sources.isEmpty {
-                // Requests must carry the validator the saved bytes came with. The one just received
-                // would always match, even if the file has changed.
-                if known.ifRange != nil { validators = known }
-            } else if comparison == .unknown {
-                // A new link that offers nothing to compare: look at the bytes themselves.
-                guard try await matchesSavedBytes(probe.finalURL, saved, requests: requests) else { throw EngineError.resourceChanged }
+            // Nothing to compare: look at the bytes themselves.
+            if comparison == .unknown, try await !matchesSavedBytes(probe.finalURL, saved, requests: requests) {
+                throw EngineError.resourceChanged
             }
+            // Requests must carry the validator the saved bytes came with. The one just received would
+            // always match, even if the file has changed.
+            if saved.source(sources[probe.sourceIndex].url) != nil || saved.state.sources.isEmpty, known.ifRange != nil { validators = known }
         }
 
         let remaining = (probe.total ?? 0) - (saved?.state.receivedBytes ?? 0)
@@ -479,6 +480,12 @@ final class JobRunner: @unchecked Sendable {
         let (progress, isCheckpointDue) = state.withLock { state -> (JobProgress, Bool) in
             let interval = now - state.lastSample
             state.lastSample = now
+            if interval >= Self.suspensionInterval {
+                // The Mac was asleep, which says nothing about the server. This can run before the
+                // queue hears that the Mac woke, and it may never hear of a brief wake.
+                state.lastActivity = min(now, state.lastActivity + interval)
+                state.offlineSince = state.offlineSince.map { min(now, $0 + interval) }
+            }
             let bytes = state.written - state.sampledWritten
             state.sampledWritten = state.written
             state.meter.add(bytes: bytes, over: interval)

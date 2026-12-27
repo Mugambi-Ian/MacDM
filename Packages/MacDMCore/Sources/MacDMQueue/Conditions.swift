@@ -271,8 +271,11 @@ extension QueueController {
     private var needsHoldPoll: Bool {
         engineHolds.contains { id, reason in
             if reason == .network { return network.satisfied }
-            if case .full = diskHolds[id] { return true }
-            return false
+            return switch diskHolds[id] {
+            // The disk may be back before the engine has reported it gone.
+            case .full, .volumeUnavailable: true
+            case .error, nil: false
+            }
         }
     }
 
@@ -295,6 +298,8 @@ extension QueueController {
             if reason == .network {
                 // The engine gave up although the path looks fine.
                 if network.satisfied, rawNetwork.satisfied { releaseHold(id) }
+            } else if diskHolds[id] == .volumeUnavailable {
+                if system.volumeAvailable(job.destinationDirectory) { releaseHold(id) }
             } else if case .full(let needed, let freeAtPause) = diskHolds[id],
                       hasRoom(for: job, needed: needed, freeAtPause: freeAtPause) {
                 releaseHold(id)
