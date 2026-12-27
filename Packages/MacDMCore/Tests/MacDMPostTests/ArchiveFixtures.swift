@@ -66,6 +66,7 @@ struct ArchiveWorld {
     var tools = FixedTools.withSevenZip
     var prompt = PasswordPrompt()
     var clock: any Clock<Duration> = ContinuousClock()
+    var now: @Sendable () -> Date = { .now }
     var space: Int64?
 
     init() throws {
@@ -82,9 +83,10 @@ struct ArchiveWorld {
 
     func processor() -> PostProcessor {
         let settings = settings, jobs = jobs, trash = trash, space = space
-        let environment = PostEnvironment(
+        var environment = PostEnvironment(
             paths: temporary.paths, settings: { settings }, resumeStore: MemoryResumeStore(), secrets: secrets,
             allJobs: { jobs.all }, system: FakeSystem(), prompt: prompt, tools: tools, clock: clock)
+        environment.now = now
         return PostProcessor(
             environment: environment, stages: [ExtractStage()],
             availableSpace: { space ?? ArchiveExtraction.volumeSpace($0) }

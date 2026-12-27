@@ -153,7 +153,10 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         try parts[0].write(to: world.downloads.appending(path: "n.part1.rar"))
         var job = jobs[0]
         job.status = .processing
-        job.createdAt = .now
+        // The date stands still, so a slow machine cannot use up the ten seconds before the check.
+        let added = Date.now
+        world.now = { added }
+        job.createdAt = added
         world.jobs.put(job)
 
         let processor = world.processor()

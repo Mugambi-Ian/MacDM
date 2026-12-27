@@ -76,11 +76,11 @@ struct ExtractStage: PipelineStage {
                 $0.id != context.job.id && $0.archiveSetID == setID
             }
             let newest = (others.map(\.createdAt) + [context.job.createdAt]).max() ?? context.job.createdAt
-            let age = Date.now.timeIntervalSince(newest)
+            let age = context.environment.now().timeIntervalSince(newest)
             if age >= 0, age < Self.debounce {
                 try await context.environment.clock.sleep(for: .seconds(Self.debounce - age))
                 // A test's clock moves without the wall clock, so one wait is enough.
-                if Date.now.timeIntervalSince(newest) < Self.debounce { return await done(context, setID: setID) }
+                if context.environment.now().timeIntervalSince(newest) < Self.debounce { return await done(context, setID: setID) }
                 continue
             }
             return await done(context, setID: setID)
