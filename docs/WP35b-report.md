@@ -44,7 +44,7 @@ A stored blocklist that cannot be read **leaves the filter off** (`BlocklistKeep
 
 For a moment after a seed begins, its row says "Seeding" while the client is still opening it. In that moment Check Files is dropped without a word, Rename is refused, and switching super-seeding on is lost: the client's first report still has the old options, and `takeTorrentState` lets it turn super-seeding off, while the session keeps it on.
 
-Check Files on a seeding torrent whose folder is gone ends as "damaged", not "files missing". The queue now corrects that when nothing is left at the torrent's place. When only some of its files are gone they count as damaged and are downloaded again.
+Check Files on a seeding torrent whose folder is gone ends as "damaged", not "files missing". The queue now corrects that when the repair is refused and nothing is left at the torrent's place. When only some of its files are gone they count as damaged and are downloaded again.
 
 "Locate" right after Check Files found files missing can be refused with "This is not possible right now." for a moment, until the check has let go of the torrent.
 
@@ -61,6 +61,11 @@ First pass:
 
 - `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,007 package tests in 74 suites, then the app unit tests. The run before it failed in `FetchSessionTests.limitsAreHonoured` (two wall-clock limits, load average above 50) and stopped before the app tests; the test passed by itself and in the second run.
 - `scripts/build.sh --release`: passed, before the last interface commit and the merge.
+
+Second pass, with `build/integration` merged:
+
+- `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`: passed, with 1,137 package tests in 89 suites and 316 app unit tests. Two runs before it failed. The first found an old expectation about the Trash, tests of this package that acted before the client had opened a seed, and a real fault in the order of Force Start and other options; all are fixed. The second found that the queue's new check for missing files came too early (T62), also fixed. The other failures (T58, `addingManyLinksToALongListIsQuick`, `aFileChangedWithoutAnySignIsNoticedOnResume`, `quitThenRelaunchResumesWithNothingLost`) came at load averages of up to 200, and did not come back.
+- `scripts/build.sh --release`: passed.
 
 ## Not verified
 
