@@ -29,6 +29,7 @@ final class FakeTorrents: TorrentDownloading {
         var isShutDown = false
         var options: [(Job.ID, TorrentOptions)] = []
         var cancelledChecks: [Job.ID] = []
+        var created: CreatedTorrent?
         /// What a call that works on files does. nil: it is not possible.
         var fileWork: (@Sendable (String, Job, @Sendable (Double) -> Void) async throws -> TorrentState)?
     }
@@ -92,6 +93,10 @@ final class FakeTorrents: TorrentDownloading {
     func renameFile(_ job: Job, _ file: Int, to name: String) async throws -> TorrentState { try await work("rename \(file) \(name)", job) }
     func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { try await work("locate \(path)", job) }
     func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { try await work("reopen \(files.map(\.wanted))", job) }
+    func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent {
+        guard let created = state.withLock({ $0.created }) else { throw TorrentCreationError.empty }
+        return created
+    }
     func filesOnDisk(_ job: Job) async -> [URL] { [URL(filePath: job.finalPath ?? "/nowhere/part", directoryHint: .notDirectory)] }
 
     // MARK: Script

@@ -464,6 +464,11 @@ public protocol TorrentDownloading: Sendable {
     /// What belongs to the torrent on disk: its folder, or single files when there is more in it.
     func filesOnDisk(_ job: Job) async -> [URL]
 
+    /// Makes a torrent of files on this Mac (spec/13 section 20.13). Throws a `TorrentCreationError`, or
+    /// `CancellationError`.
+    func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent
+    func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary
+
     func settingsDidChange() async
     func shutDown() async
     /// Bytes per second; nil means none. Like `Downloading.setLimits`.
@@ -483,6 +488,8 @@ extension TorrentDownloading {
     public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func filesOnDisk(_ job: Job) async -> [URL] { [] }
+    public func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent { throw TorrentFilesError.notAvailable }
+    public func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary { throw TorrentFilesError.notAvailable }
     public func checkpoint() async {}
     public func cancelRecheck(_ id: Job.ID) async {}
     public func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]] { throw .notActive }

@@ -165,3 +165,34 @@ private func completed(_ number: Int = 1) -> Job {
     #expect(h.trash.items.withLock { $0 } == [Rig.folder + "/t", "/nowhere/part"])
     #expect(await h.queue.allJobs().isEmpty && h.torrents.active.isEmpty)
 }
+
+@Test func T64_aCreatedTorrentIsWrittenAndSeeded() async throws {
+    let folder = try TemporaryDirectory()
+    let h = try await Rig { $0.torrentSeedPolicy = .stopWhenComplete }
+    let data = Data("made".utf8)
+    var state = torrent(5)
+    state.files[0].path = [".hidden"]
+    h.torrents.state.withLock {
+        $0.created = CreatedTorrent(name: "t5", data: data, state: state, magnet: "magnet:?xt=urn:btih:\(hash(5))")
+        $0.previews["made"] = TorrentPreview(name: "t5", sourceURL: URL(filePath: "/nowhere/5.torrent"), totalBytes: 100, state: torrent(5))
+    }
+    let output = folder.url.appending(path: "t5.torrent")
+    let recipe = TorrentRecipe(source: URL(filePath: "/nowhere/files/t5", directoryHint: .isDirectory))
+    let quiet = try await h.queue.createTorrent(recipe, output: output, startSeeding: false)
+    #expect(quiet.job == nil && (try? Data(contentsOf: output)) == data)
+    #expect(await h.queue.allJobs().isEmpty)
+    let made = try await h.queue.createTorrent(recipe, output: output)
+    let id = try #require(made.job)
+    await h.expectTorrents([id])
+    let job = try #require(await h.job(id))
+    #expect(job.finalPath == "/nowhere/files/t5" && job.status == .completed && job.torrent?.seedPolicy == .forever)
+    #expect(job.torrent?.options.skipsCheck == true && job.torrent?.files[0].path == [".hidden"])
+    // The check is skipped once.
+    h.torrents.send(.metadata(try #require(job.torrent)), to: id)
+    await eventually { await h.job(id)?.torrent?.options.skipsCheck == false }
+    // Again: the same job.
+    #expect(try await h.queue.createTorrent(recipe, output: output).job == id)
+    await #expect(throws: TorrentCreationError.cannotWrite) {
+        try await h.queue.createTorrent(recipe, output: folder.url.appending(path: "none/t5.torrent"))
+    }
+}

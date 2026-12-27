@@ -279,4 +279,12 @@ extension TorrentClient {
             return isOnlyOurs ? [root] : found
         }
     }
+
+    // MARK: Making torrents
+
+    public func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent {
+        try await TorrentCreator.create(recipe, progress: progress)
+    }
+
+    public func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary { try await TorrentCreator.summary(recipe) }
 }

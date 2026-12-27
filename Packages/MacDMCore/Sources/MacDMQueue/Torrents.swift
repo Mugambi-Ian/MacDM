@@ -351,6 +351,8 @@ extension QueueController {
             // The client only ever turns super-seeding off.
             state.options = old.options
             if !new.options.superSeeding { state.options.superSeeding = false }
+            // Good for the first start only. After that there is a record.
+            if new.metadataComplete { state.options.skipsCheck = false }
             state.magnet = old.magnet ?? new.magnet
             if !new.isPrivate { state.trackers = Self.union(old.trackers, new.trackers) }
             // Said while the client was still at it.
