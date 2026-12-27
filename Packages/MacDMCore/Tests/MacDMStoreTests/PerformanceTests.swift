@@ -6,8 +6,10 @@ import Testing
 @testable import MacDMStore
 
 @Suite struct PerformanceTests {
-    /// The best of up to twenty runs, since other tests and builds share the machine: it stops as soon
-    /// as both limits are met. The cold encode of all the jobs is printed, not gated.
+    /// The limits, 150 ms to load and 50 ms to save after one change, describe an idle Mac. Here
+    /// loading is counted in the time Foundation takes to read the same file as plain JSON, and saving
+    /// in the time of the first full save, so that other tests and builds slow down both sides alike.
+    /// The best of five of each.
     @Test func s10_fiveThousandJobsLoadAndSaveQuickly() async throws {
         let temp = try TemporaryDirectory()
         let paths = temp.paths
@@ -18,11 +20,12 @@ import Testing
         for job in jobs { await writer.upsert(job) }
         let cold = try await clock.measure { try await writer.flush() }
 
+        var unit = Duration.seconds(60)
         var load = Duration.seconds(60)
         var save = Duration.seconds(60)
-        for attempt in 1...20 {
-            if load < .milliseconds(150), save < .milliseconds(50) { break }
-            if attempt > 1 { try await Task.sleep(for: .milliseconds(250)) }
+        for attempt in 1...5 {
+            let data = try Data(contentsOf: paths.jobsFile)
+            unit = min(unit, try clock.measure { _ = try JSONSerialization.jsonObject(with: data) })
             let store = FileJobStore(paths: paths)
             var count = 0
             load = min(load, try await clock.measure { count = try await store.loadAll().count })
@@ -36,17 +39,9 @@ import Testing
             })
         }
         let size = try Data(contentsOf: paths.jobsFile).count
-        print("S10: \(size) bytes, cold full encode and write \(cold), load \(load), save after one change \(save)")
-        // The limits describe an otherwise idle Mac. With several builds running at once the figures
-        // say nothing about the store, so they are reported and not judged.
-        var averages = [Double](repeating: 0, count: 3)
-        getloadavg(&averages, 3)
-        let busy = averages[0] > Double(ProcessInfo.processInfo.activeProcessorCount) * 2
-        if busy, load >= .milliseconds(150) || save >= .milliseconds(50) {
-            print("S10: not judged, load average \(averages[0]) on \(ProcessInfo.processInfo.activeProcessorCount) cores")
-            return
-        }
-        #expect(load < .milliseconds(150))
-        #expect(save < .milliseconds(50))
+        print("S10: \(size) bytes, cold full encode and write \(cold), load \(load), save after one change \(save), plain JSON \(unit)")
+        #expect(load / unit < 5, "\(load / unit)")
+        // Encoding every job again would make this close to 1.
+        #expect(save / cold < 0.34, "\(save / cold)")
     }
 }
