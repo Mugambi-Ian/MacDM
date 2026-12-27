@@ -16,7 +16,7 @@ struct FinaliseStage: PipelineStage {
             throw JobError(code: "partFileMissing", message: "The downloaded data is missing.")
         }
         let name = FileName.sanitise(context.job.name)
-        try prepareDirectory(&context, device: partInfo.st_dev)
+        try prepareDirectory(&context)
         let target = context.targetDirectory.appending(path: name, directoryHint: .notDirectory)
 
         var action = Action.number
@@ -27,12 +27,17 @@ struct FinaliseStage: PipelineStage {
                 action = .number
             }
         }
-        // The last chance to stop: what follows changes the owner's files and does not suspend.
+        // The download folder was changed after the part file was made. The bytes are brought over
+        // before anything of the owner's is touched.
+        var ready = part
+        if action != .skip, let copy = try await copyIfElsewhere(part, partInfo, context: context) { ready = copy }
+        defer { if ready != part { unlink(ready.path(percentEncoded: false)) } }
+        // The last chance to stop: what follows changes the owner's files.
         try Task.checkCancellation()
 
         switch action {
         case .skip where Self.info(target) != nil:
-            try discard(part, context: context)
+            try await discard(part, context: context)
             context.isFinalised = true
             context.warn("A file named “\(name)” already exists in “\(context.targetDirectory.lastPathComponent)”. "
                 + "It was kept and the new download was moved to the Trash.")
@@ -40,23 +45,30 @@ struct FinaliseStage: PipelineStage {
         default:
             let download = downloadRecord(&context)
             // Set before the rename, so that the file never appears without its quarantine mark.
-            for problem in FileMetadata.apply(to: part, source: download.url, referrer: context.job.request.referer,
+            for problem in FileMetadata.apply(to: ready, source: download.url, referrer: context.job.request.referer,
                                               modified: download.lastModified) {
                 context.warn(problem)
             }
-            if action == .overwrite, Self.info(target) != nil { try discard(target, context: context) }
-            let file = try move(part, to: name, in: context.targetDirectory)
+            if action == .overwrite, Self.info(target) != nil { try await discard(target, context: context) }
+            let file = try move(ready, to: name, in: context.targetDirectory)
             context.isFinalised = true
+            if ready != part { unlink(part.path(percentEncoded: false)) }
             context.job.name = file.lastPathComponent
             await context.environment.system.downloadFinished(file)
             complete(&context, at: file)
         }
     }
 
-    /// Creates the category folder. One on another volume cannot be renamed into, so the file then
-    /// stays in the destination folder.
-    private func prepareDirectory(_ context: inout PostContext, device: dev_t) throws {
+    /// Creates the category folder, and the destination folder if it went missing meanwhile. A category
+    /// folder that is really on another volume (a mount point, a link) is not used.
+    private func prepareDirectory(_ context: inout PostContext) throws {
         let destination = URL(filePath: context.job.destinationDirectory, directoryHint: .isDirectory)
+        do {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        } catch {
+            throw JobError(code: "destinationMissing", message: "The destination folder is not available. Choose another folder.",
+                           detail: PostPipeline.describe(error))
+        }
         guard context.targetDirectory != destination else { return }
         do {
             try FileManager.default.createDirectory(at: context.targetDirectory, withIntermediateDirectories: true)
@@ -64,10 +76,41 @@ struct FinaliseStage: PipelineStage {
             throw JobError(code: "sortFailed", message: "The category folder could not be created.",
                            detail: PostPipeline.describe(error))
         }
-        var folder = stat()
-        if stat(context.targetDirectory.path(percentEncoded: false), &folder) != 0 || folder.st_dev != device {
+        guard let folder = Self.device(context.targetDirectory), folder == Self.device(destination) else {
             context.warn("“\(context.targetDirectory.lastPathComponent)” is on another volume, so the file was not sorted.")
             context.targetDirectory = destination
+            return
+        }
+    }
+
+    private static func device(_ folder: URL) -> dev_t? {
+        var info = stat()
+        return stat(folder.path(percentEncoded: false), &info) == 0 ? info.st_dev : nil
+    }
+
+    /// A copy of the part file in the target folder, when the part file is on another volume. The
+    /// original and its sidecar stay until the copy has its final name.
+    private func copyIfElsewhere(_ part: URL, _ info: stat, context: PostContext) async throws -> URL? {
+        guard let device = Self.device(context.targetDirectory), device != info.st_dev else { return nil }
+        // The same name on every attempt, so that a copy cut short by a crash is replaced, not left.
+        let copy = context.targetDirectory
+            .appending(path: ".\(context.job.id.uuidString)\(FileName.partSuffix)", directoryHint: .notDirectory)
+        unlink(copy.path(percentEncoded: false))
+        do throws(VolumeCopy.Failure) {
+            try await VolumeCopy.run(from: part, to: copy) { context.emit(.fraction($0)) }
+            return copy
+        } catch {
+            switch error {
+            case .cancelled:
+                throw CancellationError()
+            case .system(ENOSPC), .system(EDQUOT):
+                let values = try? context.targetDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+                throw EngineError.insufficientDiskSpace(
+                    needed: Int64(info.st_size), available: Int64(values?.volumeAvailableCapacity ?? 0)).jobError()
+            case .system(let code):
+                throw JobError(code: "copyFailed", message: "The downloaded file could not be copied to the other disk.",
+                               detail: "errno \(code)")
+            }
         }
     }
 
@@ -87,9 +130,9 @@ struct FinaliseStage: PipelineStage {
         }
     }
 
-    private func discard(_ file: URL, context: PostContext) throws {
+    private func discard(_ file: URL, context: PostContext) async throws {
         do {
-            try context.trash(file)
+            try await context.trash(file)
         } catch {
             throw JobError(code: "trashFailed", message: "“\(file.lastPathComponent)” could not be moved to the Trash.",
                            detail: PostPipeline.describe(error))

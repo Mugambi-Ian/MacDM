@@ -3,8 +3,8 @@ import MacDMModels
 
 /// Verifies, finalises, sorts, extracts, and runs actions (spec/09).
 public actor PostProcessor: PostProcessing {
-    /// Moves one item to the Trash. A seam of this module only: tests must never use the real Trash.
-    typealias Trash = @Sendable (URL) throws -> Void
+    /// Moves one item to the Trash. The app's `SystemActions` unless a test says otherwise.
+    typealias Trash = @Sendable (URL) async throws -> Void
 
     private let environment: PostEnvironment
     private let trash: Trash
@@ -12,7 +12,7 @@ public actor PostProcessor: PostProcessing {
     private let running = RunningPipelines()
 
     public init(environment: PostEnvironment) {
-        self.init(environment: environment) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+        self.init(environment: environment) { try await environment.system.moveToTrash($0) }
     }
 
     init(environment: PostEnvironment, stages: [any PipelineStage] = PostPipeline.stages, trash: @escaping Trash) {

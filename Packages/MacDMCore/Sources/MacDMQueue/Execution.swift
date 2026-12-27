@@ -121,6 +121,17 @@ extension QueueController {
         if jobs[id] == nil { try? secretStore.removeAll(forJob: id) }
     }
 
+    /// A part file without progress would be left behind when the job starts in another folder.
+    func forgetEmptyPart(of id: Job.ID) {
+        let previous = teardowns[id]
+        teardowns[id] = Task {
+            await previous?.value
+            guard let state = try? self.resumeStore.load(id), state.receivedBytes == 0 else { return }
+            Self.deletePartFile(atPath: state.partPath)
+            self.resumeStore.delete(id)
+        }
+    }
+
     /// The path comes from a file on disk, so only an absolute `.macdmpart` path is accepted, and
     /// `unlink` cannot take a directory with it.
     private static func deletePartFile(atPath path: String) {
@@ -165,6 +176,7 @@ extension QueueController {
             fail(run.id, EngineError.resumeDataInvalid("The saved progress could not be read.").jobError())
             return nil
         }
+        if state == nil { createDestination(of: job) }
         var request = JobRequest(job: job)
         request.connectionPolicy = connectionPolicy(for: job)
         request.speedLimit = jobLimit(job)
@@ -179,6 +191,15 @@ extension QueueController {
             applyEngineSettings()
         }
         return events
+    }
+
+    /// The default download folder and the folders of imported downloads are made when they are first
+    /// needed (spec/03 section 2). A folder the owner chose and then deleted is not: the engine reports it.
+    private func createDestination(of job: Job) {
+        var isWanted = job.destinationDirectory == settings.downloadDirectory
+        if case .hyperDM = job.origin { isWanted = true }
+        guard isWanted, system.volumeAvailable(job.destinationDirectory) else { return }
+        try? FileManager.default.createDirectory(atPath: job.destinationDirectory, withIntermediateDirectories: true)
     }
 
     private func handle(_ event: JobEvent, from run: Run) {
@@ -234,6 +255,11 @@ extension QueueController {
         case .failed(let error, let state):
             finish(run)
             if let state { change(id) { $0.receivedBytes = state.receivedBytes } }
+            if let reason = Self.diskFull(error), jobs[id]?.status == .running {
+                // Too little room to begin with is the same to the owner as running out on the way.
+                wait(id, because: reason)
+                return
+            }
             fail(id, error.jobError())
             if error.isTransient { scheduleRetry(id) }
         }
@@ -252,13 +278,26 @@ extension QueueController {
             return
         }
         if let reason = run.pauseReason {
-            hold(id, because: reason)
-            setStatus(id, .waiting)
-            setActivity(id, JobActivity(waitReason: engineHolds[id]))
+            wait(id, because: reason)
         } else {
             setStatus(id, .paused)
+            reschedule()
         }
+    }
+
+    private func wait(_ id: Job.ID, because reason: PauseReason) {
+        hold(id, because: reason)
+        setStatus(id, .waiting)
+        setActivity(id, JobActivity(waitReason: engineHolds[id]))
         reschedule()
+    }
+
+    private static func diskFull(_ error: EngineError) -> PauseReason? {
+        switch error {
+        case .insufficientDiskSpace(let needed, let available): .diskFull(needed: needed, available: available)
+        case .diskError(let code) where code == ENOSPC || code == EDQUOT: .diskError(errno: code)
+        default: nil
+        }
     }
 
     /// The run is over; a later attempt waits until its task has ended.
@@ -313,8 +352,9 @@ extension QueueController {
             if isCurrent { finish(run) }
             complete(id, result)
             reschedule()
-        case .failed(let error) where isCurrent:
+        case .failed(let error, let actual) where isCurrent:
             finish(run)
+            if let actual { change(id) { $0.verification = .failed(actual: actual) } }
             fail(id, error)
             reschedule()
         default:
@@ -347,7 +387,8 @@ extension QueueController {
         reschedule()
     }
 
-    /// One automatic retry, 5 minutes later, for a transient failure.
+    /// One automatic retry, 5 minutes later, for a transient failure. The count is kept in memory only:
+    /// after a relaunch the job is simply `failed`, and the owner's Retry allows one more.
     private func scheduleRetry(_ id: Job.ID) {
         guard jobs[id]?.status == .failed, !automaticallyRetried.contains(id) else { return }
         automaticallyRetried.insert(id)

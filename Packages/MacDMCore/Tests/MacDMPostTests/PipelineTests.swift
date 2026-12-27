@@ -1,5 +1,6 @@
 import Foundation
 import MacDMModels
+import MacDMTestSupport
 import Testing
 @testable import MacDMPost
 
@@ -7,6 +8,14 @@ private struct FailingStage: PipelineStage {
     let stage = PostStage.extracting
     func isNeeded(_ context: PostContext) -> Bool { true }
     func run(_ context: inout PostContext) async throws { throw JobError(code: "test", message: "no") }
+}
+
+private struct MismatchStage: PipelineStage {
+    let stage = PostStage.verifying
+    func isNeeded(_ context: PostContext) -> Bool { true }
+    func run(_ context: inout PostContext) async throws {
+        throw ChecksumMismatch(error: JobError(code: "checksumMismatch", message: "no"), actual: "ab12")
+    }
 }
 
 private struct SlowStage: PipelineStage {
@@ -39,6 +48,32 @@ private struct SlowStage: PipelineStage {
         #expect(outcome.stages == [.extracting])
         #expect(outcome.error?.code == "test")
         #expect(world.read("a.bin.macdmpart") == "new")
+    }
+
+    @Test func P4_aMismatchReportsTheActualHash() async throws {
+        let world = try World()
+        let job = world.job("a.bin")
+        let part = try world.part(for: job)
+        let outcome = await Outcome(world.processor(stages: [MismatchStage(), FinaliseStage()]).run(job, partPath: part))
+        #expect(outcome.error?.code == "checksumMismatch")
+        #expect(outcome.actualSHA256 == "ab12")
+        #expect(world.read("a.bin.macdmpart") == "new")
+    }
+
+    /// Without a test's own Trash, the app's is used.
+    @Test func theTrashIsTheAppsOwn() async throws {
+        var world = try World()
+        world.settings.duplicatePolicy = .overwrite
+        try world.write("a.bin")
+        let settings = world.settings
+        let processor = PostProcessor(environment: PostEnvironment(
+            paths: world.temporary.paths, settings: { settings }, resumeStore: world.resume, secrets: MemorySecretStore(),
+            allJobs: { [] }, system: world.system, prompt: world.prompt, tools: NoTools(), clock: ManualClock()))
+        let job = world.job("a.bin")
+        let outcome = await Outcome(processor.run(job, partPath: try world.part(for: job)))
+        // The fake system refuses, so nothing is replaced.
+        #expect(outcome.error?.code == "trashFailed")
+        #expect(world.read("a.bin") == "old")
     }
 
     @Test func cancelWhileAskingTouchesNothing() async throws {

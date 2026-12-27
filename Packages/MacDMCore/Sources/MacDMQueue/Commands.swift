@@ -98,7 +98,11 @@ extension QueueController {
         case .destinationDirectory(let directory):
             // The engine already holds the old folder while the job runs.
             guard !isSettled, job.status != .running, directory.hasPrefix("/") else { return }
+            guard directory != job.destinationDirectory else { return }
             change(id) { $0.destinationDirectory = directory }
+            // Received bytes stay where they are, and are moved when the download is complete, even to
+            // another volume (`FinaliseStage`).
+            forgetEmptyPart(of: id)
             assignArchiveSets(in: job.destinationDirectory)
             assignArchiveSets(in: directory)
         case .speedLimit(let limit):

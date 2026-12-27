@@ -12,6 +12,13 @@ protocol PipelineStage: Sendable {
     func run(_ context: inout PostContext) async throws
 }
 
+/// Thrown by a stage that computed a hash other than the expected one.
+struct ChecksumMismatch: Error {
+    var error: JobError
+    /// Lowercase hex.
+    var actual: String
+}
+
 /// What the stages share, and hand on to one another.
 struct PostContext: Sendable {
     var job: Job
@@ -73,6 +80,9 @@ struct PostPipeline: Sendable {
             context.warn("Cancelled after the file was saved.")
         } catch let error as JobError {
             context.emit(.failed(error))
+            return
+        } catch let mismatch as ChecksumMismatch {
+            context.emit(.failed(mismatch.error, actualSHA256: mismatch.actual))
             return
         } catch {
             context.emit(.failed(JobError(
