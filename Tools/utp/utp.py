@@ -348,6 +348,8 @@ def main():
     facts = dict(connection.facts, received=count, sha1=digest.hexdigest(), reset=connection.was_reset, ended=connection.ended,
                  matches=sent is None or digest.digest() == hashlib.sha1(sent).digest())
     print(json.dumps(facts), flush=True)
+    # Not a normal end: that aborts while the other thread still reads stdin.
+    os._exit(0)
 
 
 if __name__ == "__main__":

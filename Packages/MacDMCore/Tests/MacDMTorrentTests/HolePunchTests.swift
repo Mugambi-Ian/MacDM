@@ -32,7 +32,7 @@ private func local(_ port: UInt16) -> PeerAddress { PeerAddress(host: "127.0.0.1
     for _ in 0..<20_000 { _ = HolePunchMessage(Data((0..<Int.random(in: 0...40, using: &random)).map { _ in .random(in: 0...3, using: &random) })) }
 }
 
-@Test func T50_limits() {
+@Test func T50_limits() async {
     let limiter = HolePunchLimiter()
     let (relay, target) = (local(1), local(2))
     #expect(limiter.allows([.order(relay), .orders, .target(target)], now: .zero))
@@ -43,7 +43,13 @@ private func local(_ port: UInt16) -> PeerAddress { PeerAddress(host: "127.0.0.1
     let count = (0..<500).count { limiter.allows([.order(local(UInt16(1_000 + $0))), .orders, .target(local(UInt16(2_000 + $0)))], now: .seconds(100)) }
     #expect(count == 20)
     // Hosts it has not heard of for a while do not take up room.
-    #expect((0..<2_500).count { limiter.allows([.request(local(UInt16(3_000 + $0)))], now: .seconds(200)) } <= HolePunchLimiter.maximumEntries)
+    var allowed = 0
+    for index in 0..<2_500 as Range<UInt16> {
+        // Leaves the thread to other tests now and then.
+        if index % 100 == 0 { await Task.yield() }
+        if limiter.allows([.request(local(3_000 + index))], now: .seconds(200)) { allowed += 1 }
+    }
+    #expect(allowed <= HolePunchLimiter.maximumEntries)
     #expect(limiter.allows([.request(local(60_000))], now: .seconds(300)))
 }
 

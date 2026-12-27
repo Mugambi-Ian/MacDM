@@ -99,7 +99,7 @@ final class EventLog: Sendable {
 
     /// Waits for the end and returns the finished download, or records what happened instead.
     @discardableResult
-    func finish(within limit: Duration = .seconds(60), sourceLocation: SourceLocation = #_sourceLocation) async -> FinishedDownload? {
+    func finish(within limit: Duration = .seconds(180), sourceLocation: SourceLocation = #_sourceLocation) async -> FinishedDownload? {
         await eventually(within: limit, sourceLocation: sourceLocation) { self.isOver }
         if finished == nil { Issue.record("Not finished: \(String(describing: events.last))", sourceLocation: sourceLocation) }
         return finished
@@ -108,7 +108,7 @@ final class EventLog: Sendable {
 
 /// Real sockets need real time; polls instead of sleeping for a fixed time.
 @discardableResult
-func eventually(within limit: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool) async -> Bool {
+func eventually(within limit: Duration = .seconds(180), sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now.advanced(by: limit)
     while ContinuousClock.now < deadline {
         if await condition() { return true }
