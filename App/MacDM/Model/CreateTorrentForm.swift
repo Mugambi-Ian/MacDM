@@ -56,6 +56,13 @@ final class CreateTorrentForm: Identifiable {
     /// For the save panel.
     var fileName: String { (summary?.name ?? source?.lastPathComponent ?? "") + ".torrent" }
 
+    /// Dropped files. One torrent has one source.
+    func take(_ urls: [URL]) -> Bool {
+        guard state == .editing, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
+        source = url
+        return true
+    }
+
     /// Counts the files. Called again whenever `subject` changes.
     func summarize() async {
         summary = nil

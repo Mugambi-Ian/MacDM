@@ -97,10 +97,13 @@ struct JobRow: Identifiable, Equatable, Sendable {
     private var movingNote: String? { if case .moving = torrent?.phase { torrentNote } else { nil } }
 
     /// The files are being moved or checked, which can be stopped.
-    var isWorkingOnFiles: Bool {
+    var isWorkingOnFiles: Bool { fileWork != nil }
+
+    var fileWork: (title: String, fraction: Double)? {
         switch torrent?.phase {
-        case .moving, .checking: true
-        default: false
+        case .moving(let fraction): (String(localized: "Moving files…"), min(max(fraction, 0), 1))
+        case .checking(let fraction): (String(localized: "Checking files…"), min(max(fraction, 0), 1))
+        default: nil
         }
     }
 

@@ -63,6 +63,9 @@ final class InspectorModel {
     @ObservationIgnored var trackerRowToSelect: String?
     @ObservationIgnored weak var undoManager: UndoManager?
     var fileSelection: Set<String> = []
+    /// The row whose name is being changed, by its id.
+    var renamedFile: String?
+    var newFileName = ""
     var fileSearch = "" {
         // Nothing may be changed that is no longer on screen.
         didSet { if fileSearch != oldValue { fileSelection = [] } }
@@ -143,6 +146,7 @@ final class InspectorModel {
         peerSelection = []
         trackerSelection = []
         fileSelection = []
+        renamedFile = nil
         fileSearch = ""
         hideAddresses()
         trackerProblem = nil
@@ -240,6 +244,26 @@ final class InspectorModel {
         guard new != files.files, new.contains(where: \.wanted) else { return }
         files.show(new, received: snapshot?.files ?? [], complete: job.status == .completed)
         app.update(job.id, .torrentFiles(new))
+    }
+
+    /// One file; a folder's name is part of the names of its files.
+    func canRename(_ ids: Set<String>) -> Bool {
+        guard ids.count == 1, let node = ids.first.flatMap(files.node), let job else { return false }
+        return node.children == nil && JobAction.rename.isEnabled(for: [ActionItem(job)])
+    }
+
+    func beginRenaming(_ ids: Set<String>) {
+        guard canRename(ids), let node = ids.first.flatMap(files.node) else { return }
+        newFileName = node.name
+        renamedFile = node.id
+    }
+
+    func commitFileName() async {
+        guard let renamed = renamedFile, let node = files.node(renamed), let file = node.indices.first, let id = shown else { return }
+        let name = newFileName
+        renamedFile = nil
+        guard name != node.name else { return }
+        await app.changeFiles { try await $0.renameTorrentFile(id, file, to: name) }
     }
 
     /// Where the given rows are on the disk, for the finished ones.
