@@ -170,6 +170,9 @@ actor TorrentSession: QueueActor {
     /// Peers are welcome.
     var isNetworking: Bool { [.metadata, .downloading, .finishing, .seeding].contains(phase) }
 
+    /// As far as is known (BEP 27): also while the piece hashes of a magnet link are on their way.
+    var isPrivate: Bool { (content?.metainfo ?? hashWork.pending)?.isPrivate ?? false }
+
     func emit(_ event: JobEvent) { output?.yield(event) }
 
     /// Runs `body` on this session after a delay, unless the session is gone.
@@ -263,7 +266,7 @@ actor TorrentSession: QueueActor {
     }
 
     private func startPeerSources() {
-        guard (content?.metainfo ?? hashWork.pending)?.isPrivate != true, activeSources.isEmpty else { return }
+        guard !isPrivate, activeSources.isEmpty else { return }
         activeSources = services.peerSources
         for source in activeSources {
             // Trackers insist on a port; here it is only told when somebody listens on it.
@@ -273,7 +276,7 @@ actor TorrentSession: QueueActor {
             source.start(identity, port: port) { [weak self, kind = source.kind] found in
                 self?.post { session in
                     // Not after the torrent has turned out to be private.
-                    if (session.content?.metainfo ?? session.hashWork.pending)?.isPrivate != true, !session.activeSources.isEmpty { session.addPeers(found, kind) }
+                    if !session.isPrivate, !session.activeSources.isEmpty { session.addPeers(found, kind) }
                 }
             }
         }

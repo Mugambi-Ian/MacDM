@@ -104,7 +104,8 @@ struct Metainfo: Sendable, Equatable {
         self.pieceLength = pieceLength
         self.trackers = trackers
         self.webSeeds = webSeeds
-        isPrivate = info["private"]?.integerValue == 1
+        // 1 by the standard; common clients take any other number but 0 the same way.
+        isPrivate = info["private"]?.integerValue ?? 0 != 0
         rawInfo = raw
 
         let tree = version == 2 ? try FileTree(info, name: name, pieceLength: pieceLength) : nil

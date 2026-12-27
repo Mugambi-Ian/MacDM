@@ -39,6 +39,8 @@ private final class PlayedStream: ByteStream {
     var unfinishedWrites: Int { state.withLock { $0.unfinished.count } }
     var isClosed: Bool { state.withLock { $0.isClosed } }
 
+    var greeting: Data? { state.withLock { $0.written.count >= 68 ? Data($0.written.prefix(68)) : nil } }
+
     /// The messages so far, without our handshake.
     var messages: [(id: UInt8, payload: Data)] {
         var rest = state.withLock { $0.written }.dropFirst(68)
@@ -186,6 +188,41 @@ private func start(_ fixture: TorrentFixture, _ clock: ManualClock = ManualClock
         await eventually { await !session.isInterested(first) }
         #expect(await !session.isUnchoked(second))
         await client.client.shutDown()
+    }
+
+    // MARK: Private torrents (BEP 27)
+
+    /// While the piece hashes of a version 2 magnet link were still on their way, a private torrent told
+    /// peers the port of our DHT node, and called theirs.
+    @Test func aPrivateTorrentWithoutItsPieceHashesKeepsTheDHTOut() async throws {
+        let fixture = TorrentFixture.version2("secret", [.init(["a"], size: 600_000)], trackers: nowhere, isPrivate: true)
+        let client = try TestClient(clock: ManualClock(), { $0.torrentDHTEnabled = true }, environment: { $0.tracker = FakeTracker.peers { [] } })
+        // Keeps the DHT running.
+        let open = TorrentFixture.single("open", size: 1_000, trackers: nowhere)
+        _ = client.client.start(try await client.job(open), resume: false)
+        let preview = try await client.client.inspect(.magnet("magnet:?xt=urn:btmh:1220\(fixture.infoHashV2Hex)"))
+        let metainfo = try Metainfo(rawInfo: fixture.info, trackers: [], webSeeds: [])
+        try TorrentFiles(paths: client.folder.paths).saveMetainfo(metainfo.torrentFile(), for: metainfo.infoHash)
+        let job = Job(kind: .torrent, name: preview.name, sources: [Source(url: preview.sourceURL)],
+                      destinationDirectory: client.downloads.path(percentEncoded: false), status: .running, torrent: preview.state)
+        _ = client.client.start(job, resume: true)
+        let session = try #require(client.client.session(job.id))
+        await eventually { await session.hashWork.pending != nil }
+        await eventually { await session.services.peerSources.contains { $0.nodePort != nil } }
+        let peer = PlayedStream(2)
+        await session.connect(peer, fixture, reserved: [.dht, .extensionProtocol])
+        await eventually { peer.messages.contains { $0.id == 20 } }
+        #expect((peer.greeting?[27] ?? 1) & 1 == 0)
+        #expect(!peer.messages.contains { $0.id == 9 })
+        await client.client.shutDown()
+    }
+
+    /// Other clients take any number but 0 as private, so peers would be told to whom the owner's tracker does not know.
+    @Test func anyNumberButZeroMeansPrivate() throws {
+        for (value, isPrivate) in [("i1e", true), ("i2e", true), ("i0e", false)] {
+            let info = Data("d6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:private\(value)e".utf8)
+            #expect(try Metainfo(rawInfo: info, trackers: [], webSeeds: []).isPrivate == isPrivate)
+        }
     }
 
     // MARK: Data

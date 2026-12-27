@@ -177,7 +177,7 @@ extension TorrentSession {
         if let content { peer.have = Bitfield(count: content.geometry.pieceCount) }
         sendPieces(to: peer)
         if capabilities.contains(.extensionProtocol), peer.capabilities.contains(.extensionProtocol) { sendExtensionHandshake(peer) }
-        if peer.capabilities.contains(.dht), content?.metainfo.isPrivate != true, let port = nodePort {
+        if peer.capabilities.contains(.dht), !isPrivate, let port = nodePort {
             send(.port(services.port().mapped ?? port), to: peer)
         }
         // Before the first block: a peer whose data contradicts the hashes is soon gone.
@@ -191,7 +191,7 @@ extension TorrentSession {
     /// The DHT bit only where the DHT is used.
     private var offeredCapabilities: PeerCapabilities {
         var offered = capabilities
-        if content?.metainfo.isPrivate == true || nodePort == nil { offered.remove(.dht) }
+        if isPrivate || nodePort == nil { offered.remove(.dht) }
         if identity.v2 == nil { offered.remove(.version2) }
         return offered
     }
@@ -394,7 +394,7 @@ extension TorrentSession {
         case .piece(let index, let offset, let data):
             return receivedBlock(BlockRequest(piece: index, offset: offset, length: data.count), data, from: peer)
         case .port(let port):
-            if port != 0, content?.metainfo.isPrivate != true, let node = PeerAddress(ip: peer.stream.remote.ip, port: port) {
+            if port != 0, !isPrivate, let node = PeerAddress(ip: peer.stream.remote.ip, port: port) {
                 for source in services.peerSources { source.nodeOffered(node) }
             }
         case .extended(let id, let payload): return receivedExtended(id, payload, from: peer)
