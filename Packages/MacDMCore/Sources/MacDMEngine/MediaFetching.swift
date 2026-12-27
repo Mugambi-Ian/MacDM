@@ -107,7 +107,12 @@ package final class FetchSession: Sendable {
     }
 
     /// One TCP connection, used for one request at a time. Close it when done.
-    package func makeConnection() -> FetchConnection { FetchConnection(session: self) }
+    ///
+    /// `mayRedirect` is asked before a redirect is followed, with the address first asked for and the
+    /// new one. What it refuses is not contacted.
+    package func makeConnection(mayRedirect: @escaping @Sendable (_ from: URL, _ to: URL) -> Bool = { _, _ in true }) -> FetchConnection {
+        FetchConnection(session: self, mayRedirect: mayRedirect)
+    }
 
     /// Takes over the job's limit from the latest `DownloadEngine.setLimits`. Call it now and then
     /// while the session is in use. The global limit needs no such call.
@@ -178,14 +183,16 @@ package final class FetchConnection: NSObject, URLSessionDataDelegate, @unchecke
     }
 
     private let shared: FetchSession
+    private let mayRedirect: @Sendable (URL, URL) -> Bool
     private let queue = SessionMaker.delegateQueue()
     private var session: URLSession?
     private var current: Current?
     private var check: Check?
     private let control = OSAllocatedUnfairLock(initialState: Control())
 
-    fileprivate init(session shared: FetchSession) {
+    fileprivate init(session shared: FetchSession, mayRedirect: @escaping @Sendable (URL, URL) -> Bool) {
         self.shared = shared
+        self.mayRedirect = mayRedirect
         super.init()
         session = shared.sessions.session(delegate: self, queue: queue, idleTimeout: shared.sessions.settings.readIdleTimeout)
     }
@@ -287,6 +294,10 @@ package final class FetchConnection: NSObject, URLSessionDataDelegate, @unchecke
         }
         guard let url = request.url, url.isWebURL else {
             current?.failure = .protocolViolation("redirect to an address that is not http or https")
+            return completionHandler(nil)
+        }
+        guard let origin = task.originalRequest?.url, mayRedirect(origin, url) else {
+            current?.failure = .protocolViolation("redirect to an address that is not allowed")
             return completionHandler(nil)
         }
         completionHandler(shared.requests.request(url.separatingUserInfo().url, range: fetch.range, ifRange: fetch.ifRange))

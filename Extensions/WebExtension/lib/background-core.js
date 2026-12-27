@@ -160,7 +160,8 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
   }
 
   // Context menu, popup and click hand-offs: explicit requests for particular URLs.
-  async function send(inputs, { confirm = false, recall = false, tabId } = {}) {
+  // From a private window no cookies are sent: those read here are the normal profile's.
+  async function send(inputs, { confirm = false, recall = false, tabId, incognito = false } = {}) {
     const options = await loadOptions();
     let ok = false;
     let taken = false;
@@ -168,7 +169,7 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
     if (options.token && inputs.length) {
       const jobs = [];
       for (const input of inputs.slice(0, 200)) {
-        const cookies = await cookiesFor(input.url, options);
+        const cookies = incognito ? undefined : await cookiesFor(input.url, options);
         const job = buildJob({ ...input, cookies, userAgent: platform.userAgent });
         if (job) jobs.push(job);
       }
@@ -293,7 +294,7 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
     const referrer = info.frameUrl || info.pageUrl || tab?.url;
     const held = info.modifiers?.includes("Alt") || (optionHeldAt !== null && now() - optionHeldAt < 30000);
     optionHeldAt = null;
-    const common = { tabId: tab?.id };
+    const common = { tabId: tab?.id, incognito: tab?.incognito };
     try {
       if (info.menuItemId === "link" || info.menuItemId === "media") {
         const url = info.menuItemId === "link" ? info.linkUrl : info.srcUrl;
@@ -477,7 +478,9 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
         && M.siteAllowed(referrer, url, rules);
       if (!wanted) return { ok: false };
       // The page follows the link itself unless MacDM has it.
-      const { taken } = await send([{ url, referrer }], { recall: true, tabId: sender.tab?.id });
+      const { taken } = await send([{ url, referrer }], {
+        recall: true, tabId: sender.tab?.id, incognito: sender.tab?.incognito,
+      });
       return { ok: taken };
     },
     async media(message, sender) {
@@ -501,7 +504,7 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
       const item = (await loadMedia())[message.tabId]?.find((m) => m.url === message.url);
       if (!item) return { ok: false };
       return send([{ url: item.url, referrer: message.pageURL, kind: jobKind(item.kind) }], {
-        tabId: message.tabId,
+        tabId: message.tabId, incognito: message.incognito,
       });
     },
     async pageLinks(message) {
@@ -512,7 +515,9 @@ export function createBackground({ platform, fetch, now, setTimeout, clearTimeou
       }
     },
     downloadLink: (message) =>
-      send([{ url: message.url, referrer: message.pageURL }], { tabId: message.tabId }),
+      send([{ url: message.url, referrer: message.pageURL }], {
+        tabId: message.tabId, incognito: message.incognito,
+      }),
   };
 
   function onMessage(message, sender, reply) {
