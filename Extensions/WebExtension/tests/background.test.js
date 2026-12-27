@@ -58,6 +58,17 @@ test("401: the browser downloads", async () => {
   }
 });
 
+test("401: a refused token is not sent again", async () => {
+  const world = makeWorld({ server: { settings: 401 } });
+  await download(world);
+  const sent = () => world.requests.filter((r) => r.headers.Authorization).length;
+  equal(sent(), 1);
+  await world.clock.advance(120000);
+  await download(world);
+  await world.message({ type: "popupState", tabId: 7 });
+  equal(sent(), 1, "no further request carries the refused token");
+});
+
 test("other error statuses and a duplicate-only reply leave the download", async () => {
   for (const server of [{ post: 200 }, { post: 403 }, { post: 429 }, { post: 500 }, { ids: [] }, { post: "down" }]) {
     const world = makeWorld({ server });

@@ -4,7 +4,12 @@
 export const TIMEOUTS = { ping: 300, post: 1500, read: 1500 };
 
 export function createClient({ fetch, setTimeout, clearTimeout }) {
+  // A token the app refused is not sent again: repeated failures lock every browser out for a
+  // minute (spec/07 section 3). Pairing again stores a different token, which is tried afresh.
+  let refused = null;
+
   async function call({ port, token }, method, path, { body, timeout = TIMEOUTS.read } = {}) {
+    if (token && token === refused) return { status: 401, json: null };
     const headers = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -32,6 +37,7 @@ export function createClient({ fetch, setTimeout, clearTimeout }) {
       } catch {
         // An empty or non-JSON body; the status says enough.
       }
+      if (token && response.status === 401) refused = token;
       return { status: response.status, json };
     })();
     try {
