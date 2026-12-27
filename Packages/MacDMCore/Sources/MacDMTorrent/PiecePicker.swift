@@ -26,23 +26,20 @@ struct RarestFirst: PieceSelecting {
 
     func select(from candidates: [PieceCandidate], verifiedCount: Int) -> Int {
         let isRandom = verifiedCount < Self.randomPieces
-        var best = candidates[0]
-        var ties = 1
-        for candidate in candidates.dropFirst() {
-            if candidate.priority != best.priority {
-                guard candidate.priority > best.priority else { continue }
-            } else if isRandom || candidate.availability == best.availability {
-                // Each of the ties ends up chosen with the same probability.
-                ties += 1
-                if Int.random(in: 0..<ties) == 0 { best = candidate }
-                continue
-            } else {
-                guard candidate.availability < best.availability else { continue }
-            }
-            best = candidate
-            ties = 1
+        func rank(_ candidate: PieceCandidate) -> (Int, Int) { (-candidate.priority, isRandom ? 0 : candidate.availability) }
+        var best = rank(candidates[0])
+        var ties = 0
+        for candidate in candidates {
+            let rank = rank(candidate)
+            if rank < best { (best, ties) = (rank, 1) } else if rank == best { ties += 1 }
         }
-        return best.piece
+        // One random number, not one for each tie: there can be 50,000.
+        var left = Int.random(in: 0..<ties)
+        for candidate in candidates where rank(candidate) == best {
+            if left == 0 { return candidate.piece }
+            left -= 1
+        }
+        return candidates[0].piece
     }
 }
 
@@ -99,7 +96,7 @@ struct PiecePicker {
     /// Complete and being checked or written.
     private var settling: Set<Int> = []
     /// Wanted, not verified, not started.
-    private var waiting: Set<Int> = []
+    private var waiting: Bitfield
     private var exclusive: Set<Int> = []
     /// These sources sent the piece wrong; others come first.
     private var excluded: [Int: Set<SourceID>] = [:]
@@ -116,7 +113,8 @@ struct PiecePicker {
         self.strategy = strategy
         self.cacheLimit = cacheLimit
         availability = [Int](repeating: 0, count: geometry.pieceCount)
-        waiting = Set((0..<geometry.pieceCount).filter { priorities[$0] != nil && !verified[$0] })
+        waiting = Bitfield(count: geometry.pieceCount)
+        for piece in 0..<geometry.pieceCount where priorities[piece] != nil && !verified[piece] { waiting[piece] = true }
     }
 
     // MARK: State
@@ -133,7 +131,7 @@ struct PiecePicker {
     func needsAny(of have: Bitfield) -> Bool {
         guard have.hasAny(notIn: verified) else { return false }
         if have.isComplete { return !isComplete }
-        return waiting.contains { have[$0] } || partials.keys.contains { have[$0] } || settling.contains { have[$0] }
+        return waiting.hasAny(in: have) || partials.keys.contains { have[$0] } || settling.contains { have[$0] }
     }
 
     /// Copies among the sources: whole ones, plus the share of pieces that have one more.
@@ -226,8 +224,11 @@ struct PiecePicker {
     private mutating func startPiece(for source: SourceID, _ have: Bitfield, _ preferred: [Int]) -> Int? {
         guard !waiting.isEmpty else { return nil }
         var candidates: [PieceCandidate] = []
-        for piece in waiting where have[piece] && !isExcluded(piece, source) {
-            guard cachedBytes == 0 || cachedBytes + geometry.size(of: piece) <= cacheLimit else { return nil }
+        // No piece is larger; which one it will be is not known yet.
+        guard cachedBytes == 0 || cachedBytes + Int(geometry.pieceLength) <= cacheLimit else { return nil }
+        candidates.reserveCapacity(min(waiting.setCount, have.setCount))
+        waiting.forEachCommon(have) { piece in
+            guard excluded.isEmpty || !isExcluded(piece, source) else { return }
             candidates.append(PieceCandidate(piece: piece, priority: priorities[piece] ?? 0, availability: availability[piece]))
         }
         guard !candidates.isEmpty else { return nil }
@@ -237,7 +238,8 @@ struct PiecePicker {
             if !suggested.isEmpty { candidates = suggested }
         }
         let piece = strategy.select(from: candidates, verifiedCount: verified.setCount)
-        guard waiting.remove(piece) != nil else { return nil }
+        guard waiting[piece] else { return nil }
+        waiting[piece] = false
         let count = geometry.blockCount(of: piece)
         counter += 1
         partials[piece] = Partial(blocks: [Block](repeating: Block(), count: count), missing: count, open: count, order: counter,
@@ -289,7 +291,7 @@ struct PiecePicker {
         var result: [BlockRequest] = []
         if let orphan = started.first(where: { piece, partial in !hasPeer(piece) || partial.blocks.allSatisfy { $0.data != nil || $0.requested.isEmpty } }) {
             take(from: orphan.key, source, .max, &result)
-        } else if let piece = startPiece(for: source, whole, waiting.filter { !hasPeer($0) }) {
+        } else if let piece = startPiece(for: source, whole, waiting.indexes.filter { !hasPeer($0) }) {
             take(from: piece, source, .max, &result)
         } else if let shared = started.first {
             take(from: shared.key, source, .max, &result)
@@ -393,7 +395,7 @@ struct PiecePicker {
         cachedBytes -= geometry.size(of: piece)
         exclusive.insert(piece)
         if let source { excluded[piece, default: []].insert(source) }
-        if priorities[piece] != nil { waiting.insert(piece) }
+        if priorities[piece] != nil { waiting[piece] = true }
     }
 
     /// Some blocks of the piece were proven wrong; the others are kept. The wrong ones come from
@@ -417,7 +419,7 @@ struct PiecePicker {
         for piece in pieces {
             verified[piece] = false
             priorities[piece] = nil
-            waiting.remove(piece)
+            waiting[piece] = false
         }
     }
 
@@ -426,16 +428,16 @@ struct PiecePicker {
         guard let partial = partials.removeValue(forKey: piece) else { return }
         openBlocks -= partial.open
         cachedBytes -= partial.size
-        if priorities[piece] != nil { waiting.insert(piece) }
+        if priorities[piece] != nil { waiting[piece] = true }
     }
 
     /// Applies a new selection. Pieces no longer wanted are dropped, also when partly fetched;
     /// returns those, so that their requests can be cancelled.
     mutating func setPriorities(_ new: [Int?]) -> Set<Int> {
         priorities = new
-        waiting = Set((0..<geometry.pieceCount).filter {
-            new[$0] != nil && !verified[$0] && partials[$0] == nil && !settling.contains($0)
-        })
+        for piece in 0..<geometry.pieceCount {
+            waiting[piece] = new[piece] != nil && !verified[piece] && partials[piece] == nil && !settling.contains(piece)
+        }
         let dropped = partials.keys.filter { new[$0] == nil }
         for piece in dropped { restart(piece) }
         return Set(dropped)

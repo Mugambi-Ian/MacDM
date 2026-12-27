@@ -26,6 +26,28 @@ private final class CountingClock: Clock, Sendable {
     }
 }
 
+private final class CountingRealClock: Clock, Sendable {
+    let base = ContinuousClock()
+    let sleeps = Atomic(0)
+    var now: ContinuousClock.Instant { base.now }
+    var minimumResolution: Duration { base.minimumResolution }
+    func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
+        sleeps.wrappingAdd(1, ordering: .relaxed)
+        try await base.sleep(until: deadline, tolerance: tolerance)
+    }
+}
+
+/// Reading it afterwards means reading the disk.
+private func dropFromMemory(_ file: URL) throws {
+    let handle = try FileHandle(forUpdating: file)
+    defer { try? handle.close() }
+    let size = Int(try handle.seekToEnd())
+    guard fsync(handle.fileDescriptor) == 0, let map = mmap(nil, size, PROT_READ, MAP_SHARED, handle.fileDescriptor, 0), map != MAP_FAILED
+    else { throw POSIXError(.EIO) }
+    defer { munmap(map, size) }
+    guard msync(map, size, MS_INVALIDATE) == 0 else { throw POSIXError(.EIO) }
+}
+
 /// A file of zeros that takes no space.
 private func sparseFile(_ folder: URL, _ size: Int64) throws -> URL {
     let url = folder.appending(path: "zeros.bin")
@@ -69,6 +91,21 @@ private func largeMetainfo(files: Int, pieces: Int, pieceLength: Int64) -> Data 
 }
 
 @Suite(.serialized) struct PerformanceTests {
+    /// The short way for plain names gives what sanitising gives.
+    @Test func plainNamesAreWhatSanitisingLeavesAlone() {
+        var generator = SystemRandomNumberGenerator()
+        var plain = 0
+        for _ in 0..<20_000 {
+            let name = Data((0..<Int.random(in: 1...12, using: &generator)).map { _ in UInt8.random(in: 0x1E...0x82, using: &generator) })
+            guard Metainfo.isPlain(name) else { continue }
+            plain += 1
+            let text = String(decoding: name, as: UTF8.self)
+            #expect(FileName.sanitise(text) == text)
+        }
+        #expect(plain > 1_000)
+        for name in ["", ".", "..", ".a", "a.", " a", "a ", "a/b", "a:b", "a\u{7F}b", "\u{E9}t\u{E9}"] { #expect(!Metainfo.isPlain(Data(name.utf8))) }
+    }
+
     @Test func T69_eachPieceIsWrittenOnceAndTheCacheIsBounded() async throws {
         let pieceLength = 256 << 10
         let fixture = TorrentFixture.single("once.bin", size: 6 * mebibyte + 10, pieceLength: pieceLength, trackers: nowhere)
@@ -198,7 +235,10 @@ private struct Usage {
     }
 }
 
-private func bench(_ text: String) { print("BENCH load \(Usage.load): \(text)") }
+private func bench(_ text: String) {
+    print("BENCH load \(Usage.load): \(text)")
+    fflush(stdout)
+}
 private func milliseconds(_ duration: Duration) -> String { String(format: "%.2f ms", duration.seconds * 1_000) }
 
 private let nowhere = [["http://127.0.0.1:9/a"]]
@@ -212,7 +252,7 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
         for version in [TorrentMetaVersion.v1, .v2, .hybrid] {
             let start = ContinuousClock.now
             let before = Usage.now()
-            let torrent = try await TorrentCreator.create(TorrentRecipe(source: source, version: version, pieceLength: 4 << 20))
+            let torrent = try await TorrentCreator.create(TorrentRecipe(source: source, version: version, pieceLength: 4 << 20, trackers: nowhere))
             let seconds = (ContinuousClock.now - start).seconds
             bench("create \(version): \(Int(Double(size >> 20) / seconds)) MiB/s, \(Usage.now().processor - before.processor) s of processor time")
             if version == .hybrid { break }
@@ -226,14 +266,18 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
             let began = ContinuousClock.now
             let used = Usage.now()
             await eventually(within: .seconds(600)) { log.finished != nil }
+            try #require(log.finished != nil)
             let took = (ContinuousClock.now - began).seconds
             bench("transfer \(version): \(Int(Double(size >> 20) / took)) MiB/s, \(Usage.now().processor - used.processor) s of processor time for both ends, footprint \(Usage.now().footprint >> 20) MiB")
             await eventually { await leecher.client.torrentSnapshot(download.id)?.phase == .seeding }
             let session = try #require(leecher.client.session(download.id))
+            let path = leecher.downloads.appending(path: "zeros.bin.macdmpart")
+            let file = [path, leecher.downloads.appending(path: "zeros.bin")].first { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+            try dropFromMemory(try #require(file))
             let checked = Usage.now()
             let time = await ContinuousClock().measure { await session.recheck() }
             #expect(await session.content?.picker.isComplete == true)
-            bench("recheck \(version): \(Int(Double(size >> 20) / time.seconds)) MiB/s, \(Usage.now().processor - checked.processor) s of processor time")
+            bench("recheck \(version), from the disk: \(Int(Double(size >> 20) / time.seconds)) MiB/s, \(Usage.now().processor - checked.processor) s of processor time")
             await leecher.client.shutDown()
             await seeder.client.pause(seeding.id)
         }
@@ -243,7 +287,7 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
     @Test func T69_twoHundredPeers() async throws {
         let folder = try TemporaryDirectory()
         let source = try sparseFile(folder.url, 1 << 30)
-        let torrent = try await TorrentCreator.create(TorrentRecipe(source: source, version: .v1, pieceLength: 1 << 20))
+        let torrent = try await TorrentCreator.create(TorrentRecipe(source: source, version: .v1, pieceLength: 1 << 20, trackers: nowhere))
         let zeros = Data(count: 16_384)
         let metainfo = try Metainfo(torrentFile: torrent.data)
         let peers = try await IdleSeeds.start(200, metainfo, block: zeros)
@@ -267,7 +311,8 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
     }
 
     @Test func T69_fiftyIdleTorrents() async throws {
-        let client = try TestClient { $0.torrentMaxPeersTotal = 2_000; $0.torrentEncryption = .off } environment: {
+        let counted = CountingRealClock()
+        let client = try TestClient(clock: counted) { $0.torrentMaxPeersTotal = 2_000; $0.torrentEncryption = .off } environment: {
             $0.tracker = FakeTracker { _, _ in AnnounceResponse(interval: 1_800, peers: []) }
         }
         let fixtures = (0..<50).map { TorrentFixture.single("idle\($0).bin", size: 40_000, seed: $0 + 1, pieceLength: 16_384, trackers: nowhere) }
@@ -280,15 +325,17 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
                 try await peer.send(ScriptedPeer.handshake(infoHash: fixture.infoHash, peerID: "-XX0001-\(1_000 + index)\(1_000 + number)aaaa"))
                 peers.append(peer)
                 // The listener takes ten a second, so that a flood cannot keep it busy.
-                if peers.count % 10 == 0 { try await Task.sleep(for: .milliseconds(1_050)) }
+                if peers.count % 8 == 0 { try await Task.sleep(for: .milliseconds(1_100)) }
             }
         }
         var connected = 0
         for id in client.client.activeIDs { connected += await client.client.session(id)?.readyPorts.count ?? 0 }
+        let clock = counted.sleeps.load(ordering: .relaxed)
         let (start, before) = (ContinuousClock.now, Usage.now())
         try await Task.sleep(for: .seconds(20))
+        let sleeps = counted.sleeps.load(ordering: .relaxed) - clock
         let (seconds, after) = ((ContinuousClock.now - start).seconds, Usage.now())
-        bench("50 idle torrents, \(connected) peers: \(String(format: "%.2f", Double(after.wakeUps - before.wakeUps) / seconds / 50)) wake-ups a second for each, \(String(format: "%.1f", (after.processor - before.processor) / seconds * 100))% of one core, footprint \(after.footprint >> 20) MiB")
+        bench("50 idle torrents, \(connected) peers: \(String(format: "%.2f", Double(after.wakeUps - before.wakeUps) / seconds / 50)) processor wake-ups and \(String(format: "%.2f", Double(sleeps) / seconds / 50)) timers a second for each, \(String(format: "%.1f", (after.processor - before.processor) / seconds * 100))% of one core, footprint \(after.footprint >> 20) MiB")
         for peer in peers { peer.close() }
         await client.client.shutDown()
     }
@@ -298,10 +345,12 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
         for (name, files, pieces, length) in [("100,000 files", 100_000, 2_000, Int64(1 << 20)), ("50,000 pieces", 1, 50_000, 1 << 18), ("both", 100_000, 50_000, 1 << 18)] {
             let data = largeMetainfo(files: files, pieces: pieces, pieceLength: length)
             var preview: TorrentPreview?
+            let before = Usage.now()
             let time = try await ContinuousClock().measure { preview = try await client.client.inspect(.file(data)) }
+            let used = Usage.now().processor - before.processor
             #expect(preview?.state.files.count == files && preview?.state.pieceCount == pieces)
             #expect(time < .seconds(2))
-            bench("\(name): parsed, stored and listed in \(milliseconds(time)), \(data.count >> 10) KiB")
+            bench("\(name): parsed, stored and listed in \(milliseconds(time)), \(milliseconds(.seconds(used))) of processor time, \(data.count >> 10) KiB")
         }
         await client.client.shutDown()
     }
@@ -332,8 +381,9 @@ private let benchSize = Int64(ProcessInfo.processInfo.environment["MACDM_TORRENT
         var picker = PiecePicker(geometry: geometry, verified: Bitfield(count: 50_000), priorities: Array(repeating: 0, count: 50_000), cacheLimit: .max)
         let all = Bitfield(count: 50_000, filled: true)
         picker.addSource(all)
-        let time = ContinuousClock().measure { for _ in 0..<200 { _ = picker.pick(for: 1, have: all, count: 16) } }
-        bench("choosing a piece among 50,000: \(milliseconds(time / 200))")
+        let before = Usage.now()
+        for _ in 0..<200 { _ = picker.pick(for: 1, have: all, count: 16) }
+        bench("choosing a piece among 50,000: \(milliseconds(.seconds((Usage.now().processor - before.processor) / 200))) of processor time")
     }
 }
 

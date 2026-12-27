@@ -49,6 +49,27 @@ struct Bitfield: Sendable, Equatable {
         return result
     }
 
+    var isEmpty: Bool { setCount == 0 }
+
+    /// The indexes set both here and in `other`, which has the same length, in order.
+    func forEachCommon(_ other: Bitfield, _ body: (Int) -> Void) {
+        guard count == other.count else { return }
+        for index in bytes.indices {
+            var both = bytes[index] & other.bytes[index]
+            while both != 0 {
+                let bit = both.leadingZeroBitCount
+                body(index * 8 + bit)
+                both &= ~(0x80 >> UInt8(bit))
+            }
+        }
+    }
+
+    func hasAny(in other: Bitfield) -> Bool {
+        guard count == other.count else { return false }
+        for index in bytes.indices where bytes[index] & other.bytes[index] != 0 { return true }
+        return false
+    }
+
     /// Whether some bit is set here and not in `other`, which has the same length.
     func hasAny(notIn other: Bitfield) -> Bool {
         guard count == other.count else { return false }
