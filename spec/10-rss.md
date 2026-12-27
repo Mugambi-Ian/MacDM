@@ -52,6 +52,7 @@ Feeds live in `Settings.feeds`. Items live in `feeds/<feedID>.json` (latest 2,00
 3. `304`: update `lastChecked` only.
 4. Errors: stored in `lastError`; back-off doubles the interval up to 24 hours; resets on success. `410 Gone` disables the feed.
 5. After wake or launch, feeds overdue by more than their interval are checked with a random delay of 0 to 60 s each.
+6. Nearer networks: a redirect, enclosure or `.torrent` link that points nearer than the feed's own origin (internet to home network or this Mac, home network to this Mac) is refused before any contact, on every fetch including the first and the preview. A feed the owner adds at a local address is allowed for that network. The same rule holds for search-source results and for web seed redirects. Limit: a name that resolves to a local address is not caught, because the system's HTTP client reports the address only after the request.
 
 ---
 

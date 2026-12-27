@@ -107,7 +107,7 @@ icons/
 - `manifest_version: 3`
 - Permissions: `downloads` (Chromium only; removed from the Safari build by the packaging script), `contextMenus`, `storage`, `activeTab`, `scripting`, `webRequest` (observation only).
 - Optional permission: `cookies` (requested only when the owner turns on cookie forwarding).
-- Host permissions: `http://127.0.0.1/*`, `http://localhost/*`; optional `<all_urls>` requested when the owner turns on "Intercept link clicks" or media detection.
+- Host permissions: `http://127.0.0.1/*`, the only host that is contacted; optional `<all_urls>` requested when the owner turns on "Intercept link clicks" or media detection.
 - No remote code, no external requests other than to the loopback API.
 
 ### 4.2 Stored options (`chrome.storage.local`)

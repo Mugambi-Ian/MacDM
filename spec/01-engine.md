@@ -311,9 +311,9 @@ Jobs on non-ranged sources restart from zero after any interruption. `JobProgres
 1. The engine keeps one explicit cookie jar per job: name-to-value pairs seeded from the job's `cookie` secret and extended by `Set-Cookie` on probe redirects whose domain matches the request host (simple suffix match on the registrable domain; no public-suffix list in version 1, but a cookie is never sent to a host other than the one that set it or the job's original host).
 2. The jar is serialised into one `Cookie` header per request. It is persisted only in the secret store.
 3. `Authorization` from the job is sent to the original host only. It is stripped when a redirect changes the host, matching `URLSession` and browser behaviour.
-4. URL user-info (`https://user:pass@host/`) is converted to a Basic `Authorization` header and removed from the URL before any logging or storage.
+4. URL user-info (`https://user:pass@host/`) is converted to a Basic `Authorization` header and removed from the URL before any logging or storage. This also holds for the address in a redirect: its user-info is used for requests to exactly that address while the job runs, is not sent to any other, and is not stored.
 5. HTTP authentication challenges are not answered interactively in version 1: a `401` without stored credentials fails the source with `.authenticationRequired`, and the UI offers to enter a user name and password, stored as a secret.
-6. Custom headers from the job are applied last and may override User-Agent and Referer, but never `Range`, `If-Range`, `Accept-Encoding`, or `Host`.
+6. Custom headers from the job are applied last and may override User-Agent and Referer, but never `Range`, `If-Range`, `Accept-Encoding`, or `Host`. They are sent only to the origin (scheme, host, and port; `http` may become `https` on the usual ports) of the link the job was added for and of the mirrors the owner added. A request to any other host, after a redirect or for a stream piece, goes without them, and its `Referer` is reduced to the origin (`https://site.example/`).
 7. Server trust: system default evaluation only. No option to ignore certificate errors in version 1.
 
 ---

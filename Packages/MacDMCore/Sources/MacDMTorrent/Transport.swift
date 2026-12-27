@@ -116,7 +116,8 @@ public struct NetworkPolicy: Sendable {
     public static let live = NetworkPolicy(loopbackOnly: false, allowsHost: { _ in true }, allowsPeer: { $0.isUsablePeer })
 
     /// Web seeds come with torrents made by strangers, who must not make MacDM ask services on this Mac.
-    /// Redirects are followed first and judged afterwards.
+    /// `EngineWebSeeds` refuses redirects to nearer networks before it follows them; where a reply came
+    /// from is judged here once more.
     func allowsWebSeed(_ host: String) -> Bool {
         guard allowsHost(host) else { return false }
         guard !loopbackOnly else { return true }

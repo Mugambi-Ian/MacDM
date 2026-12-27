@@ -17,6 +17,7 @@ final class Exchange: NSObject, URLSessionDataDelegate, Sendable {
         /// `URLError.Code` raw value.
         case transport(Int)
         case tooManyRedirects
+        case nearerAddress
         case notHTTP
     }
 
@@ -80,13 +81,15 @@ final class Exchange: NSObject, URLSessionDataDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         if let url = response.url { requests.jar.store(response, from: url) }
+        let isNearer = request.url.map { !requests.mayFollow(from: task.originalRequest?.url, to: $0) } ?? false
         let isAllowed = state.withLock { state in
             if let url = response.url { state.redirects.append(url) }
             if state.redirects.count > SessionMaker.maximumRedirects { state.failure = .tooManyRedirects }
+            if isNearer { state.failure = .nearerAddress }
             return state.failure == nil
         }
         guard isAllowed, let url = request.url, url.isWebURL else { return completionHandler(nil) }
-        completionHandler(requests.request(url, range: range, ifRange: nil))
+        completionHandler(requests.redirected(to: url, range: range, ifRange: nil))
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -168,6 +171,8 @@ struct Prober: Sendable {
                 if let retryAfter = RetryAfter.parse(reply.response.header("Retry-After")) { wait = retryAfter }
             } catch Exchange.Failure.tooManyRedirects {
                 throw EngineError.tooManyRedirects
+            } catch Exchange.Failure.nearerAddress {
+                throw EngineError.protocolViolation(FetchFailure.nearerAddress)
             } catch Exchange.Failure.notHTTP {
                 throw EngineError.protocolViolation("not an HTTP response")
             } catch Exchange.Failure.transport(let code) {
