@@ -23,6 +23,8 @@ final class Peer {
     var since: Duration
 
     var peerID: PeerID?
+    /// The hash this connection was made under: its swarm, and with it the version it speaks.
+    var swarm: Digest20?
     var capabilities: PeerCapabilities = []
     var handshake: ExtensionHandshake?
     /// Where others can connect to it: its address for outgoing connections, or what it told us.
@@ -124,6 +126,10 @@ struct KnownPeer: Sendable {
     var hasConnected = false
     /// What peer exchange said about it. Unconfirmed.
     var hints: PeerExchangeFlags = []
+    /// Under which hash it was found or reached. nil: not known.
+    var swarm: Digest20?
+    /// Refused the first hash of a hybrid torrent.
+    var triesOtherSwarm = false
 
     mutating func failed(_ now: Duration) {
         connection = nil

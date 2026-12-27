@@ -48,7 +48,7 @@ struct Digest20: Hashable, Sendable {
 }
 
 /// Identifies a torrent. Carries a version 1 hash, a version 2 hash (32 bytes), or, for a hybrid
-/// torrent, both. This build only makes version 1 values.
+/// torrent, both.
 struct InfoHash: Hashable, Sendable {
     let v1: Digest20?
     /// SHA-256, 32 bytes.
@@ -61,6 +61,13 @@ struct InfoHash: Hashable, Sendable {
 
     init?(v1: Digest20? = nil, v2: Data) {
         guard v2.count == 32 else { return nil }
+        self.v1 = v1
+        self.v2 = v2
+    }
+
+    /// At least one of them must be there.
+    init(checkedV1 v1: Digest20?, v2: Data?) {
+        precondition(v1 != nil || v2?.count == 32)
         self.v1 = v1
         self.v2 = v2
     }
