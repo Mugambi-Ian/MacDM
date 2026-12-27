@@ -93,6 +93,7 @@ The suspicions above, the parts of wp34 that were left, and four points from wp3
 | 32 | medium | `TorrentSession.recheck`, `open` | Missing files counted as damaged, files of another size as missing, and those were downloaded whole | `filesThatAreGoneAreMissingNotDamaged`, `aFileOfTheWrongSizeIsDamagedNotMissing` |
 | 33 | low | `QueueController.workOnFiles` | Locate right after the files were missed: refused | `filesAreLocatedAsSoonAsTheyAreMissed` (`TorrentFileTests`); `filesAreLocatedWhileTheClientSaysGoodbye` also passed before |
 | 34 | low | `TorrentClient.record` | The times of finished files were dropped when a torrent that rests was moved or reopened. Found by reading | `aFileReplacedAfterAMoveIsNoticedToo`, written after the fix and **not shown failing without it** |
+| 35 | low | `TorrentSession.after` | The pause of a speed limit was counted from when its task began to sleep, so a busy Mac made it too long and the torrent stayed below its limit | `T58_uploadLimitsOfOneTorrentAndExemption` (`OptionTests`), now and then; `aPauseThatIsOverEndsAtOnce`, written with the fix |
 
 Add Peer and Ban Peer are new: `thePeersOfTheOwner`, `whomTheOwnerCannotAdd`.
 
@@ -124,9 +125,9 @@ Add Peer and Ban Peer are new: `thePeersOfTheOwner`, `whomTheOwnerCannotAdd`.
 
 ## Tests
 
-`T58_uploadLimitsOfOneTorrentAndExemption` stopped about once in 25 runs, before these changes too: the
-test's clock moved on while a pause was being set. It now allows one step of delay while it waits; what it
-measures at the end is unchanged.
+`T58_uploadLimitsOfOneTorrentAndExemption` stopped now and then, before these changes too. The cause was 35, not
+the test. An earlier commit here (`d4a2fed`) gave the test more room instead; that did not help and is taken back.
+With the fix it passed 100 times in a row, against 2 failures in 12 runs before.
 
 ## Not examined
 
