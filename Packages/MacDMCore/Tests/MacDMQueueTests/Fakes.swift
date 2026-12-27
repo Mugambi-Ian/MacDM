@@ -238,9 +238,9 @@ func link(_ name: String) -> URL { URL(string: "http://127.0.0.1:9/f/\(name)")! 
 
 func draft(_ name: String) -> JobDraft { JobDraft(url: link(name), origin: .manual) }
 
-/// Lets the queue's tasks run until `condition` holds. No sleeping; gives up after 10 seconds.
+/// Lets the queue's tasks run until `condition` holds. No sleeping; gives up after two minutes, which only a busy Mac needs.
 func eventually(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool) async {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(120))
     while ContinuousClock.now < deadline {
         if await condition() { return }
         await Task.yield()

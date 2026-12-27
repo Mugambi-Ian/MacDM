@@ -41,6 +41,9 @@ struct DownloadMenuItems: View {
         Divider()
         categoryMenu
         Divider()
+        torrentMenu
+        Divider()
+        button("Keep Anyway", .keepAnyway)
         button("Verify Checksum…", .verify)
         button("Extract", .extract)
         Divider()
@@ -108,6 +111,21 @@ struct DownloadMenuItems: View {
             }
         }
         .disabled(!JobAction.priority.isEnabled(for: items))
+    }
+
+    private var torrentMenu: some View {
+        Menu("Torrent") {
+            button("Start Seeding", .startSeeding)
+            button("Stop Seeding", .stopSeeding)
+            Divider()
+            button("Choose Files…", .chooseFiles)
+            button("Check Files", .recheck)
+            button("Ask Trackers for More Peers", .reannounce)
+            Divider()
+            button("Copy Magnet Link", .copyMagnet)
+            button("Copy Info Hash", .copyInfoHash)
+        }
+        .disabled(!items.contains { $0.kind == .torrent })
     }
 
     private var categoryMenu: some View {

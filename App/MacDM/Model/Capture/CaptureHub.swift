@@ -41,14 +41,21 @@ final class CaptureHub {
         }
     }
 
-    // MARK: macdm://
+    // MARK: What the system asks the app to open
 
-    /// Takes the `macdm:` links out of what the system asked the app to open; the rest is ignored here.
+    /// `macdm:` and magnet links can come from any web page, so they count as such. Files, and web
+    /// links dropped on the Dock icon, are the owner's own doing.
     func open(_ urls: [URL]) {
         let links = urls.filter { $0.scheme?.lowercased() == MacDMLink.scheme }.compactMap(MacDMLink.parse)
-        guard !links.isEmpty else { return }
+        let magnets = LinkInput.unique(urls.filter(TorrentLink.isMagnet).compactMap { MacDMLink.target($0.absoluteString) })
+        let others = urls.filter { !TorrentLink.isMagnet($0) && $0.scheme?.lowercased() != MacDMLink.scheme }
+        guard !links.isEmpty || !magnets.isEmpty || !others.isEmpty else { return }
         Task {
             for link in links { await handle(link) }
+            let opened = LinkInput.urls(opened: others)
+            guard !magnets.isEmpty || !opened.isEmpty, let model = try? await readyModel() else { return }
+            if !magnets.isEmpty { present(AddRequest(urls: magnets, origin: .urlScheme), in: model) }
+            if !opened.isEmpty { present(AddRequest(urls: opened, origin: .dragDrop), in: model) }
         }
     }
 

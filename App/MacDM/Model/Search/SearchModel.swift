@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import MacDMModels
 import MacDMSearch
@@ -44,6 +43,8 @@ final class SearchModel {
     /// Magnet links, or `file:` addresses of `.torrent` files, for the normal Add flow. `immediately`
     /// is the Option key: add without the sheet.
     @ObservationIgnored private let add: @MainActor (_ urls: [URL], _ immediately: Bool) -> Void
+    /// Set by the owner of the model, which knows the pasteboard.
+    @ObservationIgnored var copyText: (String) -> Void = { _ in }
     @ObservationIgnored private var searching: Task<Void, Never>?
 
     init(client: SearchClient, settings: any SettingsStoring, torrentDirectory: URL,
@@ -138,8 +139,7 @@ final class SearchModel {
 
     func copyMagnet(_ row: SearchRow) {
         guard let magnet = row.result.magnet else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(magnet.absoluteString, forType: .string)
+        copyText(magnet.absoluteString)
     }
 
     // MARK: Words

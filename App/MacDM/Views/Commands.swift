@@ -19,6 +19,8 @@ struct MacDMCommands: Commands {
                 .keyboardShortcut("n")
             Button("Add from Clipboard") { inWindow { model.addFromClipboard() } }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
+            Button("Open Torrent File…") { inWindow { model.isChoosingTorrent = true } }
+                .keyboardShortcut("o")
             AddFeedButton(model: model.feeds) { openWindow(id: "main") }
             Button("Import from HyperDM…") { inWindow { model.showImportSheet() } }
         }

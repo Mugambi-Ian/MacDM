@@ -47,6 +47,7 @@ extension QueueController {
     func reschedule() {
         guard isStarted, !isShutDown else { return }
 
+        stopBlockedSeeds()
         // Running jobs that may no longer run stop first, which frees their slots.
         for job in jobs.values where job.status == .running {
             if let reason = blockReason(for: job, startedByOwner: startedNow.contains(job.id)) {
@@ -66,10 +67,17 @@ extension QueueController {
         }
 
         // Steps 4 to 7: fill the free slots. There is no pre-emption.
-        var occupied = jobs.values.count { $0.status == .running && !startedNow.contains($0.id) }
+        var occupied = jobs.values.count { $0.status == .running && $0.kind != .torrent && !startedNow.contains($0.id) }
+        var torrentsRunning = jobs.values.count { $0.status == .running && $0.kind == .torrent && !startedNow.contains($0.id) }
         var starting: [Job.ID] = []
         for job in orderedJobs() where job.status == .queued {
-            if !startedNow.contains(job.id) {
+            if job.kind == .torrent {
+                // Torrents wait long for peers, so they have limits of their own (spec/13 section 20.11).
+                if !startedNow.contains(job.id) {
+                    guard torrentsRunning < TorrentLimits.downloads else { continue }
+                    torrentsRunning += 1
+                }
+            } else if !startedNow.contains(job.id) {
                 guard settings.maxRunningJobs <= 0 || occupied < settings.maxRunningJobs else { continue }
                 occupied += 1
             }
@@ -81,6 +89,7 @@ extension QueueController {
         }
         // All are `running` before any is launched, so each sees the final connection share.
         for id in starting { launch(id) }
+        startSeeds()
         applyEngineSettings()
         armTimers()
         updatePower()
@@ -96,7 +105,7 @@ extension QueueController {
 
     /// Step 8: a job's connection ceiling when the total is capped.
     func connectionPolicy(for job: Job) -> ConnectionPolicy {
-        let running = jobs.values.count { $0.status == .running }
+        let running = jobs.values.count { $0.status == .running && $0.kind != .torrent }
         guard settings.maxTotalConnections > 0, running > 0 else { return job.connectionPolicy }
         let ceiling = min(job.connectionPolicy.maximum, max(1, settings.maxTotalConnections / running))
         return switch job.connectionPolicy {
@@ -109,12 +118,16 @@ extension QueueController {
     func applyEngineSettings() {
         guard isStarted, !isShutDown else { return }
         let limits = currentLimits()
-        if limits != pushedLimits {
+        let share = torrentShare(of: limits.global)
+        if limits != pushedLimits || share != pushedTorrentShare {
             pushedLimits = limits
-            tellEngine { await $0.setLimits(global: limits.global, perJob: limits.perJob) }
+            pushedTorrentShare = share
+            let rest = limits.global.map { max(1, $0 - (share ?? 0)) }
+            tellEngine { await $0.setLimits(global: rest, perJob: limits.perJob) }
+            tellTorrents { await $0.setLimits(global: share.map { max(1, $0) }, perJob: limits.perJob) }
             summaryChanged()
         }
-        for (id, run) in runs where run.phase == .downloading && !run.isMedia {
+        for (id, run) in runs where run.phase == .downloading && run.backend.usesEngine {
             guard let job = jobs[id], job.status == .running else { continue }
             let policy = connectionPolicy(for: job)
             if pushedPolicies[id] != policy {

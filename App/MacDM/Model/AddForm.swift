@@ -46,6 +46,10 @@ final class AddForm {
     /// Drafts turned down because they are already listed.
     var duplicates: [(draft: JobDraft, existing: Job.ID, completed: Bool)] = []
     var rejection: String?
+    /// The torrent that the single link stands for.
+    let torrent = TorrentForm()
+    /// Web links whose server said that they are torrent files.
+    private var torrentLinks: Set<URL> = []
 
     /// What a browser handed over, by link: nothing of it goes to a link the owner types instead.
     let captured: [URL: JobDraft]
@@ -83,7 +87,8 @@ final class AddForm {
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty else { continue }
-            if !trimmed.contains(where: \.isWhitespace), let url = URL(string: trimmed), url.isWebURL {
+            if !trimmed.contains(where: \.isWhitespace), let url = URL(string: trimmed),
+               LinkInput.isLink(url) || LinkInput.isTorrentFile(url) {
                 urls.append(url)
             } else {
                 invalid.append(trimmed)
@@ -96,11 +101,23 @@ final class AddForm {
     var invalidLines: [String] { Self.parse(linkText).invalid }
     var mirrorMode: Bool { asMirrors && urls.count > 1 }
     var isSingle: Bool { urls.count == 1 || mirrorMode }
+    /// The one link, when it is a torrent. The sheet then shows the torrent instead of the connection.
+    var torrentURL: URL? {
+        let urls = urls
+        guard urls.count == 1, let url = urls.first,
+              TorrentLink.isTorrent(url, mimeType: captured[url]?.mimeType) || captured[url]?.kind == .torrent
+                || torrentLinks.contains(url) else { return nil }
+        return url
+    }
+    /// Looking at a magnet link or a file asks nobody. A web link is fetched.
+    var torrentTarget: URL? { torrentURL.flatMap { mayCheck || !$0.isWebURL ? $0 : nil } }
+    /// Peers and trackers may be asked about a magnet link.
+    var torrentLook: TorrentForm.Look? { torrentTarget.map { TorrentForm.Look(url: $0, mayAskPeers: mayCheck) } }
     /// The link that is checked, or would be if the owner asks.
-    var checkable: URL? { isSingle ? urls.first : nil }
+    var checkable: URL? { isSingle && torrentURL == nil ? urls.first : nil }
     var probeTarget: URL? { mayCheck ? checkable : nil }
     /// Shows the "Check Link" button.
-    var offersCheck: Bool { !mayCheck && checkable != nil }
+    var offersCheck: Bool { !mayCheck && (checkable != nil || torrentURL?.isWebURL == true) }
 
     /// Whether the browser's cookies or sign-in go with one of the links.
     var sendsBrowserSecrets: Bool {
@@ -116,7 +133,8 @@ final class AddForm {
         speedLimit.trimmingCharacters(in: .whitespaces).isEmpty || speedUnit.bytesPerSecond(speedLimit) != nil
     }
 
-    var canAdd: Bool { !urls.isEmpty && isHashValid && isLimitValid && !isRefused }
+    var canAdd: Bool { !urls.isEmpty && isHashValid && isLimitValid && !isRefused
+        && (torrentURL == nil || torrent.canAdd) }
     private var isRefused: Bool { if case .refused = probe { probeTarget != nil } else { false } }
 
     // MARK: Drafts
@@ -165,9 +183,24 @@ final class AddForm {
         return value.isEmpty || value.contains(where: \.isNewline) ? nil : value
     }
 
+    private func torrentDraft(_ url: URL) -> JobDraft {
+        let given = captured[url]
+        let name = clean(name)
+        // A web link that has not been fetched yet is fetched by the queue.
+        let preview = torrent.preview(of: url)
+        return JobDraft(
+            url: preview?.sourceURL ?? url, origin: origin, kind: preview == nil ? given?.kind : .torrent,
+            name: name ?? preview?.name ?? given?.name, explicitName: name != nil, mimeType: given?.mimeType,
+            destinationDirectory: directory == defaultDirectory ? nil : directory, category: category,
+            request: preview == nil ? request(for: url) : RequestContext(),
+            secrets: preview == nil ? secrets(for: url) : JobSecrets(),
+            speedLimit: speedUnit.bytesPerSecond(speedLimit), startPaused: !startImmediately, torrent: torrent.state(of: url))
+    }
+
     func drafts() -> [JobDraft] {
         let all = urls
         guard canAdd, let first = all.first else { return [] }
+        if let url = torrentURL { return [torrentDraft(url)] }
         let typedName = isSingle ? clean(name) : nil
         func draft(_ url: URL, mirrors: [URL] = []) -> JobDraft {
             let given = captured[url]
@@ -215,6 +248,11 @@ final class AddForm {
                 sources: [Source(url: url)], destinationDirectory: directory, request: request(for: url),
                 inlineSecrets: secrets(for: url)))
             try Task.checkCancellation()
+            if TorrentLink.isTorrentType(result.contentType) {
+                probe = .idle
+                torrentLinks.insert(url)
+                return
+            }
             probe = Self.isRefused(url, mimeType: result.contentType) ? .refused(JobError.streamingUnavailable.message) : .result(result)
         } catch is CancellationError {
         } catch let error as EngineError {
@@ -222,6 +260,15 @@ final class AddForm {
         } catch {
             probe = .failed(error.localizedDescription)
         }
+    }
+
+    /// Reads the torrent, and asks peers about a magnet link. Never blocks adding.
+    func runTorrent(_ queue: any QueueFacade, existing: (_ infoHash: String) -> Job.ID?) async {
+        guard let look = torrentLook else { return torrent.reset() }
+        let given = captured[look.url]
+        await torrent.run(look, JobDraft(url: look.url, origin: origin, kind: given?.kind, mimeType: given?.mimeType,
+                                         request: request(for: look.url), secrets: secrets(for: look.url)),
+                          queue: queue, existing: existing)
     }
 
     /// Submits and returns true when nothing is left to tell the owner.
@@ -240,7 +287,7 @@ final class AddForm {
             left.append(draft.url)
         }
         // Only what was not added stays in the sheet, so that Add can't add the rest twice.
-        if !left.isEmpty, !mirrorMode { linkText = left.map(\.absoluteString).joined(separator: "\n") }
+        if !left.isEmpty, !mirrorMode, torrentURL == nil { linkText = left.map(\.absoluteString).joined(separator: "\n") }
         return left.isEmpty
     }
 

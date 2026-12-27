@@ -208,8 +208,9 @@ final class NotificationService {
     }
 
     static func hostsOnly(_ text: String) -> String {
-        URLExtraction.urls(in: text).reduce(text) { result, url in
-            result.replacingOccurrences(of: url.absoluteString, with: url.host() ?? "")
+        URLExtraction.links(in: text).reduce(text) { result, url in
+            result.replacingOccurrences(of: url.absoluteString,
+                                        with: TorrentLink.isMagnet(url) ? String(localized: "magnet link") : url.host() ?? "")
         }
     }
 

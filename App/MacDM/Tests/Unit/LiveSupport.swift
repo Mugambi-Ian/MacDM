@@ -70,7 +70,7 @@ final class LiveApp {
                 LoopbackGuard.install(in: configuration, log: guardLog)
                 return URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
             },
-            time: time)
+            time: time, trackerSession: { [guardLog] in LoopbackGuard.install(in: $0, log: guardLog) })
         self.stack = stack
         model = AppModel(
             services: AppServices(queue: LiveQueue(stack: stack), settings: stack.settings, stack: stack, prompts: prompts,

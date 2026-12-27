@@ -108,7 +108,8 @@ extension QueueController {
     }
 
     private func expiry(of job: Job) -> Date? {
-        guard settings.removeCompletedAfterDays > 0, job.status == .completed, let completed = job.completedAt else { return nil }
+        guard settings.removeCompletedAfterDays > 0, job.status == .completed, !wantsSeeding(job),
+              let completed = job.completedAt else { return nil }
         return completed.addingTimeInterval(Double(settings.removeCompletedAfterDays) * 86_400)
     }
 
@@ -135,6 +136,7 @@ extension QueueController {
         guard isStarted, !isShutDown else { return }
         switch event {
         case .willSleep:
+            tellTorrents { await $0.checkpoint() }
             tellEngine { await $0.checkpointAll() }
             Task { [media] in await media.checkpoint() }
             let previous = storeChain
@@ -144,6 +146,8 @@ extension QueueController {
             }
         case .didWake:
             tellEngine { await $0.resetStallTimers() }
+            tellTorrents { await $0.networkDidChange() }
+            seedHolds = []
             // Time asleep counts no more against the network than against a download.
             if networkGraceTimer != nil { startNetworkGrace() }
             refreshSchedule()
@@ -153,6 +157,7 @@ extension QueueController {
             NSTimeZone.resetSystemTimeZone()
             refreshSchedule()
         case .volumesChanged:
+            seedHolds = []
             for (id, hold) in diskHolds where hold == .volumeUnavailable || hold == .error {
                 if let job = jobs[id], system.volumeAvailable(job.destinationDirectory) { releaseHold(id) }
             }
@@ -187,6 +192,8 @@ extension QueueController {
         pendingNetwork = nil
         let wasSatisfied = network.satisfied
         network = state
+        tellTorrents { await $0.networkDidChange() }
+        seedHolds = []
         if state.satisfied {
             endNetworkGrace()
             if !wasSatisfied {
