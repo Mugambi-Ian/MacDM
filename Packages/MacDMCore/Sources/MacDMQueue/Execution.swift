@@ -252,10 +252,9 @@ extension QueueController {
             return
         }
         if let reason = run.pauseReason {
-            let waitReason: WaitReason = reason == .networkUnavailable ? .network : .disk
-            engineHolds[id] = waitReason
+            hold(id, because: reason)
             setStatus(id, .waiting)
-            setActivity(id, JobActivity(waitReason: waitReason))
+            setActivity(id, JobActivity(waitReason: engineHolds[id]))
         } else {
             setStatus(id, .paused)
         }

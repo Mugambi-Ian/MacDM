@@ -17,6 +17,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     let settingsStore: any SettingsStoring
     let system: any SystemConditions
     let clock: any Clock<Duration>
+    let environment: QueueEnvironment
 
     var jobs: [Job.ID: Job] = [:]
     var settings = Settings()
@@ -31,6 +32,20 @@ public actor QueueController: DraftAccepting, JobInserting {
     var startedNow: Set<Job.ID> = []
     /// Jobs the engine paused by itself. They stay `waiting` until the hold is cleared.
     var engineHolds: [Job.ID: WaitReason] = [:]
+    /// What each disk hold waits for.
+    var diskHolds: [Job.ID: DiskHold] = [:]
+    var holdPoll: Task<Void, Never>?
+    /// The path as last reported, and as taken into use after the debounce.
+    var rawNetwork = NetworkState()
+    var network = NetworkState()
+    var pendingNetwork: NetworkState?
+    var networkDebounceTimer: Task<Void, Never>?
+    var networkGraceTimer: Task<Void, Never>?
+    /// The path has been lost for 30 s, so running jobs stop.
+    var networkGraceExpired = false
+    var timetable: Timetable?
+    var boundaryTimer: (date: Date, task: Task<Void, Never>)?
+    var monitors: [Task<Void, Never>] = []
     var activities: [Job.ID: JobActivity] = [:]
     var latestProgress: [Job.ID: JobProgress] = [:]
     var retries: [Job.ID: Task<Void, Never>] = [:]
@@ -48,6 +63,15 @@ public actor QueueController: DraftAccepting, JobInserting {
     public init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
                 jobs: any JobStoring, resume: any ResumeStoring, secrets: any SecretStoring,
                 settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>) {
+        self.init(engine: engine, media: media, post: post, jobs: jobs, resume: resume, secrets: secrets,
+                  settings: settings, system: system, clock: clock, environment: QueueEnvironment())
+    }
+
+    init(engine: any Downloading, media: any MediaDownloading, post: any PostProcessing,
+         jobs: any JobStoring, resume: any ResumeStoring, secrets: any SecretStoring,
+         settings: any SettingsStoring, system: any SystemConditions, clock: any Clock<Duration>,
+         environment: QueueEnvironment) {
+        self.environment = environment
         self.engine = engine
         self.media = media
         self.post = post
@@ -76,13 +100,22 @@ public actor QueueController: DraftAccepting, JobInserting {
 
     // MARK: Lifecycle
 
-    /// Loads jobs and settings, recovers interrupted jobs, and runs the scheduler once.
+    /// Loads jobs and settings, recovers interrupted jobs, takes the current network state, and runs
+    /// the scheduler once.
     public func start() async throws {
         guard !isStarted, !isShutDown else { return }
         let loadedSettings = try await settingsStore.load()
         let loadedJobs = try await jobStore.loadAll()
+        let updates = system.networkUpdates()
+        var initialNetwork: NetworkState?
+        for await state in updates {
+            initialNetwork = state
+            break
+        }
         guard !isStarted, !isShutDown else { return }
         settings = loadedSettings
+        // A summary asked for before now was worked out from the default settings.
+        timetable = nil
         for var job in loadedJobs where jobs[job.id] == nil {
             let saved = job.status
             job.recoverAfterLaunch()
@@ -90,6 +123,11 @@ public actor QueueController: DraftAccepting, JobInserting {
             if job.status != saved { persist(job) }
         }
         isStarted = true
+        if let initialNetwork {
+            rawNetwork = initialNetwork
+            network = initialNetwork
+        }
+        monitor(network: updates, events: system.systemEvents())
         for job in orderedJobs() { emit(.jobChanged(job)) }
         reschedule()
         summaryChanged()
@@ -104,6 +142,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         retries = [:]
         summaryCooldown?.cancel()
         summaryCooldown = nil
+        stopMonitoring()
 
         for (id, run) in runs {
             // A job in `processing` keeps that status: launch recovery queues it again, unless
@@ -114,6 +153,7 @@ public actor QueueController: DraftAccepting, JobInserting {
         for task in Array(teardowns.values) { await task.value }
         await settle()
         try? await jobStore.flush()
+        updatePower()
         for continuation in subscribers.values { continuation.finish() }
         subscribers = [:]
     }
@@ -318,8 +358,7 @@ public actor QueueController: DraftAccepting, JobInserting {
     public func settingsDidChange() async {
         guard let loaded = try? await settingsStore.load(), !isShutDown else { return }
         settings = loaded
-        reschedule()
-        summaryChanged()
+        refreshSchedule()
         await settle()
     }
 
@@ -354,14 +393,4 @@ public actor QueueController: DraftAccepting, JobInserting {
         await storeChain?.value
         await engineChain?.value
     }
-}
-
-/// Network path, volumes, and free space from the system. System notifications are passed in by the
-/// app, which can import AppKit.
-public final class LiveSystemConditions: SystemConditions {
-    public init(systemEvents: AsyncStream<SystemEvent>) { fatalError("WP9") }
-    public func networkUpdates() -> AsyncStream<NetworkState> { fatalError("WP9") }
-    public func volumeAvailable(_ path: String) -> Bool { fatalError("WP9") }
-    public func freeSpace(_ path: String) -> Int64? { fatalError("WP9") }
-    public func systemEvents() -> AsyncStream<SystemEvent> { fatalError("WP9") }
 }
