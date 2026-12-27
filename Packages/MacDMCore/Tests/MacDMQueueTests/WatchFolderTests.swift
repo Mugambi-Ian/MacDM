@@ -116,3 +116,41 @@ extension Rig {
     #expect(problems.withLock { $0 } == 1)
     await watch.stop()
 }
+
+/// The file that is added is the one that is deleted or put away, and it stays in the folder.
+@Test(arguments: [true, false]) func aFileThatTakesThePlaceOfAnotherIsNotPutAwayUnseen(deletes: Bool) async throws {
+    let folder = try TemporaryDirectory()
+    let clock = ManualClock()
+    let file = folder.url.appending(path: "a.torrent"), looked = Mutex<[String]>([])
+    let watch = WatchFolder(folder: folder.url.path(percentEncoded: false), deletes: deletes, clock: clock) { url in
+        let text = String(decoding: (try? Data(contentsOf: url)) ?? Data(), as: UTF8.self)
+        looked.withLock { $0.append(text) }
+        // Saved again meanwhile.
+        if text == "one" { try? Data("two!".utf8).write(to: file) }
+        return .added(UUID())
+    } report: { _ in }
+    try Data("one".utf8).write(to: file)
+    await watch.start()
+    await eventually {
+        await clock.advance(by: .milliseconds(500))
+        return !FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
+    }
+    #expect(looked.withLock { $0 } == ["one", "two!"])
+    await watch.stop()
+}
+
+@Test func filesAreNotPutAwayThroughALink() async throws {
+    let folder = try TemporaryDirectory(), elsewhere = try TemporaryDirectory()
+    let clock = ManualClock(), problems = Mutex(0)
+    try FileManager.default.createSymbolicLink(at: folder.url.appending(path: "Added"), withDestinationURL: elsewhere.url)
+    try Data("one".utf8).write(to: folder.url.appending(path: "a.torrent"))
+    let watch = WatchFolder(folder: folder.url.path(percentEncoded: false), deletes: false, clock: clock) { _ in .added(UUID()) }
+        report: { _ in problems.withLock { $0 += 1 } }
+    await watch.start()
+    await eventually {
+        await clock.advance(by: .milliseconds(500))
+        return problems.withLock { $0 } == 1
+    }
+    #expect(names(folder.url) == ["Added", "a.torrent"] && names(elsewhere.url).isEmpty)
+    await watch.stop()
+}
