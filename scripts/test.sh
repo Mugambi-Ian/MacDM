@@ -2,6 +2,7 @@
 # Runs the tests. Tests start and stop the range server themselves.
 #   scripts/test.sh            everything
 #   scripts/test.sh Engine     one module (MacDMEngineTests)
+#   MACDM_SKIP_UI_TESTS=1      skip the UI tests, which take over the screen
 set -euo pipefail
 cd "${0:A:h}/.."
 package=Packages/MacDMCore
@@ -21,8 +22,13 @@ swift test --package-path $package --parallel
 print "== UI smoke tests"
 if grep -q "^  MacDMUITests:" project.yml; then
     scripts/build.sh >/dev/null
+    only=()
+    if [[ ${MACDM_SKIP_UI_TESTS:-0} == 1 ]]; then
+        print "UI tests skipped (MACDM_SKIP_UI_TESTS=1); running app unit tests only"
+        only=(-only-testing:MacDMTests)
+    fi
     xcodebuild -project MacDM.xcodeproj -scheme MacDM -destination "platform=macOS,arch=$(uname -m)" \
-        -derivedDataPath build/DerivedData -quiet test
+        -derivedDataPath build/DerivedData -quiet test $only
 else
     print "skipped: no MacDMUITests target yet"
 fi

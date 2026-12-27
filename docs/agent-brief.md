@@ -25,6 +25,16 @@ worktrees. Stay inside the files your work package owns.
    The 50 ms write limit applies to a save after changing one job among 5,000; a cold full encode is
    measured and reported, not gated.
 
+5. **UI tests take over the screen and the owner is using this Mac.** Write UI tests where your
+   brief asks, but do not run the `MacDMUITests` target. Run `MACDM_SKIP_UI_TESTS=1 scripts/test.sh`,
+   which runs the package tests and the app unit tests only. Do not launch the app in the
+   foreground repeatedly; one short launch through `scripts/run.sh` to confirm it starts is enough.
+6. **Queue order display.** The table shows priority first, then queue index, as built in WP6. A
+   drag cannot cross a priority boundary. This stays.
+7. **Tests that start child processes** must not pass the parent's `--filter` to the child and must
+   not call `waitUntilExit` from async code (use the termination handler). A runaway test in WP2
+   forked for several minutes; do not repeat it.
+
 ## Contracts are frozen
 
 `MacDMModels` and every public signature created in WP0 are frozen. Implement the bodies marked
