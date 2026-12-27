@@ -7,3 +7,6 @@ xcuserdata/
 *.macdmpart
 .swiftpm/
 __pycache__/
+
+# IDE folders
+.idea/
