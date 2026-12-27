@@ -138,6 +138,8 @@ public struct PostEnvironment: Sendable {
     public var prompt: any OwnerPrompting
     public var tools: any ToolLocating
     public var clock: any Clock<Duration>
+    /// The date, for ages measured against the dates stored in jobs.
+    public var now: @Sendable () -> Date = { .now }
 
     public init(paths: AppPaths, settings: @escaping @Sendable () -> Settings, resumeStore: any ResumeStoring,
                 secrets: any SecretStoring, allJobs: @escaping @Sendable () async -> [Job], system: any SystemActions,
