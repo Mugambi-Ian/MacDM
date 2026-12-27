@@ -39,6 +39,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var connections: Int? { isRunning ? progress?.connectionsActive : nil }
 
     var torrent: TorrentActivity? { activity.torrent }
+    /// Of the first tracker. Only the host: an address can hold a passkey.
+    var trackerHost: String? { job.torrent?.trackers.lazy.compactMap(\.first).first.map(TrackerValue.host) }
     var uploadSpeed: Double? { torrent?.uploadBytesPerSecond }
     var uploaded: Int64? { job.torrent.map { torrent?.uploadedBytes ?? $0.uploadedBytes } }
     var ratio: Double? {

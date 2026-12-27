@@ -63,6 +63,10 @@ final class InspectorModel {
     @ObservationIgnored var trackerRowToSelect: String?
     @ObservationIgnored weak var undoManager: UndoManager?
     var fileSelection: Set<String> = []
+    var fileSearch = "" {
+        // Nothing may be changed that is no longer on screen.
+        didSet { if fileSearch != oldValue { fileSelection = [] } }
+    }
     var peerSort = PeerSort(column: .address, ascending: true) {
         didSet {
             guard peerSort != oldValue else { return }
@@ -91,6 +95,14 @@ final class InspectorModel {
     var row: JobRow? {
         if case .torrent(let id) = target { return app.boxes[id]?.row }
         return nil
+    }
+
+    var speeds: SpeedLog? { job.flatMap { app.torrentSpeeds[$0.id] } }
+
+    /// Every file and folder, or the files whose name or folder holds what is searched for.
+    var shownFiles: [FileNode] {
+        let query = fileSearch.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty ? files.roots : files.matching(query)
     }
 
     private func sortPeers() {
@@ -131,6 +143,7 @@ final class InspectorModel {
         peerSelection = []
         trackerSelection = []
         fileSelection = []
+        fileSearch = ""
         hideAddresses()
         trackerProblem = nil
         trackerRowToSelect = nil
@@ -251,6 +264,10 @@ final class InspectorModel {
     /// Without looking at the disk, for the state of a button.
     func canReveal(_ ids: Set<String>) -> Bool {
         isComplete && ids.contains { files.node($0)?.isFinished == true }
+    }
+
+    func openFiles(_ ids: Set<String>) {
+        app.open(finishedFiles(ids))
     }
 
     func revealFiles(_ ids: Set<String>) {

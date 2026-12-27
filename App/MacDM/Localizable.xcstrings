@@ -322,6 +322,12 @@
     "Add…" : {
 
     },
+    "All Torrents" : {
+
+    },
+    "All Torrents; Seeding, Downloading and Paused torrents" : {
+
+    },
     "API key" : {
 
     },
@@ -652,6 +658,9 @@
     "Completed" : {
 
     },
+    "Completed On" : {
+
+    },
     "Connected (last seen %@)" : {
 
     },
@@ -780,6 +789,9 @@
     "Diagnostics list versions, settings without passwords, and numbers of downloads. They contain no links, cookies, or tokens." : {
 
     },
+    "Direction" : {
+
+    },
     "Disable" : {
 
     },
@@ -835,6 +847,9 @@
 
     },
     "Download Immediately" : {
+
+    },
+    "Download Limit" : {
 
     },
     "Download Schedule" : {
@@ -934,6 +949,9 @@
 
     },
     "Enter at least one tracker address." : {
+
+    },
+    "Errored" : {
 
     },
     "Every paired browser stops working until you paste the new token into its extension." : {
@@ -1468,6 +1486,9 @@
     "No Search Sources" : {
 
     },
+    "No Speeds Yet" : {
+
+    },
     "No Torrent Selected" : {
 
     },
@@ -1995,6 +2016,9 @@
     "Run after each download" : {
 
     },
+    "Search Files" : {
+
+    },
     "SHA-256" : {
 
     },
@@ -2199,6 +2223,9 @@
     "Speed limit for all downloads" : {
 
     },
+    "Speed over the last 30 minutes" : {
+
+    },
     "Speed over the last minute" : {
 
     },
@@ -2334,6 +2361,9 @@
     "The import did not finish. Try again." : {
 
     },
+    "The last 30 minutes, since MacDM was opened." : {
+
+    },
     "The lower limit applies while both do." : {
 
     },
@@ -2433,6 +2463,9 @@
     "These settings arrive in a later update." : {
 
     },
+    "They are recorded while the torrent downloads or seeds" : {
+
+    },
     "This Mac lets the peer download" : {
 
     },
@@ -2490,6 +2523,9 @@
     "Torrents" : {
 
     },
+    "Torrents: %@" : {
+
+    },
     "Torznab address" : {
 
     },
@@ -2524,6 +2560,12 @@
 
     },
     "Until then, 7-Zip from Homebrew can extract other kinds of archives, but not RAR." : {
+
+    },
+    "Upload" : {
+
+    },
+    "Upload %@" : {
 
     },
     "URL" : {

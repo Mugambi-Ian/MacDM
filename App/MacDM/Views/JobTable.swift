@@ -17,7 +17,8 @@ enum TableColumnID {
     static let storageKey = "tableColumns"
 
     static func isDefaultVisible(_ column: SortColumn) -> Bool {
-        ![.connections, .category, .host, .priority, .seeds, .peers, .ratio, .uploaded, .uploadSpeed].contains(column)
+        ![.connections, .category, .host, .priority, .seeds, .peers, .ratio, .uploaded, .uploadSpeed,
+          .downloadLimit, .tracker, .completedOn].contains(column)
     }
 
     static func title(_ column: SortColumn) -> String {
@@ -37,6 +38,9 @@ enum TableColumnID {
         case .ratio: String(localized: "Ratio")
         case .uploaded: String(localized: "Uploaded")
         case .uploadSpeed: String(localized: "Upload Speed")
+        case .downloadLimit: String(localized: "Download Limit")
+        case .tracker: String(localized: "Tracker")
+        case .completedOn: String(localized: "Completed On")
         }
     }
 }
@@ -201,6 +205,29 @@ struct JobTable: View {
                 .customizationID(SortColumn.uploadSpeed.rawValue)
                 .defaultVisibility(.hidden)
             }
+
+            Group {
+                TableColumn(TableColumnID.title(.downloadLimit), sortUsing: ColumnSort(column: .downloadLimit)) { box in
+                    TextCell(box: box) { $0.job.speedLimit.map { Format.speed(Double($0)) } ?? Format.none }
+                }
+                .width(min: 60, ideal: 100)
+                .customizationID(SortColumn.downloadLimit.rawValue)
+                .defaultVisibility(.hidden)
+
+                TableColumn(TableColumnID.title(.tracker), sortUsing: ColumnSort(column: .tracker)) { box in
+                    TextCell(box: box) { $0.trackerHost ?? Format.none }
+                }
+                .width(min: 80, ideal: 140)
+                .customizationID(SortColumn.tracker.rawValue)
+                .defaultVisibility(.hidden)
+
+                TableColumn(TableColumnID.title(.completedOn), sortUsing: ColumnSort(column: .completedOn)) { box in
+                    TextCell(box: box) { $0.job.completedAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? Format.none }
+                }
+                .width(min: 80, ideal: 150)
+                .customizationID(SortColumn.completedOn.rawValue)
+                .defaultVisibility(.hidden)
+            }
         } rows: {
             ForEach(model.visible) { box in
                 TableRow(box).itemProvider { Self.itemProvider(for: box.row.job) }
@@ -281,7 +308,9 @@ struct JobTable: View {
                 ContentUnavailableView("Nothing Failed", systemImage: "checkmark.circle")
             } else if model.sidebar == .seeding {
                 ContentUnavailableView("Nothing Is Seeding", systemImage: "arrow.up.circle")
-            } else if model.sidebar == .torrents {
+            } else if model.sidebar == .torrentsFailed {
+                ContentUnavailableView("Nothing Failed", systemImage: "checkmark.circle")
+            } else if SidebarItem.torrentGroup.contains(model.sidebar) {
                 ContentUnavailableView("No Torrents", systemImage: SidebarItem.torrents.symbol,
                                        description: Text("Paste a magnet link or drag a torrent file here"))
             } else {

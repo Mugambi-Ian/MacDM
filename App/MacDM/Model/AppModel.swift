@@ -22,6 +22,8 @@ final class AppModel {
     private(set) var visible: [RowBox] = []
     /// The last 60 speed samples per running job, one a second.
     private(set) var speedHistory: [Job.ID: [Double]] = [:]
+    /// The last half hour of every torrent that is active, both ways.
+    private(set) var torrentSpeeds: [Job.ID: SpeedLog] = [:]
 
     // MARK: View state
 
@@ -218,6 +220,10 @@ final class AppModel {
         case .activity(let id, let activity):
             // A torrent reports every second; a row that has nothing new is not redrawn.
             if let box = boxes[id], box.row.activity != activity { box.row.activity = activity }
+            if let torrent = activity.torrent, let row = boxes[id]?.row {
+                torrentSpeeds[id, default: SpeedLog()].add(
+                    down: row.speed ?? 0, up: torrent.uploadBytesPerSecond, at: now())
+            }
             if activity.torrent != nil, sort.column?.isVolatile == true { scheduleResort() }
         case .summary(let new):
             // The queue sends a summary after the progress it counts: the rows change with it.
@@ -267,6 +273,7 @@ final class AppModel {
         lastApplied[id] = nil
         lastSample[id] = nil
         speedHistory[id] = nil
+        torrentSpeeds[id] = nil
         if detailsID == id { detailsID = nil }
         setNeedsRebuild()
     }
@@ -352,11 +359,11 @@ final class AppModel {
         var members: [SidebarItem: [Job.ID]] = [:]
         var counts: [SidebarItem: Int] = [:]
         for job in jobs {
-            for item in SidebarItem.library where item.contains(job) { members[item, default: []].append(job.id) }
+            for item in SidebarItem.filters where item.contains(job) { members[item, default: []].append(job.id) }
             members[.category(job.category), default: []].append(job.id)
             if job.status != .completed { counts[.category(job.category), default: 0] += 1 }
         }
-        for item in [SidebarItem.all, .active, .queued, .failed, .seeding] { counts[item] = members[item]?.count ?? 0 }
+        for item in [SidebarItem.all, .active, .queued, .failed, .seeding, .torrentsDownloading, .torrentsPaused, .torrentsFailed] { counts[item] = members[item]?.count ?? 0 }
         membership = members
         badges = counts
         refreshVisible()

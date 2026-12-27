@@ -217,7 +217,7 @@ extension AppModel {
         }
     }
 
-    private func open(_ files: [URL]) {
+    func open(_ files: [URL]) {
         for file in files {
             if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
                 system.open(file)
