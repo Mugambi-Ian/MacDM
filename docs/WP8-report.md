@@ -40,7 +40,8 @@ should connect `FeedsModel.feedsDidChange` to refresh the model's copy.
 
 ## Not available yet
 
-- HLS and DASH links fail with an explanation (WP18).
+- HLS and DASH links fail with an explanation. The HLS downloader (WP18) exists but is not connected:
+  `CoreStack` still builds `UnavailableMedia`. Torrents, feeds and the capture server are not connected either.
 - A SHA-256 given with a download is stored but not checked (WP21).
 - Archives are not extracted and no password is asked for (WP22).
 - Commands, webhook, and after-all actions do nothing (WP23).

@@ -1,7 +1,7 @@
 import Foundation
 import MacDMModels
 
-/// Stands in for the stream downloader until it is built, so that an HLS or DASH link fails with a
+/// Stands in for `MediaDownloader` until that is wired in, so that an HLS or DASH link fails with a
 /// clear message.
 struct UnavailableMedia: MediaDownloading {
     private static let explanation = "Video streams (HLS and DASH) can't be downloaded yet."
