@@ -22,7 +22,11 @@ struct ExtensionSetupSections: View {
                 StatusLabel(text: setup.connectionText, isGood: setup.isConnected(setup.selected))
             }
         } footer: {
-            Text("This is updated while the window is open. The browser may save its list of extensions only a while after you load one.")
+            if case .profile = setup.selected {
+                Text("This is updated while the window is open. A browser may save its list of extensions only a while after you load one.")
+            } else {
+                Text("This is updated while the window is open.")
+            }
         }
         if setup.selected == .safari { safari } else { chromium(setup.selected.browserName) }
     }

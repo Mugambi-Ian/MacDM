@@ -51,19 +51,7 @@ struct BrowserImportSections: View {
             }
         } else {
             Section {
-                ForEach(session.rows) { row in
-                    Toggle(isOn: Binding(get: { session.selected.contains(row.id) && row.canImport },
-                                         set: { if $0 { session.selected.insert(row.id) } else { session.selected.remove(row.id) } })) {
-                        Text(verbatim: row.title)
-                        if row.isProblem {
-                            Label { Text(verbatim: row.detail) } icon: { Image(systemName: "exclamationmark.triangle") }
-                        } else {
-                            Text(verbatim: row.detail)
-                        }
-                    }
-                    .toggleStyle(.checkbox)
-                    .disabled(!row.canImport)
-                }
+                ForEach(session.rows) { row in profile(row) }
             } header: {
                 HStack {
                     Text("Browser Profiles")
@@ -73,8 +61,27 @@ struct BrowserImportSections: View {
                         .font(.body)
                 }
             }
-            if session.rows.contains(where: \.canImport) { kinds }
+            if session.rows.contains(where: \.canImport) { kinds.toggleStyle(.checkbox) }
             leftOut
+        }
+    }
+
+    @ViewBuilder private func profile(_ row: BrowserImportRow) -> some View {
+        if row.canImport {
+            Toggle(isOn: Binding(get: { session.selected.contains(row.id) },
+                                 set: { if $0 { session.selected.insert(row.id) } else { session.selected.remove(row.id) } })) {
+                Text(verbatim: row.title)
+                Text(verbatim: row.detail)
+            }
+            .toggleStyle(.checkbox)
+        } else {
+            Label {
+                Text(verbatim: row.title)
+                Text(verbatim: row.detail)
+            } icon: {
+                Image(systemName: row.isProblem ? "exclamationmark.triangle" : "minus").foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -176,6 +183,7 @@ struct BrowserImportSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding([.horizontal, .top], 20)
+            .padding(.bottom, 6)
             Form { BrowserImportSections(session: session, removesCompletedAfterDays: model.settings.removeCompletedAfterDays) }
                 .formStyle(.grouped)
                 .frame(height: 400)

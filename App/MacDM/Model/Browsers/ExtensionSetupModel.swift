@@ -149,6 +149,11 @@ final class ExtensionSetupModel {
 
     // MARK: Steps
 
+    /// One at a time: each step copies something else, so what an earlier one said is no longer so.
+    private func note(_ step: Step, _ text: String?) {
+        notes = text.map { [step: $0] } ?? [:]
+    }
+
     /// Browsers refuse to be opened at their own pages from outside, or open an empty tab instead.
     /// So the address is copied as well.
     func openExtensionsPage() async {
@@ -160,9 +165,9 @@ final class ExtensionSetupModel {
             arguments = ["--profile-directory=\(profile.directoryName)", browser.extensionsPage]
         }
         let opened = await app.system.openApplication(browser.bundleIdentifier, arguments: arguments)
-        notes[.page] = opened
+        note(.page, opened
             ? String(localized: "Address copied. If the extensions page is not in front, paste it into the address bar.")
-            : String(localized: "\(browser.name) could not be opened. The address is copied: open \(browser.name) and paste it into the address bar.")
+            : String(localized: "\(browser.name) could not be opened. The address is copied: open \(browser.name) and paste it into the address bar."))
     }
 
     func showFolder() {
@@ -172,20 +177,20 @@ final class ExtensionSetupModel {
             app.system.copy(path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path)
             app.desktop?.didWritePasteboard()
             app.system.reveal([folder])
-            notes[.folder] = String(localized: "Path copied. In the browser’s dialog, press ⇧⌘G and paste it, or drag the folder in from the Finder.")
+            note(.folder, String(localized: "Path copied. In the browser’s dialog, press ⇧⌘G and paste it, or drag the folder in from the Finder."))
         } catch {
-            notes[.folder] = String(localized: "The extension folder could not be prepared. Reinstall MacDM.")
+            note(.folder, String(localized: "The extension folder could not be prepared. Reinstall MacDM."))
         }
     }
 
     func copyToken() async {
         await capture.copyToken()
-        notes[.token] = capture.copyMessage
+        note(.token, capture.copyMessage)
     }
 
     func openSafariSettings() async {
-        notes[.safari] = await app.system.openSafariExtensionSettings()
-            ? nil : String(localized: "Safari could not open its settings. Choose Safari > Settings, then Extensions.")
+        note(.safari, await app.system.openSafariExtensionSettings()
+            ? nil : String(localized: "Safari could not open its settings. Choose Safari > Settings, then Extensions."))
     }
 
     func turnOnCapture() async {

@@ -51,7 +51,7 @@ struct WelcomeView: View {
                         }
                     }
                 } footer: {
-                    Text("To see these steps again, choose Help > Welcome to MacDM….")
+                    Text("To see these steps again, choose Help > Welcome to MacDM.")
                 }
             }
         }
@@ -65,6 +65,7 @@ struct WelcomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding([.horizontal, .top], 20)
+            .padding(.bottom, 6)
             Form { sections() }.formStyle(.grouped)
         }
     }
@@ -140,45 +141,49 @@ struct HyperDMImportSection: View {
 
     var body: some View {
         Section("Hyper Download Manager") {
-            switch session.phase {
-            case .loading:
+            Group { rows }.toggleStyle(.checkbox)
+        }
+    }
+
+    @ViewBuilder private var rows: some View {
+        switch session.phase {
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Reading…")
+            }
+        case .preview: preview
+        case .committing:
+            if let current = session.current, let fraction = current.fraction {
+                ProgressView(value: fraction) { Text("Copying “\(current.name)”…").lineLimit(1).truncationMode(.middle) }
+            } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Reading…")
+                    Text("Importing…")
                 }
-            case .preview: preview
-            case .committing:
-                if let current = session.current, let fraction = current.fraction {
-                    ProgressView(value: fraction) { Text("Copying “\(current.name)”…").lineLimit(1).truncationMode(.middle) }
-                } else {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Importing…")
+            }
+        case .finished(let report):
+            Label {
+                Text(ImportWording.totals(report))
+                Text(ImportWording.settings(report))
+            } icon: {
+                Image(systemName: "checkmark.circle")
+            }
+            DisclosureGroup("Details", isExpanded: $showsList) {
+                ForEach(report.jobs, id: \.id) { entry in
+                    LabeledContent {
+                        Text(ImportWording.result(entry))
+                    } label: {
+                        Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
+                        if let reason = entry.reason { Text(verbatim: reason) }
                     }
                 }
-            case .finished(let report):
-                Label {
-                    Text(ImportWording.totals(report))
-                    Text(ImportWording.settings(report))
-                } icon: {
-                    Image(systemName: "checkmark.circle")
-                }
-                DisclosureGroup("Details", isExpanded: $showsList) {
-                    ForEach(report.jobs, id: \.id) { entry in
-                        LabeledContent {
-                            Text(ImportWording.result(entry))
-                        } label: {
-                            Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
-                            if let reason = entry.reason { Text(verbatim: reason) }
-                        }
-                    }
-                }
-            case .failed(let message):
-                LabeledContent {
-                    Button("Try Again") { Task { await session.load() } }
-                } label: {
-                    Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.triangle") }
-                }
+            }
+        case .failed(let message):
+            LabeledContent {
+                Button("Try Again") { Task { await session.load() } }
+            } label: {
+                Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.triangle") }
             }
         }
     }
@@ -188,7 +193,6 @@ struct HyperDMImportSection: View {
             Text("Import downloads")
             Text(session.subtitle)
         }
-        .toggleStyle(.checkbox)
         if session.isHyperDMRunning {
             LabeledContent {
                 Button("Check Again") { Task { await session.load() } }.disabled(session.isChecking)

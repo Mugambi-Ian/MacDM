@@ -114,10 +114,10 @@ final class WelcomeModel {
 
     var outcomes: [Outcome] {
         var result = [Outcome(
-            id: .folder, title: String(localized: "Downloads are saved in \(FolderLabel.name(app.settings.downloadDirectory))"),
+            id: .folder, title: String(localized: "Download folder: \(FolderLabel.name(app.settings.downloadDirectory))"),
             detail: String(localized: "Change it in Settings > General."), isDone: true)]
         if let hyperDM {
-            let place = String(localized: "Choose File > Import from HyperDM… at any time.")
+            let place = String(localized: "Choose File > Import from HyperDM at any time.")
             if case .finished(let report) = hyperDM.phase {
                 let count = report.jobs.count { $0.result != .skipped }
                 result.append(Outcome(id: .hyperDM, title: String(localized: "Imported from Hyper Download Manager: \(count.formatted())"),
@@ -129,15 +129,15 @@ final class WelcomeModel {
         }
         if case .finished(let summary) = browsers.phase {
             result.append(Outcome(id: .browsers, title: String(localized: "Imported from browsers: \(summary.total.formatted())"),
-                                  detail: String(localized: "To import again, choose File > Import from Browser…. Nothing is added twice."), isDone: true))
+                                  detail: String(localized: "To import again, choose File > Import from Browser. Nothing is added twice."), isDone: true))
         } else {
             result.append(Outcome(id: .browsers, title: String(localized: "Nothing was imported from browsers"),
-                                  detail: String(localized: "Choose File > Import from Browser… at any time."), isDone: false))
+                                  detail: String(localized: "Choose File > Import from Browser at any time."), isDone: false))
         }
         let names = setup.connectedNames
         result.append(names.isEmpty
             ? Outcome(id: .browserExtension, title: String(localized: "No browser is connected yet"),
-                      detail: String(localized: "Choose Help > Set Up Browser Extension…, or open Settings > Capture."), isDone: false)
+                      detail: String(localized: "Choose Help > Set Up Browser Extension, or open Settings > Capture."), isDone: false)
             : Outcome(id: .browserExtension, title: String(localized: "Connected: \(names.formatted(.list(type: .and)))"),
                       detail: String(localized: "File types and sites are in Settings > Capture."), isDone: true))
         return result

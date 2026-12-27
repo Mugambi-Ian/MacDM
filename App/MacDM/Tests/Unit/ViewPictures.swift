@@ -338,7 +338,6 @@ struct ViewPictures {
         try await Camera.take("extension-connected", width: 580, height: .fixed(620), then: {
             await setup?.openExtensionsPage()
             setup?.showFolder()
-            await setup?.copyToken()
         }) { window([.chrome], control) }
         try await Camera.take("extension-safari", width: 580, height: .fixed(620)) { window([], FakeCapture()) }
         try await Camera.take("extension-captureOff", width: 580, height: .fixed(620)) { window([.chrome], UnavailableCapture()) }

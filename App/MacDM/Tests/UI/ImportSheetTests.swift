@@ -79,6 +79,12 @@ final class ImportSheetTests: XCTestCase {
         try XCTSkipIf(!NSRunningApplication.runningApplications(withBundleIdentifier: "com.hyperdm.hdm").isEmpty,
                       "With HyperDM running nothing can be continued.")
         app.launch()
+        // The first launch brings the welcome window; the sheet is opened by itself.
+        let welcome = app.windows["Welcome to MacDM"]
+        XCTAssertTrue(welcome.waitForExistence(timeout: 10))
+        welcome.buttons["Not Now"].click()
+        app.menuBars.menuBarItems["File"].click()
+        app.menuBars.menuItems["Import from HyperDM…"].click()
         XCTAssertTrue(app.sheets.buttons["Import"].waitForExistence(timeout: 10))
         XCTAssertTrue(text(beginning: "Import and continue from").waitForExistence(timeout: 5))
         XCTAssertTrue(text(beginning: "start from the beginning").exists)
@@ -87,12 +93,20 @@ final class ImportSheetTests: XCTestCase {
         XCTAssertFalse(app.sheets.firstMatch.waitForExistence(timeout: 2))
     }
 
-    func testU10_dontAskAgainClosesTheSheet() {
+    /// Every step can be passed over, and the window does not come back by itself.
+    func testTheWelcomeWindowComesOnce() {
         app.launch()
-        let button = app.sheets.buttons["Don’t Ask Again"].exists
-            ? app.sheets.buttons["Don’t Ask Again"] : app.sheets.buttons["Don't Ask Again"]
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        button.click()
-        XCTAssertFalse(app.sheets.firstMatch.waitForExistence(timeout: 2))
+        let welcome = app.windows["Welcome to MacDM"]
+        XCTAssertTrue(welcome.waitForExistence(timeout: 10))
+        welcome.buttons["Continue"].click()
+        XCTAssertTrue(welcome.buttons["Import"].waitForExistence(timeout: 10))
+        welcome.buttons["Not Now"].click()
+        welcome.buttons["Continue"].click()
+        welcome.buttons["Done"].click()
+        XCTAssertFalse(welcome.waitForExistence(timeout: 2))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.windows["MacDM"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.windows["Welcome to MacDM"].waitForExistence(timeout: 3))
     }
 }
