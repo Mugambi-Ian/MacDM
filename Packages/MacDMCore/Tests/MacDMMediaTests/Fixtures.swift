@@ -33,6 +33,10 @@ extension Trait where Self == ConditionTrait {
     static var needsFFmpeg: Self { .enabled(if: Tools.areThere, "ffmpeg and ffprobe are not installed (brew install ffmpeg)") }
 }
 
+/// Everything that runs ffmpeg, one test at a time: many encoders at once would slow down the timing
+/// tests of other modules. Each format adds a suite of its own.
+@Suite(.needsFFmpeg, .serialized) enum FFmpegTests {}
+
 /// `RangeServer`, ended without `Process.waitUntilExit()`, which may hang on a concurrency thread.
 final class TestServer: Sendable {
     private let inner: RangeServer
@@ -65,16 +69,16 @@ struct Fixture {
     static let seconds = 6.0
     let server: TestServer
 
-    private func ffmpeg(_ arguments: [String]) async throws {
+    func ffmpeg(_ arguments: [String]) async throws {
         try await Tools.run(try #require(Tools.ffmpeg), ["-hide_banner", "-nostdin", "-y", "-loglevel", "error"] + arguments, in: server.folder)
     }
 
-    private static let sound = ["-c:a", "aac", "-ar", "48000"]
-    private static func picture(_ height: Int) -> [String] {
+    static let sound = ["-c:a", "aac", "-ar", "48000"]
+    static func picture(_ height: Int) -> [String] {
         ["-vf", "scale=-2:\(height)", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p"]
     }
-    private static func source(_ seconds: Double = seconds) -> [String] { ["-f", "lavfi", "-t", "\(seconds)", "-i", "testsrc2=size=640x360:rate=25"] }
-    private static func tone(_ frequency: Int, _ seconds: Double = seconds) -> [String] {
+    static func source(_ seconds: Double = seconds) -> [String] { ["-f", "lavfi", "-t", "\(seconds)", "-i", "testsrc2=size=640x360:rate=25"] }
+    static func tone(_ frequency: Int, _ seconds: Double = seconds) -> [String] {
         ["-f", "lavfi", "-t", "\(seconds)", "-i", "sine=frequency=\(frequency):sample_rate=48000"]
     }
     private static let hls = ["-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod"]
@@ -294,4 +298,52 @@ final class Harness: Sendable {
 
 func failure(of body: () async throws -> Void) async -> EngineError? {
     do { try await body(); return nil } catch { return error as? EngineError }
+}
+
+// MARK: Checks shared by the formats
+
+func check(_ outcome: Outcome, _ harness: Harness, kinds: [String] = ["video", "audio"], seconds: Double = Fixture.seconds,
+                   sourceLocation: SourceLocation = #_sourceLocation) async throws -> Probe {
+    let file = try #require(outcome.finished, "\(outcome.events.suffix(2))", sourceLocation: sourceLocation)
+    let probe = try await Probe(file.partPath)
+    #expect(probe.kinds.sorted() == kinds.sorted(), sourceLocation: sourceLocation)
+    #expect(abs(probe.duration - seconds) < 0.5, "\(probe.duration) s", sourceLocation: sourceLocation)
+    #expect(file.bytes == WorkingDirectory.size(file.partPath), sourceLocation: sourceLocation)
+    #expect(!harness.hasWork, sourceLocation: sourceLocation)
+    #expect(outcome.isMerging, sourceLocation: sourceLocation)
+    #expect(harness.outputs == [(file.partPath as NSString).lastPathComponent], sourceLocation: sourceLocation)
+    return probe
+}
+
+/// Stands in for ffmpeg: says who it is and then hangs.
+func hangingTool(_ directory: TemporaryDirectory) throws -> (tool: FixedTool, pid: URL) {
+    let script = directory.url.appending(path: "slow-tool")
+    let pid = directory.url.appending(path: "pid")
+    try Data("#!/bin/sh\necho $$ > '\(pid.path(percentEncoded: false))'\nexec sleep 60\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path(percentEncoded: false))
+    return (FixedTool(path: script.path(percentEncoded: false)), pid)
+}
+
+func runUntilMerging(_ harness: Harness, pid: URL, then action: @escaping @Sendable () async -> Void) async throws -> (Outcome, pid_t) {
+    let outcome = await harness.run { event in
+        guard case .merging = event else { return }
+        Task {
+            while (try? String(contentsOf: pid, encoding: .utf8))?.hasSuffix("\n") != true { try? await Task.sleep(for: .milliseconds(5)) }
+            await action()
+        }
+    }
+    let number = try #require(pid_t(try String(contentsOf: pid, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+    return (outcome, number)
+}
+
+/// The same numbers on every run.
+struct Generator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
 }
