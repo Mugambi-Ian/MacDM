@@ -14,14 +14,20 @@ public struct TorrentEnvironment: Sendable {
     /// client keeps its own, set with `setLimits`.
     public var sharedDownloadLimiter: (any TransferLimiting)?
 
+    /// Fetches from web seeds. nil: they are not used.
+    public var webSeeds: (any WebSeedFetching)?
+
     // Where later features plug in.
     var extensions: [@Sendable () -> any PeerExtension]
     var metadataFetcher: (@Sendable () -> any MetadataFetching)? = { MetadataExchange() }
     /// nil: no DHT, whatever the settings say.
     var dht: DHTConfiguration? = DHTConfiguration()
-    /// In addition to the DHT.
+    /// How local discovery reaches the network. nil: real multicast, or no discovery at all when
+    /// `network` knows only this Mac.
+    var multicast: (@Sendable () -> any MulticastChannel)?
+    /// In addition to the DHT and local discovery.
     var peerSources: [any PeerSourcing] = []
-    var capabilities: PeerCapabilities = [.extensionProtocol, .dht, .version2]
+    var capabilities: PeerCapabilities = [.extensionProtocol, .dht, .fast, .version2]
     var strategy: @Sendable (Job) -> any PieceSelecting = { _ in RarestFirst() }
     /// nil: TCP.
     var connector: (any StreamConnecting)?
@@ -30,6 +36,8 @@ public struct TorrentEnvironment: Sendable {
     /// Where the router is. nil: the real one, or none at all when `network` knows only this Mac.
     var forwarding: ForwardingNetwork?
     var moveFault: @Sendable (TorrentMover.Step) throws(StorageError) -> Void = { (_) throws(StorageError) in }
+    /// This Mac's address on the IPv6 internet. nil: ask the system, unless `network` knows only this Mac.
+    var ipv6: (@Sendable () -> PeerAddress?)?
 
     public init(paths: AppPaths, settings: @escaping @Sendable () -> Settings, network: NetworkPolicy,
                 clock: any Clock<Duration> = ContinuousClock(),
@@ -84,6 +92,8 @@ public final class TorrentClient: TorrentDownloading {
     let udp: UDPPort
     let dht: DHTService?
     let utp: UTPService
+    let localDiscovery: LocalDiscovery?
+    let external: ExternalAddresses
 
     public init(environment: TorrentEnvironment) {
         self.environment = environment
@@ -101,10 +111,15 @@ public final class TorrentClient: TorrentDownloading {
         state = Mutex(State(port: PortStatus(configured: Self.port(settings))))
         let udp = UDPPort(policy: environment.network)
         self.udp = udp
+        let external = ExternalAddresses()
+        self.external = external
         dht = environment.dht.map {
             DHTService(configuration: $0, policy: environment.network, time: time, udp: udp,
                        file: environment.paths.dataDirectory.appending(path: "dht.dat", directoryHint: .notDirectory),
-                       isEnabled: settings.torrentDHTEnabled, port: Self.port(settings))
+                       isEnabled: settings.torrentDHTEnabled, port: Self.port(settings), external: external)
+        }
+        localDiscovery = (environment.multicast?() ?? LiveMulticast(policy: environment.network)).map {
+            LocalDiscovery(channel: $0, policy: environment.network, time: time, isEnabled: settings.torrentLSDEnabled)
         }
         let route = RouteBox()
         let listener = PeerListener(policy: environment.network, time: time, networkQueue: networkQueue, encryption: encryption, torrents: {
@@ -231,6 +246,13 @@ public final class TorrentClient: TorrentDownloading {
     public func cancelRecheck(_ id: Job.ID) async { await session(id)?.cancelCheck() }
 
     public func reannounce(_ id: Job.ID) async { await session(id)?.reannounce() }
+
+    public func setTrackers(_ id: Job.ID, _ tiers: [[String]]) async throws(TrackerListError) -> [[String]] {
+        guard let session = session(id) else { throw .notActive }
+        return try await session.setTrackers(tiers)
+    }
+
+    public func trackerAddresses(_ id: Job.ID) async -> [[String]]? { await session(id)?.schedule.addresses }
     public func torrentSnapshot(_ id: Job.ID) async -> TorrentProgress? { await session(id)?.snapshot() }
 
     public func settingsDidChange() async {
@@ -238,6 +260,7 @@ public final class TorrentClient: TorrentDownloading {
         budget.setMaximum(settings.torrentMaxPeersTotal)
         globalUpload.setRate(settings.torrentUploadLimit)
         await dht?.apply(isEnabled: settings.torrentDHTEnabled, port: Self.port(settings))
+        await localDiscovery?.apply(isEnabled: settings.torrentLSDEnabled)
         let (entries, before) = state.withLock { state in
             let before = state.port
             state.port.configured = Self.port(settings)
@@ -263,6 +286,7 @@ public final class TorrentClient: TorrentDownloading {
         await listener.stop()
         await utp.shutDown()
         await dht?.shutDown()
+        await localDiscovery?.shutDown()
         await removal
     }
 
@@ -280,7 +304,11 @@ public final class TorrentClient: TorrentDownloading {
     public var portForwardingStatus: PortForwardingStatus { forwarder.status }
 
     /// Call when the network path has changed and after the Mac wakes: the router is asked again.
-    public func networkDidChange() async { await forwarder.networkChanged() }
+    public func networkDidChange() async {
+        await dht?.networkDidChange()
+        await localDiscovery?.networkDidChange()
+        await forwarder.networkChanged()
+    }
 
     /// Bytes per second; nil means none. Like `Downloading.setLimits`. `global` has no effect when
     /// the environment brings a shared limiter.
@@ -327,12 +355,17 @@ public final class TorrentClient: TorrentDownloading {
 
     private func makeSession(_ job: Job, _ hash: InfoHash, _ resume: Bool, _ settings: Settings, _ limits: SessionLimits,
                              _ output: AsyncStream<JobEvent>.Continuation) -> TorrentSession {
+        let own: [(any PeerSourcing)?] = [dht, localDiscovery]
+        let isLoopbackOnly = environment.network.loopbackOnly
+        let ipv6 = environment.ipv6 ?? { isLoopbackOnly ? nil : InternetAddress.ipv6() }
         let services = TorrentServices(
             time: time, files: files, budget: budget, dialer: dialer, tracker: tracker,
             preparePort: { [weak self] in await self?.preparePort() ?? PortStatus(configured: 0) },
             port: { [weak self] in self?.portStatus ?? PortStatus(configured: 0) },
             isPathInUse: { [weak self] path, id in self?.claim(path, for: id) == false },
-            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: (dht.map { [$0] } ?? []) + environment.peerSources,
+            extensions: environment.extensions, metadataFetcher: environment.metadataFetcher, peerSources: own.compactMap { $0 } + environment.peerSources,
+            external: external, ipv6: ipv6, webSeeds: environment.webSeeds,
+            allowsWebSeed: { [policy = environment.network] in policy.allowsWebSeed($0) },
             claimHashes: { [weak self] hash, id in self?.claim(hash, for: id) ?? false }, settings: environment.settings,
             moveFault: environment.moveFault)
         let id = job.id

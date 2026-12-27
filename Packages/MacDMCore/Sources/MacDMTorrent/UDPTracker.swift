@@ -17,6 +17,16 @@ actor UDPTracker {
     }
 
     func announce(_ request: AnnounceRequest, host: String, port: UInt16) async throws -> AnnounceResponse {
+        try await ask(host, port, { Self.announcePacket(request, $0, $1) }) { try Self.parseAnnounce($0, isIPv6: $1) }
+    }
+
+    func scrape(_ hashes: [Digest20], host: String, port: UInt16) async throws -> ScrapeResponse {
+        try await ask(host, port, { Self.scrapePacket(hashes, $0, $1) }) { packet, _ in try Self.parseScrape(packet, hashes) }
+    }
+
+    /// `make` gets the connection id and the transaction id; `parse` the packet and whether it came over IPv6.
+    private func ask<Answer: Sendable>(_ host: String, _ port: UInt16, _ make: @escaping @Sendable (Data, UInt32) -> Data,
+                                       _ parse: (Data, Bool) throws -> Answer) async throws -> Answer {
         guard let port = NWEndpoint.Port(rawValue: port) else { throw TrackerError("The tracker's address has no port.") }
         let key = "\(host):\(port.rawValue)"
         let exchange = UDPExchange(host: NWEndpoint.Host(host), port: port, loopbackOnly: loopbackOnly, time: time)
@@ -31,9 +41,9 @@ actor UDPTracker {
                 connections[key] = (id, time.now() + Self.connectionLifetime)
             }
             guard let connection = connections[key]?.id else { continue }
-            guard let answer = try await exchange.request(timeout: timeout, { Self.announcePacket(request, connection, $0) }) else { continue }
+            guard let answer = try await exchange.request(timeout: timeout, { @Sendable in make(connection, $0) }) else { continue }
             do {
-                return try Self.parseAnnounce(answer.packet, isIPv6: answer.isIPv6)
+                return try parse(answer.packet, answer.isIPv6)
             } catch {
                 // The tracker may have forgotten the id; get a new one next time.
                 connections[key] = nil
@@ -71,7 +81,7 @@ actor UDPTracker {
     }
 
     /// Checks the action. The transaction id has been checked by the exchange.
-    private static func body(_ packet: Data, action: Int, minimum: Int) throws(TrackerError) -> Data {
+    static func body(_ packet: Data, action: Int, minimum: Int) throws(TrackerError) -> Data {
         guard packet.count >= 8 else { throw TrackerError("The tracker sent an invalid response.") }
         if packet.bigEndian(at: 0) == 3 { throw TrackerError(fromTracker: String(decoding: packet.dropFirst(8), as: UTF8.self)) }
         guard packet.bigEndian(at: 0) == action, packet.count >= minimum else { throw TrackerError("The tracker sent an invalid response.") }
@@ -110,7 +120,7 @@ private actor UDPExchange: QueueActor {
     nonisolated func close() { connection.cancel() }
 
     /// nil after `timeout` without a matching answer.
-    func request(timeout: Duration, _ make: (UInt32) -> Data) async throws -> Answer? {
+    func request(timeout: Duration, _ make: @Sendable (UInt32) -> Data) async throws -> Answer? {
         if !isStarted {
             isStarted = true
             connection.start(queue: queue)

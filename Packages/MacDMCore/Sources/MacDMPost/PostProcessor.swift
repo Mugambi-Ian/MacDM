@@ -19,9 +19,10 @@ public actor PostProcessor: PostProcessing {
     init(environment: PostEnvironment, stages: [any PipelineStage] = PostPipeline.stages,
          availableSpace: @escaping @Sendable (URL) -> Int64? = ArchiveExtraction.volumeSpace,
          command: PostCommandRunner? = nil,
+         rarWatch: ProcessRunner.Watch = .init(),
          trash: @escaping Trash) {
         self.environment = environment
-        self.services = PostServices(availableSpace: availableSpace, command: command)
+        self.services = PostServices(availableSpace: availableSpace, command: command, rarWatch: rarWatch)
         self.stages = stages
         self.trash = trash
     }
@@ -87,7 +88,7 @@ public actor PostProcessor: PostProcessing {
                 let outcome = try await services.extraction(context).run(source, key: setID, testOnly: false) {
                     continuation.yield(.fraction($0))
                 }
-                if case .extracted(let folder, _, let warnings) = outcome {
+                if case .extracted(let folder, _, let warnings, _) = outcome {
                     await services.coordinator.release(setID, extracted: true)
                     warnings.forEach { context.warn($0) }
                     if let problem = try await services.announceExtraction(
@@ -163,6 +164,7 @@ struct PostServices: Sendable {
     var availableSpace: @Sendable (URL) -> Int64?
     /// Set by tests, which must not run a shell with the owner's environment.
     var command: PostCommandRunner?
+    var rarWatch = ProcessRunner.Watch()
 
     func actions(_ context: PostContext) -> PostActions {
         let settings = context.settings
@@ -178,6 +180,7 @@ struct PostServices: Sendable {
     }
 
     func extraction(_ context: PostContext) -> ArchiveExtraction {
-        ArchiveExtraction(environment: context.environment, trash: context.trash, availableSpace: availableSpace)
+        ArchiveExtraction(environment: context.environment, trash: context.trash, availableSpace: availableSpace,
+                          rarWatch: rarWatch)
     }
 }

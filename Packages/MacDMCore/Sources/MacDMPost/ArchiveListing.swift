@@ -8,6 +8,22 @@ struct ArchiveEntry: Sendable, Equatable {
     /// nil for a symbolic link: the listing did not give the target.
     var linkTarget: String?
     var hardLinkTarget: String?
+
+    // Only 7-Zip's listing fills in the rest.
+
+    var isFolder = false
+    var isEncrypted = false
+    /// As 7-Zip writes it, such as `m0:17` or `v6:m5:128K`.
+    var method = ""
+    /// Of the unpacked content, from the archive's headers.
+    var crc: UInt32?
+    /// RAR5: stored as "the same as that other file".
+    var isFileCopy = false
+    /// An NTFS stream beside a file, which has no counterpart here.
+    var isAlternateStream = false
+
+    /// RAR: put in the archive as it is, without compression.
+    var isStored: Bool { method.split(whereSeparator: { $0 == ":" || $0 == " " }).contains("m0") }
 }
 
 /// Reading what the tools print, and deciding whether an archive may be extracted at all.
@@ -35,6 +51,12 @@ enum ArchiveListing {
                 guard entries.count < maximumEntries else { return nil }
                 current = ArchiveEntry(path: String(value))
             case "Size": current?.size = max(0, Int64(value) ?? 0)
+            case "Folder": current?.isFolder = value == "+"
+            case "Encrypted": current?.isEncrypted = value == "+"
+            case "Method": current?.method = String(value)
+            case "CRC": current?.crc = UInt32(value, radix: 16)
+            case "Copy Link" where !value.isEmpty: current?.isFileCopy = true
+            case "Alternate Stream": current?.isAlternateStream = value == "+"
             case "Attributes", "Mode":
                 if value.split(separator: " ").contains(where: isLinkMode) { current?.isSymbolicLink = true }
             case "Symbolic Link" where !value.isEmpty:

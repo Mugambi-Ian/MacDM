@@ -18,6 +18,14 @@ struct DHTConfiguration: Sendable {
     /// Host name to addresses. Only asked for hosts that the network policy allows.
     var resolve: @Sendable (DHTRouter, DHTFamily) async -> [PeerAddress] = { await SystemResolver.addresses(of: $0, $1) }
 
+    /// Whether to run a node for IPv6 too. nil: when this Mac has an address on the IPv6 internet, and
+    /// always where only this Mac may be reached.
+    var usesIPv6: (@Sendable () -> Bool)?
+
+    func families(for policy: NetworkPolicy) -> [DHTFamily] {
+        usesIPv6?() ?? (policy.loopbackOnly || InternetAddress.ipv6() != nil) ? DHTFamily.allCases : [.ipv4]
+    }
+
     func routers(for policy: NetworkPolicy) -> [DHTRouter] { routers ?? (policy.loopbackOnly ? [] : Self.publicRouters) }
 }
 
@@ -27,6 +35,8 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
     static let tickInterval = Duration.milliseconds(500)
     static let lingerTime = Duration.seconds(10 * 60)
     static let saveInterval = Duration.seconds(10 * 60)
+    /// A new address means a new node id, which costs us our place in the network (BEP 42).
+    static let identityPause = Duration.seconds(10 * 60)
     /// Packets waiting for this actor. More are dropped at the socket.
     private static let maximumWaiting = 512
 
@@ -39,7 +49,6 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
         var found: @Sendable ([PeerAddress]) -> Void
     }
 
-    private let family = DHTFamily.ipv4
     private let configuration: DHTConfiguration
     private let policy: NetworkPolicy
     private let time: TimeSource
@@ -53,15 +62,20 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
     private var users: [InfoHash: User] = [:]
     private var lingersUntil: Duration?
     private var isShutDown = false
-    private(set) var node: DHTNode?
+    /// One node for each address family, on the same port (BEP 32).
+    private(set) var nodes: [DHTFamily: DHTNode] = [:]
+    private var nextIdentity: [DHTFamily: Duration] = [:]
+    private let external: ExternalAddresses
     /// The configured port the socket was opened for.
     private var openedFor: UInt16?
     private var change: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
     private var nextSave = Duration.zero
 
-    init(configuration: DHTConfiguration, policy: NetworkPolicy, time: TimeSource, udp: UDPPort, file: URL, isEnabled: Bool, port: UInt16) {
+    init(configuration: DHTConfiguration, policy: NetworkPolicy, time: TimeSource, udp: UDPPort, file: URL, isEnabled: Bool, port: UInt16,
+         external: ExternalAddresses = ExternalAddresses()) {
         self.configuration = configuration
+        self.external = external
         self.policy = policy
         self.time = time
         self.udp = udp
@@ -88,21 +102,23 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
     nonisolated func stop(_ infoHash: InfoHash) {
         post { service in
             guard service.users.removeValue(forKey: infoHash) != nil else { return }
-            for hash in infoHash.wireHashes { service.node?.removeTorrent(NodeID(hash)) }
+            for node in service.nodes.values { for hash in infoHash.wireHashes { node.removeTorrent(NodeID(hash)) } }
             if service.users.isEmpty { service.lingersUntil = service.time.now() + Self.lingerTime }
         }
     }
 
     nonisolated func refresh(_ infoHash: InfoHash) {
         post { service in
-            for hash in infoHash.wireHashes { service.node?.lookUpSoon(NodeID(hash), service.time.now()) }
+            for node in service.nodes.values { for hash in infoHash.wireHashes { node.lookUpSoon(NodeID(hash), service.time.now()) } }
         }
     }
 
-    nonisolated func nodeOffered(_ address: PeerAddress) { post { $0.node?.offer(address, $0.time.now()) } }
+    nonisolated func nodeOffered(_ address: PeerAddress) { post { $0.nodes[.of(address)]?.offer(address, $0.time.now()) } }
 
-    private func add(_ infoHash: InfoHash, _ user: User) {
-        for hash in infoHash.wireHashes { node?.addTorrent(NodeID(hash), port: user.port, found: user.found, time.now()) }
+    private func add(_ infoHash: InfoHash, _ user: User) { for node in nodes.values { add(infoHash, user, to: node) } }
+
+    private func add(_ infoHash: InfoHash, _ user: User, to node: DHTNode) {
+        for hash in infoHash.wireHashes { node.addTorrent(NodeID(hash), port: user.port, found: user.found, time.now()) }
     }
 
     // MARK: DatagramHandler
@@ -115,7 +131,7 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
         waiting.wrappingAdd(1, ordering: .relaxed)
         post { service in
             service.waiting.wrappingSubtract(1, ordering: .relaxed)
-            service.node?.receive(packet, from: address, service.time.now())
+            service.nodes[.of(address)]?.receive(packet, from: address, service.time.now())
         }
     }
 
@@ -132,6 +148,20 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
         isShutDown = true
         update()
         await change?.value
+    }
+
+    /// The path has changed: there may be IPv6 now, or none any more.
+    func networkDidChange() {
+        guard !nodes.isEmpty else { return }
+        let families = configuration.families(for: policy)
+        for family in DHTFamily.allCases where families.contains(family) != (nodes[family] != nil) {
+            if families.contains(family) {
+                startNode(family)
+            } else {
+                save(family)
+                nodes[family] = nil
+            }
+        }
     }
 
     private var portToOpen: UInt16? {
@@ -153,28 +183,19 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
             openPort.withLock { $0 = nil }
             ticker?.cancel()
             ticker = nil
-            save()
-            node = nil
+            for family in nodes.keys { save(family) }
+            nodes = [:]
             await udp.unregister(self)
             return
         }
         openedFor = port
         // Another program may have the port; the DHT works on any.
-        var opened = try? await (node == nil ? udp.register(self, port: port) : udp.rebind(port))
+        var opened = try? await (nodes.isEmpty ? udp.register(self, port: port) : udp.rebind(port))
         if opened == nil, port != 0 { opened = try? await udp.register(self, port: 0) }
         openPort.withLock { $0 = opened }
-        if node == nil { startNode() }
-    }
-
-    private func startNode() {
-        let saved = DHTFile(file, family: family)
-        let now = time.now()
-        let (udp, policy) = (udp, policy)
-        node = DHTNode(family: family, id: saved?.id ?? configuration.makeNodeID(), known: saved?.contacts ?? [], now: now,
-                       isAllowed: { policy.allowsPeer($0) }, askForRouters: { [weak self] in self?.post { $0.findRouters() } },
-                       send: { packet, address in udp.post { $0.send(packet, to: address) } })
-        for (hash, user) in users { add(hash, user) }
-        nextSave = now + Self.saveInterval
+        guard nodes.isEmpty else { return }
+        for family in configuration.families(for: policy) { startNode(family) }
+        nextSave = time.now() + Self.saveInterval
         ticker = Task { [weak self, time] in
             while self != nil {
                 await self?.tick()
@@ -183,13 +204,50 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
         }
     }
 
-    private func tick() {
-        guard let node else { return }
+    private func startNode(_ family: DHTFamily) {
+        let saved = DHTFile(file, family: family)
+        startNode(family, saved?.id ?? configuration.makeNodeID(), saved?.contacts ?? [])
+    }
+
+    private func startNode(_ family: DHTFamily, _ id: NodeID, _ known: [DHTContact]) {
+        let (udp, policy) = (udp, policy)
+        let node = DHTNode(family: family, id: id, known: known, now: time.now(),
+                           isAllowed: { policy.allowsPeer($0) }, askForRouters: { [weak self] in self?.post { $0.findRouters(family) } },
+                           send: { packet, address in udp.post { $0.send(packet, to: address) } })
+        // The nodes call each other only from calls that this actor makes.
+        let other: DHTFamily = family == .ipv4 ? .ipv6 : .ipv4
+        node.needsForeignContacts = { [weak self] in
+            self?.assumeIsolated { service in
+                service.nodes[other].map { $0.table.goodCount(service.time.now()) < DHTNode.enoughNodes } ?? false
+            } ?? false
+        }
+        node.foundForeignContacts = { [weak self] contacts, now in self?.assumeIsolated { $0.nodes[other]?.consider(contacts, now) } }
+        node.foreignContacts = { [weak self] target, asker, now in
+            self?.assumeIsolated { $0.nodes[other]?.table.shared(for: target, count: DHTRoutingTable.bucketSize, with: asker, now) } ?? []
+        }
+        node.foundOwnAddress = { [weak self] address in self?.post { $0.weAreSeen(at: address) } }
+        nodes[family] = node
+        for (hash, user) in users { add(hash, user, to: node) }
+    }
+
+    /// The other nodes agree on our address. An id that does not fit it is given up (BEP 42).
+    func weAreSeen(at address: PeerAddress) {
+        let family = DHTFamily.of(address)
+        external[family] = address
         let now = time.now()
-        node.tick(now)
+        guard let old = nodes[family], !old.id.isValid(for: address), now >= nextIdentity[family] ?? .zero else { return }
+        nextIdentity[family] = now + Self.identityPause
+        startNode(family, .secure(for: address), old.table.saved(limit: DHTFile.maximumNodes, now))
+        save(family)
+    }
+
+    private func tick() {
+        guard !nodes.isEmpty else { return }
+        let now = time.now()
+        for node in nodes.values { node.tick(now) }
         if now >= nextSave {
             nextSave = now + Self.saveInterval
-            save()
+            for family in nodes.keys { save(family) }
         }
         if let lingersUntil, now >= lingersUntil {
             self.lingersUntil = nil
@@ -197,21 +255,21 @@ actor DHTService: QueueActor, PeerSourcing, DatagramHandler {
         }
     }
 
-    private func findRouters() {
+    private func findRouters(_ family: DHTFamily) {
         let routers = configuration.routers(for: policy).filter { policy.allowsHost($0.host) }
-        let (family, resolve) = (family, configuration.resolve)
+        let resolve = configuration.resolve
         Task {
             let found = await withTaskGroup(of: [PeerAddress].self) { group in
                 for router in routers { group.addTask { await resolve(router, family) } }
                 return await group.reduce(into: []) { $0 += $1.prefix(4) }
             }
-            node?.routersFound(found, time.now())
+            nodes[family]?.routersFound(found, time.now())
         }
     }
 
     /// Without good nodes the file keeps the ones from last time: we may just be offline.
-    private func save() {
-        guard let node else { return }
+    private func save(_ family: DHTFamily) {
+        guard let node = nodes[family] else { return }
         var contacts = node.table.saved(limit: DHTFile.maximumNodes, time.now())
         if contacts.isEmpty { contacts = DHTFile(file, family: family)?.contacts ?? [] }
         // Losing the nodes only means a slower start next time.

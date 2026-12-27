@@ -63,9 +63,9 @@ struct DHTContact: Hashable, Sendable {
     var address: PeerAddress
 }
 
-/// The IPv4 and IPv6 networks are separate (BEP 32), each with its own table. Only the first is
-/// used so far; everything that depends on the address size asks here.
-enum DHTFamily: Sendable, Hashable {
+/// The IPv4 and IPv6 networks are separate (BEP 32), each with its own table. Everything that
+/// depends on the address size asks here.
+enum DHTFamily: Sendable, Hashable, CaseIterable {
     case ipv4, ipv6
 
     private var addressLength: Int { self == .ipv4 ? 4 : 16 }
@@ -73,8 +73,12 @@ enum DHTFamily: Sendable, Hashable {
     var contactLength: Int { NodeID.byteCount + peerLength }
     /// The key for contacts in messages and in `dht.dat`.
     var contactsKey: String { self == .ipv4 ? "nodes" : "nodes6" }
+    /// In the `want` list of a query.
+    var wantName: String { self == .ipv4 ? "n4" : "n6" }
     /// The key for our node id in `dht.dat`.
     var idKey: String { self == .ipv4 ? "id" : "id6" }
+
+    static func of(_ address: PeerAddress) -> DHTFamily { address.isIPv6 ? .ipv6 : .ipv4 }
 
     func contains(_ address: PeerAddress) -> Bool { address.ip.count == addressLength }
 

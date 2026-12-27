@@ -80,12 +80,13 @@ struct SuperSeeder {
 
 extension TorrentSession {
     /// Called whenever something it depends on has changed: the option, the phase, or who is a seed.
-    func updateSuperSeeding() {
+    /// `isEarly`: nobody has been told anything yet.
+    func updateSuperSeeding(isEarly: Bool = false) {
         let isWanted = options.superSeeding && phase == .seeding && content != nil
         if isWanted, superSeeder == nil, let content {
             var seeder = SuperSeeder(pieceCount: content.geometry.pieceCount)
             // They were told while we were downloading, and that cannot be taken back.
-            for peer in peers.values where peer.isReady { seeder.inform(peer.id) }
+            if !isEarly { for peer in peers.values where peer.isReady { seeder.inform(peer.id) } }
             superSeeder = seeder
         } else if !isWanted, let seeder = superSeeder {
             superSeeder = nil

@@ -81,7 +81,7 @@ struct ArchiveWorld {
         settings.autoExtract = true
     }
 
-    func processor() -> PostProcessor {
+    func processor(rarWatch: ProcessRunner.Watch = .init()) -> PostProcessor {
         let settings = settings, jobs = jobs, trash = trash, space = space
         var environment = PostEnvironment(
             paths: temporary.paths, settings: { settings }, resumeStore: MemoryResumeStore(), secrets: secrets,
@@ -89,7 +89,7 @@ struct ArchiveWorld {
         environment.now = now
         return PostProcessor(
             environment: environment, stages: [ExtractStage()],
-            availableSpace: { space ?? ArchiveExtraction.volumeSpace($0) }
+            availableSpace: { space ?? ArchiveExtraction.volumeSpace($0) }, rarWatch: rarWatch
         ) { try trash.take($0) }
     }
 

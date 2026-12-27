@@ -41,7 +41,8 @@ private var fullJob: Job {
                               files: [TorrentFile(path: ["a", "b"], length: 4, wanted: false, priority: 1)],
                               trackers: [["udp://t.example:1"]], webSeeds: ["https://w.example/"], uploadedBytes: 1,
                               downloadedBytes: 2, seeding: .active(since: date), seedPolicy: .untilRatio(1.5),
-                              infoHashV2: String(repeating: "cd", count: 32), metaVersion: .hybrid),
+                              infoHashV2: String(repeating: "cd", count: 32), metaVersion: .hybrid,
+                              hasEditedTrackers: true, comment: "c", creator: "p", creationDate: date),
         createdAt: date, startedAt: date, completedAt: date,
         lastError: JobError(code: "stalled", message: "m", detail: "d", date: date), warnings: ["w"])
 }
@@ -108,6 +109,7 @@ private var fullSettings: Settings {
     s.torrentMaxPeersTotal = 20
     s.torrentDHTEnabled.toggle()
     s.torrentPEXEnabled.toggle()
+    s.torrentLSDEnabled.toggle()
     s.torrentUploadLimit = 3
     s.torrentUploadSlots = 5
     s.torrentSeedPolicy = .untilMinutes(9)
@@ -257,7 +259,7 @@ private var fullSettings: Settings {
     #expect(!s.captureExtensions.contains("png") && !s.captureExtensions.contains("docx"))
     #expect(s.preventSleepWhileDownloading && !s.pauseOnConstrainedNetwork && !s.pauseOnExpensiveNetwork)
     #expect(s.torrentPort == 51413 && s.torrentListenEnabled && s.torrentMaxPeersPerTorrent == 50 && s.torrentMaxPeersTotal == 200)
-    #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
+    #expect(s.torrentDHTEnabled && s.torrentPEXEnabled && s.torrentLSDEnabled && s.torrentUploadLimit == 0 && s.torrentUploadSlots == 4)
     #expect(s.torrentSeedPolicy == .untilRatio(1.0))
     #expect(s.torrentMaxActiveDownloads == 5 && s.torrentMaxActiveSeeds == 10 && s.torrentMaxActive == 15 && s.torrentIgnoreSlow)
     #expect(s.torrentPreallocation == .sparse && !s.torrentPartSuffix && s.torrentWatchFolder.isEmpty && !s.torrentWatchFolderDeletes)

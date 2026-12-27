@@ -103,7 +103,10 @@ struct DHTRoutingTable: Sendable {
             remove(node.contact)
         }
         if buckets[index].nodes.count >= Self.bucketSize {
-            guard let bad = buckets[index].nodes.first(where: { $0.quality(now) == .bad }) else {
+            // A node whose id fits its address (BEP 42) is worth more than one that chose its place.
+            guard let bad = buckets[index].nodes.first(where: { $0.quality(now) == .bad })
+                ?? (contact.isSecure ? buckets[index].nodes.first { !$0.contact.isSecure } : nil)
+            else {
                 buckets[index].spares.removeAll { $0.contact.id == contact.id || $0.contact.address.banKey == contact.address.banKey }
                 buckets[index].spares.append(Node(contact: contact, lastResponse: now))
                 if buckets[index].spares.count > Self.bucketSize { buckets[index].spares.removeFirst() }
@@ -138,7 +141,8 @@ struct DHTRoutingTable: Sendable {
         buckets[index].nodes[position].isBeingChecked = false
         let node = buckets[index].nodes[position]
         guard node.quality(now) == .bad else { return }
-        if let spare = buckets[index].spares.popLast(), idByHost[spare.contact.address.banKey] == nil,
+        let next = buckets[index].spares.lastIndex(where: \.contact.isSecure) ?? buckets[index].spares.indices.last
+        if let spare = next.map({ buckets[index].spares.remove(at: $0) }), idByHost[spare.contact.address.banKey] == nil,
            !buckets[index].nodes.contains(where: { $0.contact.id == spare.contact.id }) {
             remove(contact)
             buckets[index].nodes.append(spare)
