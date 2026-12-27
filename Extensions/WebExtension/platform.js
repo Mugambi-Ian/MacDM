@@ -1,0 +1,19 @@
+// The only place where browser differences live. Features are detected, not user agents.
+
+export function createPlatform(api = globalThis.browser ?? globalThis.chrome, nav = globalThis.navigator) {
+  const hasDownloads = Boolean(api?.downloads?.onDeterminingFilename);
+  return {
+    api,
+    // Chromium can take over downloads. Without it, link clicks and the content script do the work.
+    hasDownloads,
+    interceptClicksByDefault: !hasDownloads,
+    userAgent: nav?.userAgent ?? "",
+    // Only labels the "last seen" row in the app; nothing behaves differently because of it.
+    browserName() {
+      if (!hasDownloads) return "Safari";
+      if (nav?.brave) return "Brave";
+      const brands = nav?.userAgentData?.brands ?? [];
+      return brands.some((b) => b.brand === "Microsoft Edge") ? "Edge" : "Chrome";
+    },
+  };
+}

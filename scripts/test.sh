@@ -16,6 +16,8 @@ fi
 
 print "== Range server"
 python3 Tools/rangeserver/test_rangeserver.py
+print "== Web extension"
+Extensions/WebExtension/tests/run.sh
 print "== Package"
 swift test --package-path $package --parallel
 

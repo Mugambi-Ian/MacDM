@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MacDM</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <p id="connection" role="status">Checking…</p>
+  <label><input type="checkbox" id="enabled"> Capture downloads</label>
+  <label id="site-row" hidden><input type="checkbox" id="site-disabled"> Disable on this site</label>
+  <section id="media-section" hidden>
+    <h2>Media on this page</h2>
+    <ul id="media"></ul>
+  </section>
+  <section id="links-section" hidden>
+    <h2>Links on this page</h2>
+    <ul id="links"></ul>
+  </section>
+  <section id="jobs-section" hidden>
+    <h2>Downloading</h2>
+    <ul id="jobs"></ul>
+  </section>
+  <p class="row">
+    <button id="open-app" type="button">Open MacDM</button>
+    <button id="open-options" type="button">Options…</button>
+  </p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

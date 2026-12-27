@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MacDM Options</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+  <h1>MacDM</h1>
+  <p>When you hand a download to MacDM, the extension sends its address, the page it came from, the
+    file name, type and size, and this browser's user agent. Cookies are sent only if you turn that
+    on. Everything goes to the MacDM app on this Mac (127.0.0.1); nothing leaves the Mac.</p>
+
+  <h2>Pairing</h2>
+  <label for="token">Pairing token</label>
+  <div class="row">
+    <input type="password" id="token" autocomplete="off" spellcheck="false">
+    <button type="button" id="paste">Paste</button>
+    <button type="button" id="test">Test</button>
+  </div>
+  <label>Port <input type="number" id="port" min="1" max="65535"></label>
+  <p id="result" role="status"></p>
+
+  <h2>Capture</h2>
+  <label><input type="checkbox" id="enabled"> Capture downloads</label>
+  <label id="interceptDownloads-row"><input type="checkbox" id="interceptDownloads"> Take over browser downloads</label>
+  <label><input type="checkbox" id="interceptClicks"> Intercept link clicks</label>
+  <label><input type="checkbox" id="detectMedia"> Detect video on pages</label>
+  <label><input type="checkbox" id="sendCookies"> Send cookies with captured downloads</label>
+  <p class="muted">The last three ask for access to all websites.</p>
+  <label>Hold to let the browser download
+    <select id="bypassKey">
+      <option value="alt">Option</option>
+      <option value="shift">Shift</option>
+      <option value="meta">Command</option>
+    </select>
+  </label>
+  <p class="muted">The key is noticed only while “Intercept link clicks” is on.</p>
+
+  <h2>Disabled sites</h2>
+  <label for="disabledSites">One host per line. Subdomains are included.</label>
+  <textarea id="disabledSites" rows="6" spellcheck="false"></textarea>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>
