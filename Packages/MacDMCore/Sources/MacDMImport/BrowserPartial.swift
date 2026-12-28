@@ -73,8 +73,7 @@ struct BrowserPartial {
 
     /// Finds how far the new file can be trusted, and gives it the size the engine expects.
     private func prepare(_ target: String, _ candidate: Candidate) throws(AdoptionRefusal) -> Int64 {
-        // A clone takes over the original's permissions, which may not allow writing.
-        guard fchmodat(AT_FDCWD, target, 0o644, AT_SYMLINK_NOFOLLOW) == 0 else { throw .unreadable }
+        guard ClonedFile.makeWritable(target) else { throw .unreadable }
         let descriptor = open(target, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw .unreadable }
         defer { close(descriptor) }

@@ -310,6 +310,23 @@ extension RecordingInserter {
         #expect(try fixture.fingerprints() == before, "the browser's own partial file stays as it was")
     }
 
+    /// The lock of Finder comes along with a clone, which then cannot be written to or even deleted.
+    @Test func aLockedPartialFileIsContinuedToo() async throws {
+        try fixture.addChrome([try partial()])
+        let file = fixture.downloads + "/big.bin.crdownload"
+        #expect(chflags(file, UInt32(UF_IMMUTABLE)) == 0)
+        defer {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: fixture.downloads)) ?? [] { chflags(fixture.downloads + "/" + name, 0) }
+        }
+        let harness = Harness(fixture)
+        let summary = try await harness.importAll()
+        #expect(summary.continued == 1 && summary.notContinued.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.downloads).sorted() == ["big.bin.crdownload", "big.bin.macdmpart"])
+        var info = stat()
+        #expect(lstat(fixture.downloads + "/big.bin.macdmpart", &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) == 0)
+        #expect(lstat(file, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
+    }
+
     @Test func withoutCloningThePartialFileIsCopied() async throws {
         try fixture.addChrome([try partial()])
         let harness = Harness(fixture) { $0.supportsCloning = { _ in false } }

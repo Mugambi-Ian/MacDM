@@ -73,6 +73,27 @@ private func continueDownload(_ state: ResumeState) async throws -> (statuses: S
     #expect(try fixture.fingerprints() == before)
 }
 
+/// The lock of Finder comes along with a clone, which then cannot be written to or even deleted.
+@Test func aLockedPartialFileOfHyperDMIsContinuedToo() async throws {
+    let fixture = try HyperDMFixture()
+    let item = download()
+    try fixture.write([item])
+    let part = fixture.base(item) + ".part"
+    #expect(chflags(part, UInt32(UF_IMMUTABLE)) == 0)
+    defer {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: fixture.destinationPath)) ?? [] { chflags(fixture.destinationPath + "/" + name, 0) }
+        chflags(part, 0)
+    }
+    let harness = ImportHarness(fixture)
+    let report = try await harness.run()
+    #expect(report.entry(item.id)?.result == .adopted)
+    let state = try await harness.checkAdopted(item)
+    var info = stat()
+    #expect(lstat(state.partPath, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) == 0)
+    // The original is still locked.
+    #expect(lstat(part, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
+}
+
 @Test func I9_adoptionRewindsOverMissingData() async throws {
     let server = try await RangeServer.start()
     defer { server.stop() }

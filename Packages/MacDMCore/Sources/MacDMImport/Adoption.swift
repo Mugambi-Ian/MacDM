@@ -229,8 +229,7 @@ struct Adopter {
 
     /// Checks the new file, finds the safe cursors in it, and makes it durable.
     private func secure(_ target: String, partial: Partial) throws(AdoptionRefusal) -> [Segment] {
-        // A clone takes over the original's permissions, which may not allow writing.
-        guard fchmodat(AT_FDCWD, target, 0o644, AT_SYMLINK_NOFOLLOW) == 0 else { throw .unreadable }
+        guard ClonedFile.makeWritable(target) else { throw .unreadable }
         let descriptor = open(target, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw .unreadable }
         defer { close(descriptor) }
