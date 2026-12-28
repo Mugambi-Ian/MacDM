@@ -1,7 +1,7 @@
 import Foundation
 import MacDMModels
 
-/// What an import from other apps has made, written down as it is made (spec/15 section 9). An import
+/// What an import from other apps has made, written down as it is made (spec/15 section 4). An import
 /// that ends takes its journal away. One that a crash or a power cut ended leaves it, and the next
 /// launch takes back what it names and what the list does not have.
 struct ImportJournal: Sendable, Equatable {
