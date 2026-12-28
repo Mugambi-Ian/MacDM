@@ -67,6 +67,11 @@ struct MenuBarAndLoginSettings: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
             }
+            Toggle("Check for new versions automatically",
+                   isOn: Binding(get: { model.settings.checkForUpdates }, set: { model.desktop?.setChecksForUpdates($0) }))
+            Text("Once a day MacDM asks GitHub, where its releases are published, for the newest version number. Nothing about you or your downloads is sent, and nothing is installed.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
             Toggle("Show in menu bar", isOn: model.setting(\.showMenuBarItem))
             Toggle("Show speed in menu bar", isOn: model.setting(\.showSpeedInMenuBar))
                 .disabled(!model.settings.showMenuBarItem)

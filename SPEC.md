@@ -238,7 +238,7 @@ Exit test: a 3-part RAR set extracts automatically once the last part finishes; 
 
 ### 7.2 Privacy and security
 
-- No telemetry, analytics, crash upload, update check, or licence check. HyperDM's `usage`, `sales`, `telemetry`, `usage_stats`, `crash_reports`, and `license*` fields are never imported and have no equivalent.
+- No telemetry, analytics, crash upload, or licence check. No update check either, unless the owner turns it on or asks for one from the menu (spec/05 section 16; owner, 2026-12-28). HyperDM's `usage`, `sales`, `telemetry`, `usage_stats`, `crash_reports`, and `license*` fields are never imported and have no equivalent.
 - Cookies and authorization headers live only in the secret store (spec/02 section 6), never in `jobs.json`, logs, notifications, webhook payloads, or environment variables of post-download commands.
 - The loopback API binds to `127.0.0.1` only, requires a bearer token, validates `Host` and `Origin` (spec/07 section 3).
 - Downloaded files get the quarantine attribute and "Where from" metadata, exactly as Safari sets them (spec/09 section 3).

@@ -37,6 +37,7 @@ struct MainWindow: View {
         }
         .modifier(RemovalAlerts(model: model))
         .modifier(LinkOfferAlert(model: model))
+        .modifier(UpdateAlert(model: model))
         .modifier(OptionalFeedPresentations(model: model.feeds))
         .alert(Text(verbatim: model.alert?.title ?? ""),
                isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } }),
@@ -84,6 +85,31 @@ private struct LinkOfferAlert: ViewModifier {
                 Button("Cancel", role: .cancel) { model.dismiss(offer) }
             } message: { offer in
                 Text(verbatim: offer.detail)
+            }
+        }
+    }
+}
+
+/// What a check for a new version found (spec/05 section 16).
+private struct UpdateAlert: ViewModifier {
+    @Bindable var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear.alert(
+                Text(verbatim: model.updateNotice?.title ?? ""),
+                isPresented: Binding(get: { model.updateNotice != nil }, set: { if !$0 { model.updateNotice = nil } }),
+                presenting: model.updateNotice
+            ) { notice in
+                if case .available(_, _, let page) = notice {
+                    Button("View Release") { model.system.open(page) }
+                        .keyboardShortcut(.defaultAction)
+                    Button("Later", role: .cancel) {}
+                } else {
+                    Button("OK") {}
+                }
+            } message: { notice in
+                Text(verbatim: notice.detail)
             }
         }
     }

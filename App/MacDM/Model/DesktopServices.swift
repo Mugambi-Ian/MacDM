@@ -20,6 +20,9 @@ struct DesktopDependencies {
     var dockTile: any DockTileShowing
     var loginItem: any LoginItemControlling
     var clock = DesktopClock()
+    var releases: any ReleaseFetching = InertReleases()
+    var updateMemory = UpdateMemory.inMemory()
+    var version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
     static func make(environment: [String: String] = ProcessInfo.processInfo.environment) -> DesktopDependencies {
         let off = SystemHooks.isDisabled(environment)
@@ -27,7 +30,9 @@ struct DesktopDependencies {
             pasteboard: off ? InertPasteboard() : SystemPasteboard(),
             notifications: off ? InertNotificationCentre() : SystemNotificationCentre(),
             dockTile: SystemDockTile(),
-            loginItem: off ? InertLoginItem() : SystemLoginItem())
+            loginItem: off ? InertLoginItem() : SystemLoginItem(),
+            releases: off ? InertReleases() : GitHubReleases(),
+            updateMemory: off ? .inMemory() : .stored(in: .standard))
     }
 }
 
@@ -41,6 +46,7 @@ final class DesktopServices {
 
     @ObservationIgnored let watcher: ClipboardWatcher
     @ObservationIgnored let notifications: NotificationService
+    @ObservationIgnored let updates: UpdateChecker
     @ObservationIgnored private weak var model: AppModel?
     @ObservationIgnored private let loginItem: any LoginItemControlling
     @ObservationIgnored private var labelThrottle: Throttle<MenuBarState>?
@@ -67,6 +73,11 @@ final class DesktopServices {
 
     init(model: AppModel, dependencies: DesktopDependencies) {
         self.model = model
+        updates = UpdateChecker(
+            releases: dependencies.releases, clock: dependencies.clock, memory: dependencies.updateMemory,
+            current: dependencies.version,
+            isOn: { [weak model] in model?.settings.checkForUpdates == true },
+            present: { [weak model] in model?.updateNotice = $0 })
         loginItem = dependencies.loginItem
         let clock = dependencies.clock
         let tile = dependencies.dockTile
@@ -100,11 +111,13 @@ final class DesktopServices {
     func start() {
         settingsChanged()
         watcher.start()
+        updates.start()
     }
 
     /// The app is quitting: nothing new is looked for.
     func stop() {
         watcher.stop()
+        updates.stop()
     }
 
     // MARK: From the model
@@ -152,6 +165,17 @@ final class DesktopServices {
 
     func settingsChanged() {
         updateLabel()
+    }
+
+    /// "Check for Updates…": the owner is told the outcome whatever it is.
+    func checkForUpdates() {
+        Task { await updates.check(manual: true) }
+    }
+
+    /// The toggle in Settings. Turned on, it looks now if it has not today.
+    func setChecksForUpdates(_ on: Bool) {
+        model?.updateSettings { $0.checkForUpdates = on }
+        if on { Task { await updates.checkIfDue() } }
     }
 
     func didWritePasteboard() {

@@ -383,3 +383,33 @@ UI checks are done by an agent driving the built app and by XCUITest where pract
 | U8 | VoiceOver reads a running row as: name, size, percent, speed, time left. |
 | U9 | Light, dark, increased contrast, reduced transparency screenshots reviewed with no clipped text. |
 | U10 | Import sheet shows the three result kinds correctly from a fixture. |
+
+---
+
+## 16. Check for new versions (owner, 2026-12-28)
+
+MacDM is published as releases on GitHub (`Mugambi-Ian/MacDM`). The owner asked for a way to learn
+of a newer one. This is the one exception to "no update check" in SPEC.md, and it is narrow.
+
+- **Off by default.** The setting `checkForUpdates` is in Settings > General: "Check for new
+  versions automatically", with a line under it that says what is asked and of whom.
+- **MacDM > Check for Updates…** asks once, whether the setting is on or off, and tells the
+  outcome whatever it is: a newer version, "MacDM is up to date", or that it could not check.
+- **Turned on**, MacDM asks 30 seconds after launch and then once every 24 hours, counted across
+  launches. A check that got no answer is tried again an hour later. By itself it says nothing
+  unless there is a newer version, and it tells each version once.
+- **The request** is one `GET https://api.github.com/repos/Mugambi-Ian/MacDM/releases/latest`, with
+  no cookies, no cache, no token, and the user agent `MacDM`. Nothing about the owner, the Mac, the
+  version in use, or the downloads is sent.
+- **The answer** is read for `tag_name` and `html_url` only. A version is one to four numbers
+  with dots, with or without a leading `v`; anything else is not a version and is never offered.
+- **Nothing is downloaded or installed.** The alert has "View Release", which opens the release
+  page in the browser, and "Later". Only a page under
+  `https://github.com/Mugambi-Ian/MacDM/releases/` is opened, whatever the answer says.
+- With `MACDM_DISABLE_SYSTEM_HOOKS=1`, and in tests, nothing is asked of anybody: the fetcher is
+  inert and what the check remembers stays in memory.
+
+Tests: versions compare by number; a foreign page is never opened; nothing is asked until the
+setting is on; once a day, each release told once; silent when there is nothing new or no answer;
+a check from an earlier launch counts; tests and runs without system hooks ask nobody.
+

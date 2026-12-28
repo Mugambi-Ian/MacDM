@@ -15,6 +15,10 @@ struct MacDMCommands: Commands {
     }
 
     @CommandsBuilder private var commands: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { inWindow { model.desktop?.checkForUpdates() } }
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("New Download…") { inWindow { model.showAddSheet() } }
                 .keyboardShortcut("n")

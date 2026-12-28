@@ -236,7 +236,7 @@ Every work-package brief given to an agent contains, in this order:
 - Write to `~/Library/Application Support/com.HyperDM.HDM/` or to any HyperDM `.part` / `.meta` file.
 - Quit, signal, or script HyperDM.
 - Copy the owner's real URLs, cookies, file names, or `state.json` into the repository, tests, fixtures, reports, or commit messages.
-- Add telemetry, update checks, or any request to a host the owner did not supply.
+- Add telemetry, or any request to a host the owner did not supply. The one update check there is, is the owner's (spec/05 section 16): do not widen it.
 - Add code to defeat DRM, captchas, logins, or a server's rate limiting beyond the retry and back-off rules in spec/01.
 - Add a built-in list of torrent sites, a scraper for any web site, or any content discovery beyond the owner-configured search sources of spec/13 section 18.
 - Install software, change system settings, or sign in to accounts. If something must be installed (XcodeGen, 7-Zip), ask the owner and give the exact command.

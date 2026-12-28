@@ -71,7 +71,8 @@ On first launch a welcome window offers to pick a download folder, import the do
 
 ## Privacy
 
-- MacDM sends nothing about you or your downloads anywhere. There is no analytics and no update check.
+- MacDM sends nothing about you or your downloads anywhere. There is no analytics.
+- The check for new versions is off until you turn it on in Settings, or choose MacDM > Check for Updates. It asks GitHub for the newest release number and sends nothing else. GitHub sees your IP address, as any website does. Nothing is downloaded or installed for you.
 - Importing from a browser reads only its profile names, download lists and list of extensions. It never writes to a browser's files.
 - The browser extension talks only to the MacDM app on the same Mac.
 

@@ -78,6 +78,7 @@ private var fullSettings: Settings {
     s.preventSleepWhileDownloading.toggle()
     s.pauseOnConstrainedNetwork.toggle()
     s.pauseOnExpensiveNetwork.toggle()
+    s.checkForUpdates.toggle()
     s.clipboardWatch.toggle()
     s.clipboardAutoAdd.toggle()
     s.captureExtensions = ["zip"]

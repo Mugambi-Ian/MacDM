@@ -20,6 +20,9 @@ public struct Settings: Codable, Sendable, Equatable {
     public var sortIntoCategoryFolders: Bool = false
     public var compactRows: Bool = false
     public var launchAtLogin: Bool = false
+    /// Off until the owner turns it on: once a day MacDM asks where its releases are published
+    /// whether there is a newer one (spec/05 section 16).
+    public var checkForUpdates: Bool = false
     public var showMenuBarItem: Bool = true
     public var showSpeedInMenuBar: Bool = false
     public var keepRunningWhenWindowCloses: Bool = true
@@ -164,7 +167,7 @@ public struct Settings: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case downloadDirectory, duplicatePolicy, sortIntoCategoryFolders, compactRows, launchAtLogin,
+        case downloadDirectory, duplicatePolicy, sortIntoCategoryFolders, compactRows, launchAtLogin, checkForUpdates,
             showMenuBarItem, showSpeedInMenuBar, keepRunningWhenWindowCloses, removeCompletedAfterDays,
             confirmQuitWhileDownloading, welcomeShown, defaultConnectionPolicy, adaptiveStart,
             maxRunningJobs, maxTotalConnections, userAgent, connectTimeout, readIdleTimeout, stallTimeout,
@@ -196,6 +199,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&sortIntoCategoryFolders, .sortIntoCategoryFolders)
         try c.read(&compactRows, .compactRows)
         try c.read(&launchAtLogin, .launchAtLogin)
+        try c.read(&checkForUpdates, .checkForUpdates)
         try c.read(&showMenuBarItem, .showMenuBarItem)
         try c.read(&showSpeedInMenuBar, .showSpeedInMenuBar)
         try c.read(&keepRunningWhenWindowCloses, .keepRunningWhenWindowCloses)
@@ -283,6 +287,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(sortIntoCategoryFolders, forKey: .sortIntoCategoryFolders)
         try c.encode(compactRows, forKey: .compactRows)
         try c.encode(launchAtLogin, forKey: .launchAtLogin)
+        try c.encode(checkForUpdates, forKey: .checkForUpdates)
         try c.encode(showMenuBarItem, forKey: .showMenuBarItem)
         try c.encode(showSpeedInMenuBar, forKey: .showSpeedInMenuBar)
         try c.encode(keepRunningWhenWindowCloses, forKey: .keepRunningWhenWindowCloses)

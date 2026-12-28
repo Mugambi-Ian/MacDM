@@ -124,6 +124,8 @@ final class AppModel {
     @ObservationIgnored var optionChanges: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
     var alert: AppAlert?
+    /// What a check for a new version found (spec/05 section 16).
+    var updateNotice: UpdateNotice?
     var isChoosingTorrent = false
     /// Opens or fronts the torrent inspector window.
     @ObservationIgnored var openInspector: (() -> Void)?

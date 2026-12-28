@@ -227,3 +227,5 @@ All additive.
 | MacDMModels | `JobDraft.givenSecrets`, `JobDraft.unfinishedJob(among:)`, `JobDraft.finishedJob(among:)` | A link whose file is here already is not a new download (spec/07 section 2.2) |
 | MacDMQueue | `updateLink(_:newURL:secrets:)`: the cookie and sign-in a browser gave with the new link | The new link is checked with them, and they replace the saved ones |
 | App | `QueueFacade.updateLink(_:newURL:secrets:)`; `AppModel.takeUp`, `LinkOffer`; the capture bridge and the Add sheet look for the file before they add | The same |
+| MacDMModels | `Settings.checkForUpdates`, default off | The owner's opt-in check for a newer release (spec/05 section 16) |
+| App | `UpdateChecker`, `ReleaseFetching` (inert with the system hooks off), `AppModel.updateNotice`; MacDM > Check for Updates… | The same |
