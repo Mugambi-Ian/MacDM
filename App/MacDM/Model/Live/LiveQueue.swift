@@ -127,8 +127,8 @@ actor LiveQueue: QueueFacade {
     nonisolated func move(_ ids: [Job.ID], before: Job.ID?) async { await controller.move(ids, before: before) }
     nonisolated func setPriority(_ ids: [Job.ID], _ p: Int) async { await controller.setPriority(ids, p) }
     nonisolated func update(_ id: Job.ID, _ change: JobEdit) async { await controller.update(id, change) }
-    nonisolated func updateLink(_ id: Job.ID, newURL: URL) async throws {
-        try await controller.updateLink(id, newURL: newURL)
+    nonisolated func updateLink(_ id: Job.ID, newURL: URL, secrets: JobSecrets?) async throws {
+        try await controller.updateLink(id, newURL: newURL, secrets: secrets)
     }
     nonisolated func pauseAll() async { await controller.pauseAll() }
     nonisolated func resumeAll() async { await controller.resumeAll() }

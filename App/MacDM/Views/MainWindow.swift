@@ -36,6 +36,7 @@ struct MainWindow: View {
             if case .success(let files) = result { model.receive(LinkInput.urls(opened: files), origin: .manual) }
         }
         .modifier(RemovalAlerts(model: model))
+        .modifier(LinkOfferAlert(model: model))
         .modifier(OptionalFeedPresentations(model: model.feeds))
         .alert(Text(verbatim: model.alert?.title ?? ""),
                isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } }),
@@ -63,6 +64,28 @@ private struct OptionalFeedPresentations: ViewModifier {
     func body(content: Content) -> some View {
         // In the background, so that the window keeps its state when the feeds arrive.
         content.background { if let model { Color.clear.feedPresentations(model) } }
+    }
+}
+
+/// "Start Over" for a new link of a file that is already downloaded (spec/07 section 2.2).
+private struct LinkOfferAlert: ViewModifier {
+    @Bindable var model: AppModel
+
+    func body(content: Content) -> some View {
+        // Its own view: the window has other alerts.
+        content.background {
+            Color.clear.alert(
+                Text(verbatim: model.linkOffer?.title ?? ""),
+                isPresented: Binding(get: { model.linkOffer != nil },
+                                     set: { if !$0, let offer = model.linkOffer { model.dismiss(offer) } }),
+                presenting: model.linkOffer
+            ) { offer in
+                Button("Start Over") { Task { await model.startOver(offer) } }
+                Button("Cancel", role: .cancel) { model.dismiss(offer) }
+            } message: { offer in
+                Text(verbatim: offer.detail)
+            }
+        }
     }
 }
 

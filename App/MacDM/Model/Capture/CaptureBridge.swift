@@ -16,9 +16,20 @@ final class CaptureBridge: CaptureHandling {
         guard let model else {
             return drafts.map { _ in .rejected(JobError(code: "shuttingDown", message: "MacDM is quitting.")) }
         }
-        let outcomes = await model.queue.submit(drafts)
+        // A link whose file is here already is not a new download (spec/07 section 2.2): an
+        // unfinished one goes on with it, and a finished one is asked about.
+        let taken = await model.takeUp(drafts)
+        let rest = zip(drafts, taken).filter { $0.1 == nil }.map(\.0)
+        var added = (rest.isEmpty ? [] : await model.queue.submit(rest)).makeIterator()
         var finished: [AddRequest.Finished] = []
-        for (draft, outcome) in zip(drafts, outcomes) {
+        var outcomes: [AddOutcome] = []
+        for (draft, taken) in zip(drafts, taken) {
+            if let taken {
+                outcomes.append(taken)
+                continue
+            }
+            let outcome = added.next() ?? .rejected(JobError(code: "notAccepted", message: "The link was not added."))
+            outcomes.append(outcome)
             switch outcome {
             case .duplicate(let id): await carryOn(id, with: draft, in: model.queue)
             // Nothing is downloaded again unasked, and the browser is told that nothing was.
@@ -26,6 +37,8 @@ final class CaptureBridge: CaptureHandling {
             case .added, .rejected: break
             }
         }
+        // The owner has to see what became of the link.
+        if taken.contains(where: { $0 != nil }) { hub.bringForward(model) }
         if !finished.isEmpty { hub.confirm(finished.map(\.draft), finished: finished, in: model) }
         return outcomes
     }

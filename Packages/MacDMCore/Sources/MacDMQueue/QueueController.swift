@@ -440,8 +440,11 @@ public actor QueueController: DraftAccepting, JobInserting {
     ///
     /// Throws `EngineError.invalidURL`, `.jobNotFound`, `.sourceMismatch`, or
     /// `.jobAlreadyRunning` (the job is still starting up, or is a running media job).
-    public func updateLink(_ id: Job.ID, newURL: URL) async throws {
-        try await replaceLink(id, with: newURL)
+    ///
+    /// `secrets`: the cookie and sign-in that a browser gave with the new link. They replace the
+    /// saved ones, and the check of the new link is made with them.
+    public func updateLink(_ id: Job.ID, newURL: URL, secrets: JobSecrets? = nil) async throws {
+        try await replaceLink(id, with: newURL, given: secrets)
         await settle()
     }
 

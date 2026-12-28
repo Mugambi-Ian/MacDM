@@ -97,6 +97,100 @@ struct LiveAppTests {
         await app.quit()
     }
 
+    /// A browser hands over a new link for a file that a half-done download has: nothing is added,
+    /// and that download goes on from what it has (spec/07 section 2.2).
+    @Test func aNewLinkFromTheBrowserGoesOnWithTheDownloadItBelongsTo() async throws {
+        let server = try await RangeServer.start()
+        let app = try LiveApp()
+        await app.launch()
+        let browser = try await app.startServices()
+        let size = 16 * mebibyte
+        let old = server.url("disc.bin", size: size, seed: 7, ["etag": "v1", "throttle": "1500000"])
+        let id = try await app.add(JobDraft(url: old, origin: .manual))
+        await app.wait { (app.model.boxes[id]?.row.received ?? 0) > 2 * mebibyte }
+        await app.model.queue.pause([id])
+        await app.waitFor(.paused, id)
+        let before = try #require(try app.stack.resume.load(id))
+        #expect(before.receivedBytes > mebibyte && before.receivedBytes < size)
+        await app.wait { app.job(id)?.receivedBytes == before.receivedBytes }
+        let requests = try server.requests().count
+
+        let fresh = server.url("disc.bin", size: size, seed: 7, ["etag": "v1", "fresh": "1"])
+        let answer = try await browser.capture(fresh)
+        #expect(answer.status == 201)
+        #expect(answer.ids("duplicates") == [id])
+        #expect(answer.ids("ids").isEmpty)
+        #expect(app.model.boxes.count == 1)
+        #expect(app.model.linkOffer == nil)
+
+        await app.waitFor(.completed, id)
+        #expect(app.model.boxes.count == 1)
+        #expect(app.job(id)?.primaryURL == fresh)
+        #expect(try sha256(try #require(app.job(id)?.finalPath)) == RangeContent(seed: 7, size: size).sha256)
+        let later = try server.requests().dropFirst(requests)
+        #expect(later.allSatisfy { $0.query.contains("fresh=1") })
+        expectNothingSavedIsAskedForAgain(later, before)
+        await app.quit()
+    }
+
+    /// The same name and another file: the half-done download keeps what it has, and the new link
+    /// becomes a download of its own.
+    @Test func aNewLinkForAnotherFileOfTheSameNameIsADownloadOfItsOwn() async throws {
+        let server = try await RangeServer.start()
+        let app = try LiveApp()
+        await app.launch()
+        let browser = try await app.startServices()
+        let size = 16 * mebibyte
+        let id = try await app.add(JobDraft(url: server.url("disc.bin", size: size, seed: 7, ["etag": "v1", "throttle": "1500000"]),
+                                            origin: .manual))
+        await app.wait { (app.model.boxes[id]?.row.received ?? 0) > 2 * mebibyte }
+        await app.model.queue.pause([id])
+        await app.waitFor(.paused, id)
+        let before = try #require(try app.stack.resume.load(id))
+
+        let other = server.url("disc.bin", size: size, seed: 8, ["etag": "v2"])
+        let answer = try await browser.capture(other)
+        #expect(answer.ids("duplicates").isEmpty)
+        #expect(answer.ids("ids").count == 1)
+
+        #expect(app.model.alert?.title == "The new link is for a different file")
+        #expect(app.status(id) == .paused)
+        #expect(try app.stack.resume.load(id)?.receivedBytes == before.receivedBytes)
+        #expect(app.model.boxes.count == 2)
+        let added = try #require(app.model.boxes.keys.first { $0 != id })
+        #expect(answer.ids("ids") == [added])
+        await app.waitFor(.completed, added)
+        #expect(try sha256(try #require(app.job(added)?.finalPath)) == RangeContent(seed: 8, size: size).sha256)
+        await app.quit()
+    }
+
+    /// A new link for a file that is finished: nothing is downloaded until the owner says "Start Over".
+    @Test func aNewLinkForAFinishedFileWaitsForTheOwner() async throws {
+        let server = try await RangeServer.start()
+        let app = try LiveApp()
+        await app.launch()
+        let browser = try await app.startServices()
+        let id = try await app.add(JobDraft(url: server.url("done.bin", size: mebibyte, seed: 3), origin: .manual))
+        await app.waitFor(.completed, id)
+        let requests = try server.requests().count
+
+        let answer = try await browser.capture(server.url("done.bin", size: mebibyte, seed: 3, ["fresh": "1"]))
+        #expect(answer.ids("completed") == [id])
+        #expect(answer.ids("ids").isEmpty)
+        let offer = try #require(app.model.linkOffer)
+        #expect(offer.job == id)
+        #expect(app.model.boxes.count == 1)
+        #expect(try server.requests().count == requests)
+
+        await app.model.startOver(offer)
+        await app.wait { app.model.boxes.count == 2 }
+        let added = try #require(app.model.boxes.keys.first { $0 != id })
+        await app.waitFor(.completed, added)
+        #expect(FileManager.default.fileExists(atPath: try #require(app.job(id)?.finalPath)))
+        #expect(app.job(added)?.finalPath != app.job(id)?.finalPath)
+        await app.quit()
+    }
+
     @Test func quitThenRelaunchResumesWithNothingLost() async throws {
         let server = try await RangeServer.start()
         let app = try LiveApp()

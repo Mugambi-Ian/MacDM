@@ -26,7 +26,8 @@ protocol QueueFacade: TorrentFacade {
     func move(_ ids: [Job.ID], before: Job.ID?) async
     func setPriority(_ ids: [Job.ID], _ p: Int) async
     func update(_ id: Job.ID, _ change: JobEdit) async
-    func updateLink(_ id: Job.ID, newURL: URL) async throws
+    /// `secrets`: what a browser gave with the new link.
+    func updateLink(_ id: Job.ID, newURL: URL, secrets: JobSecrets?) async throws
     func pauseAll() async
     func resumeAll() async
     func settingsDidChange() async
@@ -66,6 +67,7 @@ protocol QueueFacade: TorrentFacade {
 }
 
 extension QueueFacade {
+    func updateLink(_ id: Job.ID, newURL: URL) async throws { try await updateLink(id, newURL: newURL, secrets: nil) }
     func takeLaunchNotices() async -> [LaunchNotice] { [] }
     func save() async throws {}
     func withdraw(_ id: Job.ID) async -> Bool { false }

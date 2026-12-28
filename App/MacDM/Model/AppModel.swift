@@ -104,7 +104,12 @@ final class AppModel {
 
     // MARK: Presentation
 
-    var addRequest: AddRequest?
+    var addRequest: AddRequest? {
+        didSet { if addRequest == nil, oldValue != nil { showNextOffer(after: Self.offerGap) } }
+    }
+    /// The question that is on the screen, and those that wait for it to be answered.
+    var linkOffer: LinkOffer?
+    @ObservationIgnored var waitingOffers: [LinkOffer] = []
     var detailsID: Job.ID?
     var detailsAnchoredToRow = true
     var quickLookURL: URL?

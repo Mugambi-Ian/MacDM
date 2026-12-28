@@ -334,7 +334,7 @@ struct AddSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button(form.torrent.existing == nil ? "Add" : "Add Its Trackers") {
                 let drafts = form.drafts()
-                submit { await form.submit(drafts, to: model.queue) }
+                submit { await model.add(drafts, from: form) }
             }
             .keyboardShortcut(.defaultAction)
             .disabled(!form.canAdd || submitting)

@@ -28,7 +28,7 @@ actor PictureQueue: QueueFacade {
     func move(_ ids: [Job.ID], before: Job.ID?) async {}
     func setPriority(_ ids: [Job.ID], _ p: Int) async {}
     func update(_ id: Job.ID, _ change: JobEdit) async {}
-    func updateLink(_ id: Job.ID, newURL: URL) async throws {}
+    func updateLink(_ id: Job.ID, newURL: URL, secrets: JobSecrets?) async throws {}
     func pauseAll() async {}
     func resumeAll() async {}
     func settingsDidChange() async {}

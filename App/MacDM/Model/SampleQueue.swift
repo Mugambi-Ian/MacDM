@@ -257,7 +257,7 @@ actor SampleQueue: QueueFacade {
         changed(job)
     }
 
-    func updateLink(_ id: Job.ID, newURL: URL) async throws {
+    func updateLink(_ id: Job.ID, newURL: URL, secrets: JobSecrets?) async throws {
         guard var job = jobs[id] else { throw EngineError.jobNotFound }
         guard newURL.isWebURL, !job.sources.isEmpty else { throw EngineError.invalidURL }
         job.sources[0] = Source(url: newURL.separatingUserInfo().url)

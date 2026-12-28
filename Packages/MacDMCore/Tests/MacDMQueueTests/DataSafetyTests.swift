@@ -175,3 +175,24 @@ private func pausedWithProgress(_ h: Harness, etag: String?, lastModified: Strin
     #expect(await h.job(id)?.primaryURL == URL(string: "http://127.0.0.2:9/f/other"))
     #expect(try h.secrets.jobSecrets(id) == JobSecrets(authorization: JobSecrets.basic(user: "u", password: "p")))
 }
+
+/// A browser hands over a new link with its cookie: the link is checked with it, and it is kept.
+@Test(arguments: [true, false]) func updateLinkUsesWhatTheBrowserGave(isRunning: Bool) async throws {
+    let h = try await Harness.started()
+    var input = draft("a.bin")
+    input.startPaused = !isRunning
+    let id = await h.queue.add([input])[0]
+    if isRunning { await h.expectActive([id]) }
+    try h.secrets.setJobSecrets(JobSecrets(cookie: "old=1", authorization: "Basic b2xk"), for: id)
+    let fresh = URL(string: "http://127.0.0.2:9/f/fresh.bin")!
+    await h.engine.setProbeResult(ProbeResult(fileName: "a.bin", total: nil, isRanged: true, finalURL: fresh))
+
+    try await h.queue.updateLink(id, newURL: fresh, secrets: JobSecrets(cookie: "new=2"))
+
+    // Another site: nothing of the old sign-in goes to it.
+    #expect(try h.secrets.jobSecrets(id) == JobSecrets(cookie: "new=2"))
+    #expect(await h.job(id)?.primaryURL == fresh)
+    #expect(await h.job(id)?.request.hasCookie == true)
+    #expect(await h.job(id)?.request.hasAuthorization == false)
+    if !isRunning { #expect(await h.engine.probed.last?.inlineSecrets == JobSecrets(cookie: "new=2")) }
+}

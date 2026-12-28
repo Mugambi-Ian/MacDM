@@ -114,26 +114,53 @@ actor SpyQueue: QueueFacade {
     private(set) var submitted: [[JobDraft]] = []
     private(set) var probes = 0
     private(set) var resumed: [Job.ID] = []
+    private(set) var removed: [Job.ID] = []
+    private(set) var linkUpdates: [LinkUpdate] = []
+    /// What the app's fake calls did, in order.
+    private(set) var calls: [String] = []
+    private var jobs: [Job] = []
+    private var linkError: EngineError?
+
+    struct LinkUpdate: Equatable {
+        var job: Job.ID
+        var url: URL
+        var secrets: JobSecrets?
+    }
+
+    func hold(_ jobs: [Job]) { self.jobs = jobs }
+    func refuseLinks(with error: EngineError?) { linkError = error }
 
     func events() async -> AsyncStream<QueueEvent> { AsyncStream { $0.finish() } }
     func start() async throws {}
     func shutDown() async {}
-    func allJobs() async -> [Job] { [] }
+    func allJobs() async -> [Job] { jobs }
     func add(_ drafts: [JobDraft]) async -> [Job.ID] { await submit(drafts).compactMap(\.addedID) }
     func submit(_ drafts: [JobDraft]) async -> [AddOutcome] {
+        calls.append("submit")
         submitted.append(drafts)
         return drafts.map { _ in .added(Job.ID()) }
     }
     func insert(_ jobs: [Job]) async {}
-    func resume(_ ids: [Job.ID]) async { resumed += ids }
+    func resume(_ ids: [Job.ID]) async {
+        calls.append("resume")
+        resumed += ids
+    }
     func pause(_ ids: [Job.ID]) async {}
     func startNow(_ ids: [Job.ID]) async {}
-    func remove(_ ids: [Job.ID], partFile: PartFileDisposition) async {}
+    func remove(_ ids: [Job.ID], partFile: PartFileDisposition) async {
+        calls.append("remove \(partFile)")
+        removed += ids
+        jobs.removeAll { ids.contains($0.id) }
+    }
     func restart(_ ids: [Job.ID]) async {}
     func move(_ ids: [Job.ID], before: Job.ID?) async {}
     func setPriority(_ ids: [Job.ID], _ p: Int) async {}
     func update(_ id: Job.ID, _ change: JobEdit) async {}
-    func updateLink(_ id: Job.ID, newURL: URL) async throws {}
+    func updateLink(_ id: Job.ID, newURL: URL, secrets: JobSecrets?) async throws {
+        calls.append("updateLink")
+        linkUpdates.append(LinkUpdate(job: id, url: newURL, secrets: secrets))
+        if let linkError { throw linkError }
+    }
     func pauseAll() async {}
     func resumeAll() async {}
     func settingsDidChange() async {}

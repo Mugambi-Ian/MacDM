@@ -56,15 +56,8 @@ extension QueueController {
             hash = normalised
         }
 
-        var secrets = draft.secrets
+        var secrets = draft.givenSecrets
         var request = draft.request
-        for header in request.headers {
-            switch header.name.lowercased() {
-            case "cookie": secrets.cookie = secrets.cookie ?? header.value
-            case "authorization": secrets.authorization = secrets.authorization ?? header.value
-            default: break
-            }
-        }
         secrets.authorization = secrets.authorization ?? urlAuthorization
         request.headers.removeAll { $0.isSecret || $0.isReserved }
         request.hasCookie = secrets.cookie != nil
@@ -198,7 +191,7 @@ extension QueueController {
 
     // MARK: Update Link (spec/01 section 8.4)
 
-    func replaceLink(_ id: Job.ID, with newURL: URL) async throws {
+    func replaceLink(_ id: Job.ID, with newURL: URL, given: JobSecrets? = nil) async throws {
         guard let (url, authorization) = Self.webURL(newURL) else { throw EngineError.invalidURL }
         guard !isShutDown, let job = jobs[id], let old = job.primaryURL else { throw EngineError.jobNotFound }
         guard job.torrent == nil else { throw EngineError.invalidURL }
@@ -208,7 +201,7 @@ extension QueueController {
             // Before the engine saves the new link: a crash in between must not leave the old secrets
             // with it. The link keeps its sign-in here, which the engine needs for the check.
             let saved = try secretStore.jobSecrets(id)
-            let secrets = Self.secrets(saved, from: old, to: url, authorization: authorization)
+            let secrets = Self.secrets(saved, from: old, to: url, authorization: authorization, given: given)
             try secretStore.setJobSecrets(secrets, for: id)
             do {
                 try await engine.replaceSource(id, old: old, new: newURL.absoluteURL)
@@ -221,7 +214,7 @@ extension QueueController {
         }
 
         let saved = try secretStore.jobSecrets(id)
-        let secrets = Self.secrets(saved, from: old, to: url, authorization: authorization)
+        let secrets = Self.secrets(saved, from: old, to: url, authorization: authorization, given: given)
 
         // Media pieces are checked against the new playlist by the media downloader itself.
         guard job.kind == .http else {
@@ -262,9 +255,12 @@ extension QueueController {
     }
 
     /// What goes with the new link: a sign-in and cookies stay with the site they were given for.
-    private static func secrets(_ saved: JobSecrets, from old: URL, to new: URL, authorization: String?) -> JobSecrets {
+    /// `given` came with the new link itself, from a browser, and so belongs to its site.
+    private static func secrets(_ saved: JobSecrets, from old: URL, to new: URL, authorization: String?,
+                                given: JobSecrets?) -> JobSecrets {
         var result = new.keepsSecrets(of: old) ? saved : JobSecrets()
-        result.authorization = authorization ?? result.authorization
+        result.cookie = given?.cookie ?? result.cookie
+        result.authorization = authorization ?? given?.authorization ?? result.authorization
         return result
     }
 

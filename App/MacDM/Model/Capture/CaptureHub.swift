@@ -90,6 +90,9 @@ final class CaptureHub {
         present(AddRequest(urls: LinkInput.unique(drafts.map(\.url)), origin: origin, captured: drafts, finished: finished), in: model)
     }
 
+    /// A question about what a browser handed over is on its way: the owner has to see the window.
+    func bringForward(_ model: AppModel) { showMainWindow(of: model) }
+
     private func present(_ request: AddRequest, in model: AppModel) {
         showMainWindow(of: model)
         guard waiting.count < Self.maximumWaiting,
@@ -103,6 +106,7 @@ final class CaptureHub {
         guard !waiting.isEmpty, !observing else { return }
         let busy = withObservationTracking {
             model.addRequest != nil || model.prompt != nil || model.importSession != nil || model.browserImport != nil
+                || model.linkOffer != nil
                 || model.feeds?.editor != nil
         } onChange: { [weak self, weak model] in
             // Runs before the change lands; look again afterwards.

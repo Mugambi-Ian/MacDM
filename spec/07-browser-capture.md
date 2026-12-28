@@ -70,6 +70,39 @@ Validation of each job: scheme must be `http` or `https`; hosts that resolve to 
 
 ---
 
+### 2.2 A link whose file is here already
+
+Sites hand out links that expire, so the same file comes back under another link. A new link is
+not a new download when the list has its file (owner, 2026-12-28): the owner had seven downloads
+fail at about 70% on expired links, clicked Download again in the browser, and got an eighth that
+began at zero.
+
+**The same file** is a web download (not a torrent, not a stream) with the same file name, compared
+without case, and the same size where both the link and the download have one. The name is the
+browser's or, in the Add sheet, the server's. A name alone proves nothing, so nothing is kept on its
+strength: see below.
+
+| The list has | What happens | The browser is told |
+|---|---|---|
+| The link itself | As before: the download runs; nothing is added | `duplicates` |
+| The file, unfinished and not running | That download takes the new link through Update Link (spec/01 section 8.4), with the cookie the browser gave, keeps what it has, and is resumed if it was paused or had failed. Nothing is asked. | `duplicates` |
+| The file, running | Nothing: its link works. It is selected. | `duplicates` |
+| The file, finished, and the file is still there | The owner is asked: **"<name>" is already downloaded**, with **Start Over** and **Cancel**. Start Over downloads it again into the folder of the finished one; the file there is stays, and the duplicate policy decides the name. | `completed` |
+| The file, finished, and moved or deleted | It is a new download. | `ids` |
+
+- Update Link checks the new link before anything changes: the size, and the validators where
+  there are any. If it is another file of the same name, the unfinished download keeps its
+  progress and its old link, the new link is added as a download of its own, and the owner is
+  told so in an alert.
+- If the link cannot be checked (no network, or the download is just starting), nothing changes
+  and nothing is added; an alert says that the download keeps its progress.
+- Of several unfinished downloads of the file, the one that failed takes the link, then the one
+  that has the most. Of several finished ones, the latest is named.
+- Several questions are asked one after another, never two at once, and never over the Add sheet.
+  A newer link for the same finished file replaces the older one in its question.
+- The Add sheet follows the same rules when Add is pressed. "Download Again" skips them.
+- The window comes forward whenever a link was taken up this way.
+
 ## 3. API security
 
 The loopback port is reachable by every local process and, through the browser, by any web page that tries `fetch("http://127.0.0.1:47611")`. Therefore:

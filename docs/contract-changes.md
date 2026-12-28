@@ -224,3 +224,6 @@ All additive.
 | MacDMImport | `OtherAppEnvironment.saveList`, default "not known"; `OtherAppImporter.recover()` | A crash during an import leaves nothing behind (spec/15 section 4) |
 | MacDMImport | Behaviour: a file of aria2's that was changed in the last 10 minutes is not listed as finished | aria2 may still be making it |
 | App | `OtherAppImporting.recover()`, with a default; quitting waits for an import whose sheet has gone | The same, and nothing made for a stopped import outlives the app |
+| MacDMModels | `JobDraft.givenSecrets`, `JobDraft.unfinishedJob(among:)`, `JobDraft.finishedJob(among:)` | A link whose file is here already is not a new download (spec/07 section 2.2) |
+| MacDMQueue | `updateLink(_:newURL:secrets:)`: the cookie and sign-in a browser gave with the new link | The new link is checked with them, and they replace the saved ones |
+| App | `QueueFacade.updateLink(_:newURL:secrets:)`; `AppModel.takeUp`, `LinkOffer`; the capture bridge and the Add sheet look for the file before they add | The same |

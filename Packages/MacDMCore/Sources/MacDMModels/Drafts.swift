@@ -68,6 +68,52 @@ public struct JobDraft: Sendable, Equatable {
     }
 }
 
+extension JobDraft {
+    /// The cookie and sign-in that came with the link, wherever the sender put them.
+    public var givenSecrets: JobSecrets {
+        var result = secrets
+        for header in request.headers {
+            switch header.name.lowercased() {
+            case "cookie": result.cookie = result.cookie ?? header.value
+            case "authorization": result.authorization = result.authorization ?? header.value
+            default: break
+            }
+        }
+        return result
+    }
+
+    /// The downloads that are this file, whatever their links (spec/07 section 2.2): web downloads
+    /// with the same file name, and the same size where both are known. A name alone proves
+    /// nothing: Update Link compares the files before a byte of an unfinished one is kept.
+    private func sameFile(among jobs: [Job]) -> [Job] {
+        guard !allowDuplicate, torrent == nil, kind == nil || kind == .http else { return [] }
+        let last = url.lastPathComponent == "/" ? "" : url.lastPathComponent
+        let wanted = FileName.sanitise(name.flatMap { $0.isEmpty ? nil : $0 } ?? last).lowercased()
+        guard !wanted.isEmpty else { return [] }
+        let size = expectedSize.flatMap { $0 >= 0 ? $0 : nil }
+        return jobs.filter { job in
+            guard job.kind == .http, job.torrent == nil, job.name.lowercased() == wanted else { return false }
+            if let size, let total = job.totalBytes, size != total { return false }
+            return true
+        }
+    }
+
+    /// The unfinished download that this link is a new address of. Of several, the one that
+    /// failed, then the one that has the most.
+    public func unfinishedJob(among jobs: [Job]) -> Job? {
+        sameFile(among: jobs).filter { $0.status != .completed && $0.status != .processing }.max { first, second in
+            if (first.status == .failed) != (second.status == .failed) { return second.status == .failed }
+            return first.receivedBytes < second.receivedBytes
+        }
+    }
+
+    /// The finished download of the file of this link. Of several, the latest.
+    public func finishedJob(among jobs: [Job]) -> Job? {
+        sameFile(among: jobs).filter { $0.status == .completed }
+            .max { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
+    }
+}
+
 /// The result of submitting one draft.
 public enum AddOutcome: Sendable, Equatable {
     case added(Job.ID)
