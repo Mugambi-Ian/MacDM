@@ -375,6 +375,49 @@ struct LiveAppTests {
         #expect(app.blocked.isEmpty)
     }
 
+    /// The app dies while it imports. The next launch takes back the copy that the list knows nothing of,
+    /// and an import that ends leaves nothing for a launch to look at.
+    @Test func aLaunchTakesBackWhatACrashedImportMade() async throws {
+        let app = try LiveApp()
+        let home = app.temporary.url.appending(path: "home", directoryHint: .isDirectory)
+        let torrents = home.appending(path: "Library/Application Support/Transmission/Torrents", directoryHint: .isDirectory)
+        let resume = torrents.deletingLastPathComponent().appending(path: "Resume", directoryHint: .isDirectory)
+        for folder in [torrents, resume, app.paths.defaultDownloadDirectory] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        var place = app.path(app.paths.defaultDownloadDirectory)
+        if place.hasSuffix("/") { place.removeLast() }
+        let torrent = TorrentFixture.single("new.mkv", size: 600_000, seed: 3)
+        try torrent.files[0].content.data(0..<100_000).write(to: URL(filePath: place + "/new.mkv.part"))
+        try torrent.metainfo.write(to: torrents.appending(path: "\(torrent.infoHashHex).torrent"))
+        try (Data("d".utf8) + TorrentFixture.text("destination") + TorrentFixture.text(place) + Data("e".utf8))
+            .write(to: resume.appending(path: "\(torrent.infoHashHex).resume"))
+        // What the crashed import left: a copy, and the journal that names it.
+        let copy = place + "/new.mkv.macdmpart"
+        try Data(count: 100_000).write(to: URL(filePath: copy))
+        var info = stat()
+        #expect(lstat(copy, &info) == 0)
+        let journals = app.paths.dataDirectory.appending(path: "import-journal", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: journals, withIntermediateDirectories: true)
+        try Data("{\"job\":\"\(UUID().uuidString)\",\"copy\":\"\(copy)\",\"device\":\(info.st_dev),\"inode\":\(info.st_ino)}\n".utf8)
+            .write(to: journals.appending(path: "crashed.jsonl"))
+
+        await app.launch()
+        #expect(!FileManager.default.fileExists(atPath: copy) && !FileManager.default.fileExists(atPath: app.path(journals)))
+        app.model.support.otherApps = LiveOtherAppImporter(paths: app.paths, homeDirectory: home, queue: app.model.queue, settings: app.stack.settings)
+        app.model.showImportSheet()
+        let sheet = try #require(app.model.importSession)
+        await sheet.load()
+        await sheet.startImport()
+        await app.wait { app.model.boxes.count == 1 }
+        // The list is on the disk, so nothing is left for a launch to look at.
+        #expect(FileManager.default.fileExists(atPath: copy) && !FileManager.default.fileExists(atPath: app.path(journals)))
+        await app.quit()
+        await app.launch()
+        await app.wait { app.model.boxes.count == 1 }
+        #expect(FileManager.default.fileExists(atPath: copy))
+        await app.quit()
+        #expect(app.blocked.isEmpty)
+    }
+
     @Test func aTorrentOfAnotherAppThatMacDMCompletesIsSorted() async throws {
         let app = try LiveApp()
         let home = app.temporary.url.appending(path: "home", directoryHint: .isDirectory)

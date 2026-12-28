@@ -505,6 +505,8 @@ extension QueueController {
         change(id) {
             $0.name = result.name
             if $0.autoCategory { $0.category = result.category }
+            // Whether MacDM put the files of another app's torrent together itself.
+            if case .otherApp = $0.origin, case .otherApp = result.origin { $0.origin = result.origin }
             $0.finalPath = result.finalPath
             $0.completedAt = result.completedAt ?? Date.now.roundedToMilliseconds
             $0.verification = result.verification

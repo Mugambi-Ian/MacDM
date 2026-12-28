@@ -9,12 +9,24 @@ import Testing
 private typealias Fixture = OtherAppFixture
 private let path = OtherAppFixture.path
 
+/// Where an import is when the app dies just before the list has the new downloads: it never goes on.
+private actor DyingInserter: JobInserting {
+    private(set) var jobs: [Job]?
+    func insert(_ jobs: [Job]) async {
+        self.jobs = jobs
+        try? await Task.sleep(for: .seconds(3_600))
+    }
+}
+
 private struct Harness {
     let fixture: OtherAppFixture
     let inserter: RecordingInserter
     let importer: OtherAppImporter
+    let dying = DyingInserter()
 
-    init(_ fixture: OtherAppFixture, existing: [Job] = [], limit: Int = OtherAppImporter.importLimit, hooks change: (inout ImportHooks) -> Void = { _ in }) {
+    /// `dies`: at the moment the downloads are added. `saves`: the list is on the disk after an import.
+    init(_ fixture: OtherAppFixture, existing: [Job] = [], limit: Int = OtherAppImporter.importLimit, dies: Bool = false, saves: Bool = false,
+         hooks change: (inout ImportHooks) -> Void = { _ in }) {
         self.fixture = fixture
         let inserter = RecordingInserter(existing)
         self.inserter = inserter
@@ -24,8 +36,24 @@ private struct Harness {
         change(&hooks)
         let downloads = path(fixture.paths.defaultDownloadDirectory)
         importer = OtherAppImporter(environment: OtherAppEnvironment(
-            homeDirectory: fixture.home, paths: fixture.paths, existingJobs: { await inserter.jobs }, inserter: inserter,
-            downloadDirectory: { downloads }), hooks: hooks, importLimit: limit)
+            homeDirectory: fixture.home, paths: fixture.paths, existingJobs: { await inserter.jobs }, inserter: dies ? dying : inserter,
+            downloadDirectory: { downloads }, saveList: { saves }), hooks: hooks, importLimit: limit)
+    }
+
+    /// Imports until the app dies, and returns what it was about to add.
+    func importUntilItDies() async throws -> (jobs: [Job], work: Task<OtherAppImportSummary, any Error>) {
+        let work = Task { try await importAll() }
+        for _ in 0..<4_000 {
+            if let jobs = await dying.jobs { return (jobs, work) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        work.cancel()
+        throw TestFailure(description: "the import never came to add its downloads")
+    }
+
+    var journals: [ImportJournal] { ImportJournal.leftBehind(fixture.paths) }
+    var copies: [String] {
+        (FileManager.default.enumerator(atPath: path(fixture.media))?.compactMap { $0 as? String } ?? []).filter { $0.hasSuffix(".macdmpart") }.sorted()
     }
 
     func importAll() async throws -> OtherAppImportSummary { try await importer.importDownloads(from: Set(OtherApp.allCases)) }
@@ -495,6 +523,127 @@ private let piece = 256 * 1024
         #expect(await h.inserter.jobs.isEmpty && h.saved.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: path(fixture.media)).sorted() == ["Album", "disk image.iso.part"])
         try fixture.expectUnchanged(before)
+    }
+
+    // MARK: After a crash
+
+    /// A whole torrent, the start of another in a folder, and the start of one of a single file.
+    private func threeTorrents() throws {
+        let whole = TorrentFixture.single("whole.bin", size: Int64(piece) + 9, seed: 7)
+        try whole.write(to: fixture.media)
+        try fixture.writePart(folder, 0, bytes: 1_000, to: "Album/a.bin.part")
+        try fixture.writePart(single, bytes: 1_000, to: "disk image.iso.part")
+        try fixture.addTransmission(whole, ["destination": .string(path(fixture.media)), "progress": .object(["blocks": .string("all")])])
+        for torrent in [folder, single] { try fixture.addTransmission(torrent, ["destination": .string(path(fixture.media))]) }
+    }
+
+    @Test func whatACrashedImportMadeIsTakenBackAtTheNextLaunch() async throws {
+        try threeTorrents()
+        let before = try fixture.fingerprints()
+        let first = Harness(fixture, dies: true)
+        let (jobs, work) = try await first.importUntilItDies()
+        defer { work.cancel() }
+        #expect(jobs.count == 3 && first.copies == ["Album.macdmpart", "disk image.iso.macdmpart"] && first.saved.count == 5)
+        #expect(first.journals.count == 1)
+        let entries = first.journals.flatMap { $0.entries() }
+        #expect(Set(entries.map(\.job)) == Set(jobs.map(\.id)) && entries.compactMap(\.hash).count == 3 && entries.compactMap(\.copy).count == 2)
+
+        // The next launch: the list has none of them.
+        let second = Harness(fixture)
+        await second.importer.recover()
+        #expect(second.copies.isEmpty && second.saved.isEmpty && second.journals.isEmpty)
+        try fixture.expectUnchanged(before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: path(fixture.media)).sorted() == ["Album", "disk image.iso.part", "whole.bin"])
+        // And then everything can be imported.
+        #expect(try await second.importAll() == OtherAppImportSummary(imported: [.finishedTorrent: 1, .unfinishedTorrent: 2], continued: 2))
+    }
+
+    @Test func whatTheListHasIsKeptAfterACrash() async throws {
+        try threeTorrents()
+        let first = Harness(fixture, dies: true)
+        let (jobs, work) = try await first.importUntilItDies()
+        defer { work.cancel() }
+        // The list was on the disk with two of them when the app died.
+        let kept = jobs.filter { $0.name != "Album" }
+        let second = Harness(fixture, existing: kept)
+        await second.importer.recover()
+        #expect(second.copies == ["disk image.iso.macdmpart"] && second.saved.count == 3 && second.journals.isEmpty)
+        #expect(try await second.check(try #require(kept.first { $0.name == "disk image.iso" })) == 0)
+        // Only once in a run: what an import of this run makes is not taken for what a crash left.
+        #expect(try await second.importAll().imported == [.unfinishedTorrent: 1])
+        await second.importer.recover()
+        #expect(second.copies == ["Album.macdmpart", "disk image.iso.macdmpart"])
+    }
+
+    @Test func anImportThatEndsKeepsItsJournalOnlyUntilTheListIsSaved() async throws {
+        try threeTorrents()
+        let saving = Harness(fixture, saves: true)
+        #expect(try await saving.importAll().total == 3 && saving.journals.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: path(ImportJournal.directory(fixture.paths))))
+
+        let other = try OtherAppFixture()
+        let whole = TorrentFixture.single("whole.bin", size: Int64(piece) + 9, seed: 7)
+        try whole.write(to: other.media)
+        try other.addTransmission(whole, ["destination": .string(path(other.media)), "progress": .object(["blocks": .string("all")])])
+        // Not known to be saved: the next launch looks.
+        let unsaved = Harness(other)
+        #expect(try await unsaved.importAll().total == 1 && unsaved.journals.count == 1)
+        // Nothing new: nothing to write down.
+        #expect(try await unsaved.importAll().total == 0 && unsaved.journals.count == 1)
+    }
+
+    @Test func aStoppedImportLeavesNoJournal() async throws {
+        try threeTorrents()
+        let clones = Mutex(0)
+        /// For a file cloned into the folder of a copy: whether that folder was written down by then.
+        let seen = Mutex<[Bool]>([])
+        let paths = fixture.paths
+        let h = Harness(fixture) { hooks in
+            let clone = hooks.clone
+            hooks.clone = { source, target in
+                if let range = target.range(of: ".macdmpart/") {
+                    let folder = String(target[..<range.upperBound].dropLast())
+                    seen.withLock { $0.append(ImportJournal.leftBehind(paths).flatMap { $0.entries() }.contains { $0.copy == folder }) }
+                }
+                if clones.withLock({ $0 += 1; return $0 }) == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+                return clone(source, target)
+            }
+        }
+        let work = Task { try await h.importAll() }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(seen.withLock { $0 } == [true])
+        #expect(h.journals.isEmpty && h.copies.isEmpty && h.saved.isEmpty)
+    }
+
+    /// The journal is a file like any other: what it names is deleted only when it is a partial download
+    /// of MacDM's own, and still the one that was made.
+    @Test func aJournalCannotMakeMacDMDeleteAnythingElse() async throws {
+        try threeTorrents()
+        let media = path(fixture.media)
+        let first = Harness(fixture, dies: true)
+        let (_, work) = try await first.importUntilItDies()
+        defer { work.cancel() }
+        // Something else has come to be where a copy was.
+        try FileManager.default.removeItem(atPath: media + "/Album.macdmpart")
+        try FileManager.default.createDirectory(atPath: media + "/Album.macdmpart", withIntermediateDirectories: false)
+        try Data("mine".utf8).write(to: URL(filePath: media + "/Album.macdmpart/keep.txt"))
+        // And a journal that names the other app's files, and a folder of its own.
+        var info = stat()
+        #expect(lstat(media + "/whole.bin", &info) == 0)
+        let hostile = ImportJournal(paths: fixture.paths)
+        try hostile.add(ImportJournal.Entry(job: UUID(), copy: media + "/whole.bin", device: Int64(info.st_dev), inode: UInt64(info.st_ino), folder: media))
+        #expect(lstat(media + "/Album", &info) == 0)
+        try hostile.add(ImportJournal.Entry(job: UUID(), hash: "../../jobs", copy: media + "/Album", device: Int64(info.st_dev), inode: UInt64(info.st_ino)))
+        try hostile.add(ImportJournal.Entry(job: UUID(), copy: "Album.macdmpart", device: 0, inode: 0, folder: "Album"))
+        try Data("{\"job\":7}\nnot a line\n{\"job\":\"".utf8).write(to: ImportJournal.directory(fixture.paths).appending(path: "torn.jsonl"))
+        try Data("x".utf8).write(to: fixture.paths.jobsFile)
+        let before = try fixture.fingerprints()
+
+        let second = Harness(fixture)
+        await second.importer.recover()
+        try fixture.expectUnchanged(before)
+        #expect(second.copies == ["Album.macdmpart"] && FileManager.default.fileExists(atPath: media + "/Album.macdmpart/keep.txt"))
+        #expect(FileManager.default.fileExists(atPath: path(fixture.paths.jobsFile)) && second.journals.isEmpty)
     }
 
     @Test func aDiskThatCannotCloneStartsFromTheBeginning() async throws {

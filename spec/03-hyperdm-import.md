@@ -268,7 +268,7 @@ The cost is at most about 1 MiB re-downloaded per segment on clean data. The zer
 ### 5.4 Performing the adoption
 
 1. Target path: `<dest>/<name>.macdmpart` (deduplicated if taken).
-2. `clonefile(hyperdmPart, target, 0)`. On APFS this is instant and uses no extra space until the files diverge. HyperDM's own file is untouched, so the owner can still go back to HyperDM.
+2. `clonefile(hyperdmPart, target, 0)`. On APFS this is instant and uses no extra space until the files diverge. HyperDM's own file is untouched, so the owner can still go back to HyperDM. A clone takes over the lock of Finder with the permissions; MacDM takes both off its copy, which could otherwise not be written to or deleted (the same for a browser's partial file).
 3. If `clonefile` fails with `ENOTSUP` or `EXDEV`: the sheet offers "Copy (needs X free)" with a progress bar, or "Start from the beginning". Never move or hard-link HyperDM's file.
 4. Build `ResumeState`: segments with safe cursors, `etag` and `lastModified` from the meta, `adoptedFrom = .hyperDM(metaPath:, adoptedBytes:, date:)`.
 5. Save the sidecar. Set `job.origin = .hyperDM(adopted: true)`, `job.receivedBytes` = sum of `(cursor - start)`.

@@ -254,6 +254,8 @@ final class AppModel {
         }
         let notices = await queue.takeLaunchNotices()
         if let told = AppAlert(notices) { alert = told }
+        // The list is loaded: what a crash left of an import that it does not have is taken back.
+        await support.otherApps.recover()
         isReady = true
         fileChecks = Task { [weak self] in
             while !Task.isCancelled {

@@ -220,3 +220,7 @@ All additive.
 | MacDMQueue | Behaviour: a torrent with this origin that is found damaged is not repaired by itself, and is not moved, renamed or extracted when it was complete in place | Another app may still use the files |
 | MacDMModels | `FinishedDownload.wasInPlace`, default false; `PostProcessing.run(_:partPath:wasInPlace:)`, with a default | What MacDM itself has downloaded is sorted and extracted as always |
 | App | `AppModel.importSession` is a `ManagerImportSession`; `SupportServices.otherApps` | One sheet for all apps |
+| MacDMModels | `JobOrigin.otherApp(name:ownsFiles:)`, default false, not written when false | Damage to files that MacDM made itself is repaired without asking |
+| MacDMImport | `OtherAppEnvironment.saveList`, default "not known"; `OtherAppImporter.recover()` | A crash during an import leaves nothing behind (spec/15 section 4) |
+| MacDMImport | Behaviour: a file of aria2's that was changed in the last 10 minutes is not listed as finished | aria2 may still be making it |
+| App | `OtherAppImporting.recover()`, with a default; quitting waits for an import whose sheet has gone | The same, and nothing made for a stopped import outlives the app |

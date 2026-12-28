@@ -101,9 +101,18 @@ package struct TorrentImportStore: Sendable {
     }
 
     /// Takes back what the two others saved.
-    package func delete(_ torrent: TorrentDescription) {
-        files.deleteResume(torrent.hash)
-        try? FileManager.default.removeItem(at: files.metainfoURL(torrent.hash))
+    package func delete(_ torrent: TorrentDescription) { delete(torrent.hash) }
+
+    /// What a torrent is saved under, to take it back in a later run.
+    package func key(_ torrent: TorrentDescription) -> String { torrent.hash.hex }
+
+    package func delete(key: String) {
+        if let wire = Digest20(hex: key) { delete(InfoHash(v1: wire)) }
+    }
+
+    private func delete(_ hash: InfoHash) {
+        files.deleteResume(hash)
+        try? FileManager.default.removeItem(at: files.metainfoURL(hash))
     }
 
     package static func cleanTrackers(_ tiers: [[String]]) -> [[String]] { Metainfo.cleanTiers(tiers) }

@@ -12,14 +12,17 @@ public struct OtherAppEnvironment: Sendable {
     public var inserter: any JobInserting
     /// For downloads without a usable folder.
     public var downloadDirectory: @Sendable () async -> String
+    /// Writes the list of downloads to the disk now. False when that is not known to have worked.
+    public var saveList: @Sendable () async -> Bool
 
     public init(homeDirectory: URL, paths: AppPaths, existingJobs: @escaping @Sendable () async -> [Job], inserter: any JobInserting,
-                downloadDirectory: @escaping @Sendable () async -> String) {
+                downloadDirectory: @escaping @Sendable () async -> String, saveList: @escaping @Sendable () async -> Bool = { false }) {
         self.homeDirectory = homeDirectory
         self.paths = paths
         self.existingJobs = existingJobs
         self.inserter = inserter
         self.downloadDirectory = downloadDirectory
+        self.saveList = saveList
     }
 }
 
@@ -82,6 +85,7 @@ public actor OtherAppImporter {
     private let environment: OtherAppEnvironment
     private let hooks: ImportHooks
     private let importLimit: Int
+    private var hasRecovered = false
 
     public init(environment: OtherAppEnvironment) { self.init(environment: environment, hooks: ImportHooks()) }
 
@@ -93,6 +97,31 @@ public actor OtherAppImporter {
 
     /// Which of the apps have a list here. Reads no list.
     public nonisolated func apps() -> [OtherApp] { OtherApp.allCases.filter { $0.reader(home: environment.homeDirectory).isPresent() } }
+
+    // MARK: After a crash
+
+    /// Takes back what an import had made when a crash or a power cut ended it: the copies of unfinished
+    /// torrents and the torrents saved for MacDM's client, of downloads that the list does not have.
+    /// Nothing of another app's is touched. Once in a run, before the first import; the app calls it
+    /// when it has loaded the list.
+    public func recover() async {
+        guard !hasRecovered else { return }
+        hasRecovered = true
+        let journals = ImportJournal.leftBehind(environment.paths)
+        guard !journals.isEmpty else { return }
+        let jobs = await environment.existingJobs()
+        let ids = Set(jobs.map(\.id))
+        let hashes = Set(jobs.flatMap { $0.torrent?.knownHashes ?? [] })
+        let inUse = Set(jobs.compactMap { $0.torrent?.path })
+        let store = TorrentImportStore(paths: environment.paths)
+        for journal in journals {
+            for entry in journal.entries() where !ids.contains(entry.job) {
+                if let copy = entry.copy, !inUse.contains(copy) { ImportJournal.takeBack(entry) }
+                if let hash = entry.hash, !hashes.contains(hash.lowercased()) { store.delete(key: hash) }
+            }
+            journal.remove()
+        }
+    }
 
     // MARK: Scan
 
@@ -142,6 +171,7 @@ public actor OtherAppImporter {
     /// Adds what the chosen apps have. When it is cancelled nothing has been added, and nothing that was
     /// made for it is left. Everything unfinished arrives paused, and no torrent seeds.
     public func importDownloads(from chosen: Set<OtherApp>, progress: @Sendable (OtherAppProgress) -> Void = { _ in }) async throws -> OtherAppImportSummary {
+        await recover()
         let existing = await environment.existingJobs()
         var known = Known(existing)
         var summary = OtherAppImportSummary()
@@ -185,12 +215,17 @@ public actor OtherAppImporter {
 
         // In the order they were added there.
         let ordered = items.compactMap { $0 }.enumerated().sorted { ($0.element.created, $0.offset) < ($1.element.created, $1.offset) }.map(\.element)
-        let jobs = try await make(ordered, after: existing.map(\.queueIndex).max() ?? -1, &summary, progress)
+        let journal = ImportJournal(paths: environment.paths)
+        let jobs = try await make(ordered, after: existing.map(\.queueIndex).max() ?? -1, journal, &summary, progress)
         if !jobs.isEmpty { await environment.inserter.insert(jobs) }
+        // From when the list is on the disk, it says what there is. Until then the journal does, and
+        // the next launch goes by it.
+        if jobs.isEmpty { journal.remove() } else if await environment.saveList() { journal.remove() }
         return summary
     }
 
-    private func make(_ items: [Item], after last: Int, _ summary: inout OtherAppImportSummary, _ progress: @Sendable (OtherAppProgress) -> Void) async throws -> [Job] {
+    private func make(_ items: [Item], after last: Int, _ journal: ImportJournal, _ summary: inout OtherAppImportSummary,
+                      _ progress: @Sendable (OtherAppProgress) -> Void) async throws -> [Job] {
         let store = TorrentImportStore(paths: environment.paths)
         let cloner = TorrentCloner(hooks: hooks)
         var copies: [TorrentCloner.Made] = []
@@ -215,12 +250,17 @@ public actor OtherAppImporter {
                 let fraction = Double(number) / Double(items.count)
                 progress(.adding(name: job.name, fraction: fraction))
                 if let torrent = found.torrent {
+                    try journal.add(ImportJournal.Entry(job: job.id, hash: store.key(torrent.description)))
                     saved.append(torrent.description)
                     job.sources = [Source(url: try store.save(torrent.description, data: torrent.data))]
                     if let partial = found.partial {
                         do {
-                            let name = job.name
-                            let copy = try await cloner.clone(partial, for: job) { progress(.adding(name: name, fraction: fraction + $0 / Double(items.count))) }
+                            let (name, id) = (job.name, job.id)
+                            let copy = try await cloner.clone(partial, for: job, record: { made in
+                                do { try journal.add(copy: made.path, folder: made.folder, for: id) } catch {
+                                    throw AdoptionRefusal(reason: "MacDM's own folder cannot be written to")
+                                }
+                            }, progress: { progress(.adding(name: name, fraction: fraction + $0 / Double(items.count))) })
                             copies.append(copy)
                             made = copy
                             try store.savePartial(torrent.description, job: job.id, path: copy.path, files: job.torrent?.files ?? [])
@@ -241,6 +281,7 @@ public actor OtherAppImporter {
             // One that was added meanwhile by hand needs its torrent file.
             let hashes = await hashesInMacDM()
             for torrent in saved where hashes.isDisjoint(with: torrent.state.knownHashes) { store.delete(torrent) }
+            journal.remove()
             throw error
         }
         let hashes = await hashesInMacDM()

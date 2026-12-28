@@ -26,7 +26,7 @@ File > "Import from Download Manager…" and Settings > Import open one sheet fo
 
 1. **Look.** An app is listed when its folder holds a list. The scan counts for each app: finished and unfinished downloads, complete and unfinished torrents, and what is left out and why. It writes nothing. With no app found, the sheet says so and names those it looks for.
 2. **Choose.** One checkbox for each app. HyperDM's section keeps its list, settings and options.
-3. **Import.** HyperDM first, then the others together, all or nothing: Stop, an error, or quitting MacDM removes every copy and record that was made, and no job has been added. What was imported from HyperDM before that stays.
+3. **Import.** HyperDM first, then the others together, all or nothing: Stop, an error, or quitting MacDM removes every copy and record that was made, and no job has been added. What was imported from HyperDM before that stays. Quitting waits for that removal, also when the sheet has gone already (the same for the browser import).
 4. **Result.** Counts, whose data was taken over, what starts from the beginning and why, what was left out and why.
 
 Importing again adds nothing twice: a torrent is known by any of its hashes, a link by path or by link and size. When two apps have the same torrent, a complete one goes before one that is not. At most 20,000 are added in one import; the next one adds the rest.
@@ -45,13 +45,14 @@ Left out, with a count: already in MacDM; repeated; links that are not `http`, `
 - Nothing starts by itself, so two apps never write the same files. The sheet tells the owner to stop the torrent in the other app before starting it in MacDM, or to remove it there but keep its files.
 - Taken over: which files are wanted, priorities, new names, trackers, web seeds, uploaded bytes, dates.
 - Files without a folder of their own (qBittorrent's "Don't create subfolder") count as "some data is there": MacDM would otherwise treat the folder around them as the torrent.
-- A damaged torrent of another app is not repaired by itself, because a repair renames its files. A warning says so, and "Download Again" repairs it.
+- A damaged torrent whose files are still the other app's is not repaired by itself, because a repair renames its files. A warning says so, and "Download Again" repairs it. Once MacDM has put the files together itself (from its own copy, from the beginning, or by "Download Again"), they are its own (`JobOrigin.otherApp(ownsFiles: true)`) and damage is repaired as with any torrent.
 - When a torrent from another app turns out to be complete in place, it is not sorted into a category folder, renamed or extracted (spec/13 section 4 otherwise).
 - Commands that the owner gives for a job in MacDM (move, rename, remove with data) do what they say, also with these files.
 
 ### 2.2 Links
 
-- **Complete**: an ordinary file that is not empty is at `dir`/`out` (without `out`: the name in the link), with no `.aria2` file beside it, and the entry is not paused. It becomes a completed job at that place.
+- **Complete**: an ordinary file that is not empty is at `dir`/`out` (without `out`: the name in the link), with no `.aria2` file beside it, the entry is not paused, and the file was last changed at least 10 minutes ago. It becomes a completed job at that place.
+- The 10 minutes: aria2 can make a file in its whole size before it writes the `.aria2` file, which it does at most every `auto-save-interval` (0 to 600 seconds, by its manual). A younger file with no `.aria2` file may still be in the making, so it counts as unfinished. The same holds for the files of a torrent of aria2 or Motrix. An aria2 that is set never to write that file while it runs (`auto-save-interval=0`) and that stands still for 10 minutes is not told apart.
 - **Anything else** is paused, from the beginning, under MacDM's own part file. aria2's partial files are neither used nor touched, and a finished download gets a number when the name is taken.
 - Taken over: all links of an entry (the others become mirrors), folder, name, referring page, browser identification, SHA-256. Not taken over: user names and passwords, cookies, other headers. Such a download may need a new link or sign-in.
 - aria2 makes no control file for some downloads that it cannot resume. Such a file can look complete here; the file itself is not changed.
@@ -101,6 +102,15 @@ Sources: `aria2/aria2`, `doc/manual-src/en/aria2c.rst` (Files, `--save-session`,
 - Folx, Free Download Manager, JDownloader: no public description of their files.
 - Persepolis, WebTorrent Desktop: their formats have not been confirmed.
 
-## 4. Tests
+## 4. After a crash
+
+An import writes down what it makes, as it makes it, in a journal of its own in `import-journal/` in MacDM's data folder: the torrents it saved for MacDM's client, and each copy of an unfinished torrent with the device and file number of what is at its place. The folder of a copy is written down before anything is cloned into it.
+
+- An import that is stopped or fails takes back what it made and removes its journal. One that ends removes it when the list of downloads is on the disk with the new jobs.
+- A crash or a power cut leaves the journal. At the next launch, when the list is loaded, MacDM takes back what the journals name for downloads that the list does not have, and removes them. What the list has is kept.
+- A copy is deleted only when its name is that of a partial download of MacDM's own and the device and file number are still those that were written down. A journal can therefore not make MacDM delete anything else, and nothing of another app's is touched.
+- Not covered: a crash in the instant between making a copy and writing it down leaves that one copy, which takes no space of its own.
+
+## 5. Tests
 
 `OtherAppTests` (package) makes home folders with generated torrents and runs the real torrent client on what was imported; `OtherAppImportTests`, `WelcomeTests` and `LiveAppTests.torrentsOfAnotherAppStayWhereTheyAre` cover the app. Every test compares the other app's files before and after, or uses only made-up folders in a temporary directory.

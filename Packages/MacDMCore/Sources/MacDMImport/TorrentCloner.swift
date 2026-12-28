@@ -21,7 +21,9 @@ struct TorrentCloner {
 
     private static let limit = "This disk cannot clone files, and MacDM does not make full copies of torrents"
 
-    func clone(_ partial: OtherAppResolver.Partial, for job: Job, progress: @Sendable (Double) -> Void) async throws -> Made {
+    /// `record` hears of the copy as soon as there is something at its place, before the rest is cloned.
+    func clone(_ partial: OtherAppResolver.Partial, for job: Job, record: @Sendable (Made) throws -> Void = { _ in },
+               progress: @Sendable (Double) -> Void) async throws -> Made {
         let folder = job.destinationDirectory
         var made = Made(path: "")
         if !Self.isFolder(folder) {
@@ -44,6 +46,7 @@ struct TorrentCloner {
                 break
             }
             guard !made.path.isEmpty else { throw AdoptionRefusal(reason: "Its folder cannot be written to") }
+            try record(made)
             for (index, file) in partial.files.enumerated() where !file.path.isEmpty {
                 if index % 64 == 0 {
                     try Task.checkCancellation()
