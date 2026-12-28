@@ -599,7 +599,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
     /// Only the owner discards. A pipeline that is cancelled, as when MacDM quits, keeps what there is.
     @Test func cancellingStopsTheToolAndKeepsWhatItMade() async throws {
         var world = try ArchiveWorld()
-        try fakeSevenZip(&world, unpack: "echo part > partial; echo ' 1%'; while :; do :; done")
+        try fakeSevenZip(&world, unpack: "echo part > partial; echo ' 1% T partial'; while :; do :; done")
         try Data("x".utf8).write(to: world.downloads.appending(path: "s.rar"))
         let job = world.job("s.rar")
         let processor = world.processor()
@@ -617,7 +617,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
     /// "Stop", which the owner agreed to: the tool ends and what it made goes.
     @Test func stopThatTheOwnerAgreedToRemovesWhatWasUnpacked() async throws {
         var world = try ArchiveWorld()
-        try fakeSevenZip(&world, unpack: "echo part > partial; echo ' 1%'; while :; do :; done")
+        try fakeSevenZip(&world, unpack: "echo part > partial; echo ' 1% T partial'; while :; do :; done")
         let job = try archive(world)
         let processor = world.processor()
         var events: [PostEvent] = []
@@ -687,8 +687,8 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         case "$1" in
         i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
         l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
-        t) echo ' 30%'; echo '100%';;
-        x) echo ' 50%'; printf x > fine; echo '100%';;
+        t) echo ' 99%'; echo ' 30% T fine'; echo '100% 1';;
+        x) echo ' 99%'; echo ' 50% - fine'; printf x > fine; echo '100% 1';;
         esac
         exit 0
         """.utf8))
@@ -765,21 +765,31 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         return seen.withLock { $0 }
     }
 
-    /// Opening a large set counts to the end in seconds. Taken for the work itself, the bar would
-    /// jump to the end and stand there for the half hour that the work takes.
+    /// Opening a large set counts to the end in seconds, and leaves a bare "99%" behind when the
+    /// work begins. Taken for the work itself, the bar would stand at the end for the half hour
+    /// that the work takes.
     @Test func thePercentagesOfOpeningTheArchiveAreNotTheWork() {
         let erase = String(repeating: "\u{8}", count: 12)
         let output = [
             "\nTesting archive: /d/set.part01.rar\n",
-            " 11% 1 Open", erase + " 55% 5 Open", erase + " 99% 9 Open", erase + "100% Open", erase,
+            " 11% 1 Open", erase + " 55% 5 Open", erase + " 99% 9 Open", erase,
             "--\nPath = /d/set.part01.rar\nType = Rar5\nVolumes = 9\n\n",
-            "  0% T Open Me.txt", erase + "  3% 1 T data/a.bin", erase + " 47% 12 T data/b.bin", erase + "100% 295",
+            // The total is that of the work already; what is done is still the opening's.
+            " 99%", erase,
+            "  0% T Open Me.txt", erase + "  3% 1 T data/a.bin", erase + "  3% 2", erase + " 47% 12 T data/b.bin", erase + "100% 295",
         ]
-        #expect(fractions(output) == [0.03, 0.47, 1])
+        #expect(fractions(output) == [0, 0.03, 0.47, 1])
     }
 
-    @Test func plainPercentagesStillCount() {
-        #expect(fractions([" 1%", "\r 50%\r", "\n100%\n", " 40%", "101%", "no 5%"]) == [0.01, 0.5, 1])
+    /// Without anything to open first, the bare lines before the first file say nothing either.
+    @Test func theWorkBeginsWithItsFirstFile() {
+        #expect(fractions(["  0%", "\r  7%\r", "  7% T a", "\r 50% T a\r", "\n100% 1\n", "101% 1", "no 5% T a"]) == [0.07, 0.5, 1])
+    }
+
+    /// Should a line fall behind the last, the count follows it: a bar that stands at the end while
+    /// the work goes on says nothing.
+    @Test func aLineThatFallsBehindIsFollowed() {
+        #expect(fractions([" 90% 3 T a", " 2% T b", " 3% T b"]) == [0.9, 0.02, 0.03])
     }
 }
 

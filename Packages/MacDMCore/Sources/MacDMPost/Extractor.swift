@@ -333,19 +333,35 @@ struct Extractor: Sendable {
     }
 
     /// 7-Zip's `-bsp1` progress, rewritten in place with backspaces and returns. Each line is the
-    /// percentage, then the number of files, the command and the file's name, where there are any.
+    /// percentage, then the number of files done, the command and the file's name, where there are any.
+    ///
     /// Opening the archive has percentages of its own, with the command "Open": a large set runs
-    /// through them in seconds, before the work proper begins at nothing again. They are not counted.
+    /// through them in seconds. They are not the work. Nor is the line that follows them: 7-Zip sets
+    /// the total of the work and prints before it has set how much is done, which is still what the
+    /// opening left, so a bare "99%" comes before the first file. Taken for the work, the bar would
+    /// stand at the end for as long as the work takes. So nothing counts until a line names a file
+    /// or a number of files, and a line that falls behind the last one starts the count again.
     static func percentages(_ progress: @escaping @Sendable (Double) -> Void) -> @Sendable (Data) -> Void {
-        let best = Mutex(0)
+        let state = Mutex((best: -1, begun: false))
         return { data in
             let text = String(decoding: data, as: UTF8.self)
             for part in text.split(whereSeparator: { $0 == "\u{8}" || $0 == "\r" || $0 == "\n" || $0 == "\r\n" }) {
-                guard let match = part.firstMatch(of: /^ *([0-9]{1,3})%(?: [0-9]+)?( Open(?: |$))?/), match.2 == nil,
+                guard let match = part.firstMatch(of: /^ *([0-9]{1,3})%(?: ([0-9]+))?(?: (.*))?$/),
                       let value = Int(match.1), value <= 100 else { continue }
-                let isNew = best.withLock { best in
-                    guard value > best else { return false }
-                    best = value
+                let rest = match.3.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+                let isOpening = rest == "Open" || rest.hasPrefix("Open ")
+                let isBare = match.2 == nil && rest.isEmpty
+                let isNew = state.withLock { state in
+                    if isOpening {
+                        state = (-1, false)
+                        return false
+                    }
+                    if !state.begun {
+                        guard !isBare else { return false }
+                        state.begun = true
+                    }
+                    guard value != state.best else { return false }
+                    state.best = value
                     return true
                 }
                 if isNew { progress(Double(value) / 100) }
