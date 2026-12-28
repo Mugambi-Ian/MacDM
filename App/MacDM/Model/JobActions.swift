@@ -59,7 +59,7 @@ enum JobAction: CaseIterable, Sendable {
     case updateLink, addMirror, speedLimit, connections
     case priority, moveTop, moveBottom
     case category
-    case verify, extract, keepAnyway
+    case verify, extract, extractTo, keepAnyway
     case startSeeding, stopSeeding, copyMagnet, copyInfoHash, chooseFiles, recheck, reannounce
     case forceStart, torrentOptions, uploadLimit, superSeeding, setLocation, rename, locate, stopFileWork
     case downloadAgain, remove, removeAndDelete
@@ -84,7 +84,7 @@ enum JobAction: CaseIterable, Sendable {
         case .speedLimit: return any(unfinished)
         case .connections: return items.contains { unfinished.contains($0.status) && $0.kind != .torrent }
         case .verify: return single?.finalPath != nil && single?.kind == .http
-        case .extract: return items.contains(where: \.isArchive)
+        case .extract, .extractTo: return items.contains(where: \.isArchive)
         case .keepAnyway: return items.contains(where: \.isChecksumMismatch)
         case .startSeeding: return items.contains { $0.seeding == .off && ($0.status != .completed || $0.finalPath != nil) }
         case .stopSeeding: return items.contains { $0.seeding == .on }

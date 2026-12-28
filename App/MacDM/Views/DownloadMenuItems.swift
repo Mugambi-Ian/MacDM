@@ -46,6 +46,7 @@ struct DownloadMenuItems: View {
         button("Keep Anyway", .keepAnyway)
         button("Verify Checksum…", .verify)
         button("Extract", .extract)
+        button("Extract To…", .extractTo)
         Divider()
         button("Download Again", .downloadAgain)
         // Plain keys only while the table has the focus, so that they still edit text elsewhere.

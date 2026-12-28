@@ -148,12 +148,14 @@ actor LiveQueue: QueueFacade {
     nonisolated func trackerAddresses(_ id: Job.ID) async -> [[String]] { await controller.trackerAddresses(id) }
     nonisolated func portForwarding() async -> PortForwardingStatus? { stack.torrents.portForwardingStatus }
     nonisolated func keepAnyway(_ id: Job.ID) async { await controller.keepAnyway(id) }
-    nonisolated func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> {
+    nonisolated func extract(_ id: Job.ID, into folder: URL?) async -> AsyncStream<PostEvent> {
         guard let job = await controller.allJobs().first(where: { $0.id == id }) else { return AsyncStream { $0.finish() } }
-        return stack.post.extract(job)
+        return stack.post.extract(job, into: folder)
     }
     nonisolated func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async {
         await controller.setExtraction(id, result)
     }
+    nonisolated func extractionStarted(_ id: Job.ID) async { await controller.extractionStarted(id) }
+    nonisolated func stopExtracting(_ id: Job.ID) async { await stack.post.stopExtracting(id) }
     nonisolated func probe(_ request: JobRequest) async throws -> ProbeResult { try await stack.engine.probe(request) }
 }

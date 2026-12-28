@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import MacDMModels
 
 /// Verifies, finalises, sorts, extracts, and runs actions (spec/09).
@@ -48,7 +49,15 @@ public actor PostProcessor: PostProcessing {
     }
 
     /// Does not wait: a pipeline that is waiting for the owner's answer stops once it is given.
+    /// What an extraction had unpacked is kept, as "name (incomplete)".
     public func cancel(_ id: Job.ID) async { running.cancel(id) }
+
+    /// "Stop" on an archive that is being extracted, once the owner has agreed that what was unpacked
+    /// so far is removed. Nothing else removes it.
+    public func stopExtracting(_ id: Job.ID) async {
+        services.discarded.insert(id)
+        running.cancel(id)
+    }
 
     /// One archive that has just been extracted, for the notification and the webhook.
     public struct Extraction: Sendable, Equatable {
@@ -80,11 +89,13 @@ public actor PostProcessor: PostProcessing {
 
     /// "Extract" on a completed archive, whatever `autoExtract` says. The job's status does not change.
     /// Ends with `.done`, the job carrying any warnings, or with `.failed` saying why nothing was made.
-    public nonisolated func extract(_ job: Job) -> AsyncStream<PostEvent> {
+    /// `folder`: where the extracted folder is made, when not beside the archive.
+    public nonisolated func extract(_ job: Job, into folder: URL? = nil) -> AsyncStream<PostEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: PostEvent.self)
         let initial = PostContext(
             job: job, partPath: "", environment: environment, trash: trash, services: services,
             emit: { continuation.yield($0) })
+        services.discarded.remove(job.id)
         let task = running.start(job.id) {
             defer { continuation.finish() }
             var context = initial
@@ -102,7 +113,9 @@ public actor PostProcessor: PostProcessing {
             }
             continuation.yield(.stage(.extracting))
             do {
-                let outcome = try await services.extraction(context).run(source, key: setID, testOnly: false) {
+                var extraction = services.extraction(context)
+                extraction.destination = folder
+                let outcome = try await extraction.run(source, key: setID, testOnly: false) {
                     continuation.yield(.fraction($0))
                 }
                 if case .extracted(let folder, _, let warnings, _) = outcome {
@@ -183,6 +196,7 @@ struct PostServices: Sendable {
     let coordinator = ExtractionCoordinator()
     let extractions = Broadcast<PostProcessor.Extraction>()
     let extractionFailures = Broadcast<PostProcessor.ExtractionFailure>()
+    let discarded = DiscardedExtractions()
     var availableSpace: @Sendable (URL) -> Int64?
     /// Set by tests, which must not run a shell with the owner's environment.
     var command: PostCommandRunner?
@@ -202,7 +216,17 @@ struct PostServices: Sendable {
     }
 
     func extraction(_ context: PostContext) -> ArchiveExtraction {
-        ArchiveExtraction(environment: context.environment, trash: context.trash, availableSpace: availableSpace,
-                          rarWatch: rarWatch)
+        let id = context.job.id, discarded = discarded
+        return ArchiveExtraction(environment: context.environment, trash: context.trash, availableSpace: availableSpace,
+                                 rarWatch: rarWatch, discardsWhenStopped: { discarded.contains(id) })
     }
+}
+
+/// The archives whose owner said, with "Stop", that what was unpacked so far may be removed.
+final class DiscardedExtractions: Sendable {
+    private let ids = Mutex<Set<Job.ID>>([])
+
+    func insert(_ id: Job.ID) { ids.withLock { _ = $0.insert(id) } }
+    func remove(_ id: Job.ID) { ids.withLock { _ = $0.remove(id) } }
+    func contains(_ id: Job.ID) -> Bool { ids.withLock { $0.contains(id) } }
 }

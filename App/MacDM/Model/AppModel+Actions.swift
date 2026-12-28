@@ -125,6 +125,9 @@ extension AppModel {
             fileRemoval = Removal(ids: completed, affected: jobs(completed))
         case .verify: prompt = Prompt(kind: .verify, ids: targets)
         case .extract: extract(items.filter(\.isArchive).map(\.id))
+        case .extractTo:
+            let archives = items.filter(\.isArchive).map(\.id)
+            Task { await extractElsewhere(archives) }
         case .keepAnyway:
             let kept = items.filter(\.isChecksumMismatch).map(\.id)
             command { queue in for id in kept { await queue.keepAnyway(id) } }
@@ -154,51 +157,82 @@ extension AppModel {
         }
     }
 
+    /// "Extract To…": the owner chooses the folder, on another disk when this one has no room.
+    func extractElsewhere(_ ids: [Job.ID]) async {
+        guard let first = jobs(ids).first,
+              let folder = await system.choose(FileChoice(
+                kind: .folder, prompt: String(localized: "Extract Here"),
+                message: String(localized: "Choose the folder to extract into."), directory: first.folder)) else { return }
+        extract(ids, into: folder)
+    }
+
     /// "Extract", one archive after another. The post-processor posts the notification when it is done.
-    private func extract(_ ids: [Job.ID]) {
+    private func extract(_ ids: [Job.ID], into folder: URL? = nil) {
         var previous: Task<Void, Never>?
         for id in ids where extractions[id] == nil {
             let task = Task { [previous] in
                 await previous?.value
-                if !Task.isCancelled { await extract(id) }
+                let said = Task.isCancelled ? nil : await extract(id, into: folder)
                 boxes[id]?.row.extracting = nil
                 extractions[id] = nil
+                // Last, when everything about it is settled: "Extract" can be chosen again at once.
+                if let said { alert = said }
             }
             extractions[id] = task
             previous = task
         }
     }
 
-    /// Ends early, without a word, when "Stop" cancels the task: the tool is stopped and what it made is removed.
-    private func extract(_ id: Job.ID) async {
-        for await event in await queue.extract(id) {
+    /// Returns what there is to say at the end. Ends early, without a word, when the task is cancelled.
+    private func extract(_ id: Job.ID, into folder: URL?) async -> AppAlert? {
+        var said: AppAlert?
+        for await event in await queue.extract(id, into: folder) {
             switch event {
-            case .stage: boxes[id]?.row.extracting = 0
+            case .stage:
+                boxes[id]?.row.extracting = 0
+                // Nothing of the last attempt is left to read beside the new one.
+                await queue.extractionStarted(id)
             case .fraction(let fraction):
                 // A whole percent at a time: the table is not drawn again for less.
                 let shown = (min(max(fraction, 0), 1) * 100).rounded(.down) / 100
                 if let box = boxes[id], box.row.extracting != shown { box.row.extracting = shown }
+            // Stopped by the owner, who knows.
+            case .failed(let error, _) where error.code == "cancelled": break
             case .failed(let error, _):
                 let next = error.code == "extractionFailed"
                     ? " " + String(localized: "Try Extract again, or download the archive again.") : ""
-                alert = AppAlert(title: String(localized: "“\(boxes[id]?.row.job.name ?? "")” was not extracted"),
-                                 detail: error.message + next)
-                // Not when it was cancelled, or is being extracted already.
+                said = AppAlert(title: String(localized: "“\(boxes[id]?.row.job.name ?? "")” was not extracted"),
+                                detail: error.message + next)
+                // Not when it is being extracted already.
                 if error.code == "extractionFailed" { await queue.setExtraction(id, ExtractionResult(problem: error.message)) }
             case .done(let job):
                 await queue.setExtraction(id, job.extraction)
                 let new = job.warnings.filter { boxes[id]?.row.job.warnings.contains($0) == false }
                 if !new.isEmpty {
-                    alert = AppAlert(title: String(localized: "“\(job.name)” was extracted with warnings"),
-                                     detail: new.joined(separator: "\n") + "\n" + String(localized: "Check the extracted files."))
+                    said = AppAlert(title: String(localized: "“\(job.name)” was extracted with warnings"),
+                                    detail: new.joined(separator: "\n") + "\n" + String(localized: "Check the extracted files."))
                 }
             case .warning: break
             }
         }
+        return said
     }
 
-    /// "Stop" beside an archive that is being extracted, or is waiting its turn.
-    func stopExtracting(_ id: Job.ID) { extractions[id]?.cancel() }
+    /// "Stop" beside an archive that is being extracted. Stopping removes what was unpacked so far,
+    /// which only the owner may decide: it is asked first.
+    func stopExtracting(_ id: Job.ID) {
+        guard boxes[id]?.row.isExtracting == true else { return }
+        extractionToStop = id
+    }
+
+    /// "Stop and Remove" in that question.
+    func confirmStopExtracting() async {
+        guard let id = extractionToStop else { return }
+        extractionToStop = nil
+        // Said first, so that what is removed is removed because of it.
+        await queue.stopExtracting(id)
+        extractions[id]?.cancel()
+    }
 
     func dismissExtractionProblem(_ id: Job.ID) {
         guard var result = boxes[id]?.row.job.extraction else { return }

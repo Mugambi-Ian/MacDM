@@ -489,8 +489,8 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         let archive = world.work.appending(path: "bomb.zip")
         try await world.tool("/usr/bin/python3", ["-I", "-c", script, archive.path(percentEncoded: false)])
         let outcome = await Outcome(world.processor().run(try world.place(archive), partPath: ""))
-        #expect(outcome.warnings == ["“bomb.zip” was not extracted. It holds more than it says."])
-        #expect(world.listing() == ["bomb.zip"])
+        #expect(outcome.warnings == ["“bomb.zip” was not extracted. It holds more than it says. What was unpacked is in “bomb (incomplete)”; MacDM removes nothing."])
+        #expect(world.listing() == ["bomb.zip", "bomb (incomplete)"])
     }
 
     @Test(arguments: ["p.tar.gz", "p.tar.xz"])
@@ -563,7 +563,9 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         // Far less than the tool would take, and enough for a busy Mac.
         #expect(ContinuousClock.now - started < .seconds(600))
         #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("Not enough space") == true, "\(outcome.warnings)")
-        #expect(world.listing() == ["r.rar"])
+        // What it wrote until then is the owner's to remove.
+        #expect(world.listing() == ["r.rar", "r (incomplete)"])
+        #expect(outcome.warnings.first?.contains("“r (incomplete)”") == true)
 
         // Nor is it started when not even the archive itself would fit again.
         world.space = 0
@@ -571,19 +573,32 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(full.warnings.first?.contains("Not enough space") == true)
     }
 
-    @Test func cancellingStopsTheToolAndRemovesWhatItMade() async throws {
-        var world = try ArchiveWorld()
-        let slow = try world.write("slow.sh", Data("""
+    /// A fake 7-Zip that lists one file and, asked to unpack, runs `unpack` in the folder for the content.
+    private func fakeSevenZip(_ world: inout ArchiveWorld, unpack: String) throws {
+        let script = try world.write("fake-\(UUID().uuidString).sh", Data("""
         #!/bin/sh
         case "$1" in
         i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
         l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
-        x) for a in "$@"; do case "$a" in -o*) echo part > "${a#-o}/partial";; esac; done; echo ' 1%'; while :; do :; done;;
+        x) \(unpack);;
         esac
         exit 0
         """.utf8))
-        chmod(slow.path(percentEncoded: false), 0o755)
-        world.tools.paths[.sevenZip] = slow.path(percentEncoded: false)
+        chmod(script.path(percentEncoded: false), 0o755)
+        world.tools.paths[.sevenZip] = script.path(percentEncoded: false)
+    }
+
+    private func archive(_ world: ArchiveWorld, _ name: String = "s.rar") throws -> Job {
+        try Data("x".utf8).write(to: world.downloads.appending(path: name))
+        var job = world.job(name)
+        job.status = .completed
+        return job
+    }
+
+    /// Only the owner discards. A pipeline that is cancelled, as when MacDM quits, keeps what there is.
+    @Test func cancellingStopsTheToolAndKeepsWhatItMade() async throws {
+        var world = try ArchiveWorld()
+        try fakeSevenZip(&world, unpack: "echo part > partial; echo ' 1%'; while :; do :; done")
         try Data("x".utf8).write(to: world.downloads.appending(path: "s.rar"))
         let job = world.job("s.rar")
         let processor = world.processor()
@@ -594,7 +609,52 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         }
         // Only the extract stage runs here; after a finalise stage this ends `.done` with a warning.
         #expect(Outcome.code(events.last) == "cancelled")
+        #expect(world.listing() == ["s.rar", "s (incomplete)"])
+        #expect(world.listing("s (incomplete)") == ["partial"])
+    }
+
+    /// "Stop", which the owner agreed to: the tool ends and what it made goes.
+    @Test func stopThatTheOwnerAgreedToRemovesWhatWasUnpacked() async throws {
+        var world = try ArchiveWorld()
+        try fakeSevenZip(&world, unpack: "echo part > partial; echo ' 1%'; while :; do :; done")
+        let job = try archive(world)
+        let processor = world.processor()
+        var events: [PostEvent] = []
+        for await event in processor.extract(job) {
+            events.append(event)
+            if case .fraction = event { await processor.stopExtracting(job.id) }
+        }
+        #expect(Outcome.code(events.last) == "cancelled")
         #expect(world.listing() == ["s.rar"])
+
+        // The agreement was for that once: stopped any other way the next time, it is kept.
+        for await event in processor.extract(job) {
+            if case .fraction = event { await processor.cancel(job.id) }
+        }
+        #expect(world.listing() == ["s.rar", "s (incomplete)"])
+    }
+
+    /// The Finder leaves a file in every folder it is shown. Looking at the extraction is no attack.
+    @Test func whatTheFinderLeavesBesideTheContentIsNoObjection() async throws {
+        var world = try ArchiveWorld()
+        try fakeSevenZip(&world, unpack: "printf x > fine; printf finder > ../.DS_Store")
+        let outcome = await Outcome(world.processor().extract(try archive(world)))
+        #expect(outcome.job?.extraction?.folder?.hasSuffix("/downloads/s/") == true && outcome.job?.extraction?.problem == nil)
+        #expect(outcome.job?.warnings.isEmpty == true)
+        #expect(world.listing() == ["s.rar", "s"])
+        #expect(world.listing("s") == ["fine"])
+    }
+
+    /// Anything else beside the content is not ours to remove either: it stays, and is named.
+    @Test func whatElseIsBesideTheContentIsLeftAndNamed() async throws {
+        var world = try ArchiveWorld()
+        try fakeSevenZip(&world, unpack: "printf x > fine; printf y > ../stray")
+        let outcome = await Outcome(world.processor().extract(try archive(world)))
+        #expect(outcome.job?.warnings == ["It also made “stray” beside its own folder, which was left in “s.macdm-extracting”."])
+        #expect(outcome.job?.extraction?.folder?.hasSuffix("/downloads/s/") == true)
+        #expect(world.listing() == ["s.rar", "s", "s.macdm-extracting"])
+        #expect(world.listing("s.macdm-extracting") == ["stray"])
+        #expect(world.listing("s") == ["fine"])
     }
 
     @Test func extractOnRequestRunsWithAutoExtractOff() async throws {
@@ -640,6 +700,25 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         let fractions = outcome.events.compactMap { if case .fraction(let value) = $0 { value } else { nil } }
         #expect(fractions == [0.25, 0.5, 0.75, 1])
         #expect(world.listing("s") == ["fine"])
+    }
+
+    /// "Extract To…": the folder is made where the owner said, and nothing beside the archive.
+    @Test func extractingIntoAChosenFolder() async throws {
+        var world = try ArchiveWorld()
+        world.settings.autoExtract = false
+        try world.write("one.txt", Data("one".utf8))
+        try await world.sevenZip(["a", "m.7z", "one.txt"])
+        var job = try world.place(world.work.appending(path: "m.7z"))
+        job.status = .completed
+        let elsewhere = world.temporary.url.appending(path: "other disk", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+
+        let outcome = await Outcome(world.processor().extract(job, into: elsewhere))
+
+        #expect(outcome.job?.extraction?.folder?.hasSuffix("/other disk/m/") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path(percentEncoded: false)) == ["m"])
+        #expect(try String(contentsOf: elsewhere.appending(path: "m/one.txt"), encoding: .utf8) == "one")
+        #expect(world.listing() == ["m.7z"])
     }
 
     @Test func anExtractionIsAnnouncedToTheWebhook() async throws {
@@ -697,6 +776,37 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
             try files.createSymbolicLink(atPath: $0 + "dangling", withDestinationPath: "later")
         })
         #expect(try String(contentsOf: outside, encoding: .utf8) == "mine")
+    }
+
+    /// A link that points outside is taken away and said; the files beside it stay. An hour of
+    /// unpacking is not thrown away for it.
+    @Test func aLinkThatPointsOutsideIsRemovedAndTheRestIsKept() throws {
+        let temporary = try TemporaryDirectory()
+        let outside = temporary.url.appending(path: "outside")
+        try Data("mine".utf8).write(to: outside)
+        let root = temporary.url.appending(path: "r", directoryHint: .isDirectory)
+        let files = FileManager.default
+        try files.createDirectory(at: root.appending(path: "d"), withIntermediateDirectories: true)
+        let path = root.path(percentEncoded: false)
+        try Data("x".utf8).write(to: root.appending(path: "fine"))
+        try files.createSymbolicLink(atPath: path + "out", withDestinationPath: "/etc")
+        try files.createSymbolicLink(atPath: path + "d/up", withDestinationPath: "../../outside")
+        try files.createSymbolicLink(atPath: path + "in", withDestinationPath: "fine")
+        try files.linkItem(atPath: outside.path(percentEncoded: false), toPath: path + "hard")
+
+        let findings = ExtractedTree.examine(root, quarantine: nil)
+
+        #expect(findings.removedLinks.sorted() == ["d/up", "out"])
+        #expect(findings.shared == ["hard"])
+        #expect(findings.unmarked.isEmpty && findings.unreadable.isEmpty && !findings.isClean)
+        #expect(Set(try files.contentsOfDirectory(atPath: path)) == ["fine", "d", "in", "hard"])
+        #expect(try files.contentsOfDirectory(atPath: path + "d").isEmpty)
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "mine")
+        #expect(findings.warnings.count == 2)
+        #expect(findings.warnings.first?.hasPrefix("Links that pointed outside the folder were removed: 2. The first was “") == true)
+        #expect(findings.warnings.last == "“hard” is also linked from outside the extracted folder.")
+        // Nothing to say about a tree that is in order.
+        #expect(ExtractedTree.examine(root.appending(path: "d", directoryHint: .isDirectory), quarantine: nil).warnings.isEmpty)
     }
 
     @Test func specialFilesAndSetIDBitsAreRemoved() throws {

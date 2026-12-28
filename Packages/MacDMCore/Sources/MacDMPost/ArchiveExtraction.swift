@@ -18,6 +18,11 @@ struct ArchiveExtraction: Sendable {
         case unconfirmed
         case diskFull(JobError)
         case failed(String)
+        /// It did not work, for the reason inside, and what was unpacked until then is in `folder`.
+        indirect case kept(folder: URL, Outcome)
+
+        /// The reason, without where the files went.
+        var cause: Outcome { if case .kept(_, let inner) = self { inner.cause } else { self } }
     }
 
     var environment: PostEnvironment
@@ -26,6 +31,10 @@ struct ArchiveExtraction: Sendable {
     var availableSpace: @Sendable (URL) -> Int64?
     /// When a bsdtar unpacking RAR is given up on; 7-Zip gets longer.
     var rarWatch = ProcessRunner.Watch()
+    /// Where the extracted folder goes. Nil: beside the archive.
+    var destination: URL?
+    /// Whether the owner said, with "Stop", that what a stopped unpacking made may be removed.
+    var discardsWhenStopped: @Sendable () -> Bool = { false }
 
     static let stagingSuffix = ".macdm-extracting"
     /// How much of the bar the test before unpacking takes: it reads everything once, as unpacking does.
@@ -45,7 +54,7 @@ struct ArchiveExtraction: Sendable {
         _ source: ArchiveSource, key: String, testOnly: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Outcome {
         if let missing = source.missingPart { return .missingPart(missing) }
-        let folder = source.first.deletingLastPathComponent()
+        let folder = destination ?? source.first.deletingLastPathComponent()
         let zip = source.format == .zip && source.style == nil ? ZipPeek(source.first) : ZipPeek()
 
         guard var extractor = await Extractor.choose(
@@ -175,20 +184,89 @@ struct ArchiveExtraction: Sendable {
     /// else on the disk and for what is written before the limit is noticed.
     static func spaceLimit(_ available: Int64) -> Int64 { max(0, available - min(available / 10, 4 << 30)) }
 
+    /// What an unpacking came to, before anything is given its name.
+    private enum Unpacked {
+        case complete(warnings: [String], verified: Bool)
+        /// The tool stopped early, or what it made is not what the archive says.
+        case refused(Outcome)
+    }
+
+    /// Nothing that was unpacked is ever removed here, whatever went wrong with it: only the owner
+    /// discards (owner, 2026-12-28). A finished unpacking gets the archive's name, with warnings for
+    /// what was found in it; an unfinished one is kept beside it as "name (incomplete)".
     private func extract(
         _ source: ArchiveSource, volumes: [URL], with extractor: Extractor, password: String, listed: [ArchiveEntry]?,
         usesBsdtarForRar: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Outcome {
-        let folder = source.first.deletingLastPathComponent()
+        let folder = destination ?? source.first.deletingLastPathComponent()
         let name = Self.folderName(source.base)
         guard let staging = Self.makeStaging(in: folder, name: name) else {
             return .failed("The folder to extract into could not be made.")
         }
-        // Whatever happens, only the finished folder is left behind.
-        defer { Self.remove(staging) }
         let content = staging + "/content"
-        guard mkdir(content, 0o755) == 0 else { return .failed("The folder to extract into could not be made.") }
+        guard mkdir(content, 0o755) == 0 else {
+            rmdir(staging)
+            return .failed("The folder to extract into could not be made.")
+        }
+        let mark = Quarantine.read(source.first)
 
+        let unpacked: Unpacked
+        do {
+            unpacked = try await unpack(source, volumes: volumes, with: extractor, password: password, listed: listed,
+                                        usesBsdtarForRar: usesBsdtarForRar, content: content, staging: staging, progress: progress)
+        } catch {
+            // Stopped. Only the owner's own "Stop" says that what there is may go.
+            if discardsWhenStopped() {
+                Self.remove(staging)
+            } else {
+                _ = Self.keepUnfinished(content, staging: staging, in: folder, as: name, quarantine: mark)
+            }
+            throw error
+        }
+
+        switch unpacked {
+        case .refused(let outcome):
+            guard let kept = Self.keepUnfinished(content, staging: staging, in: folder, as: name, quarantine: mark) else {
+                return outcome
+            }
+            return .kept(folder: kept, outcome)
+        case .complete(var warnings, let verified):
+            warnings += ExtractedTree.examine(URL(filePath: content, directoryHint: .isDirectory), quarantine: mark).warnings
+            guard (try? FileManager.default.contentsOfDirectory(atPath: content))?.isEmpty == false else {
+                rmdir(content)
+                _ = Self.clear(staging)
+                return .failed("The archive had nothing that could be extracted.")
+            }
+            guard let destination = Self.move(content, into: folder, as: name) else {
+                return .failed("""
+                    The extracted folder could not be given its name. It is in \
+                    “\((staging as NSString).lastPathComponent)”.
+                    """)
+            }
+            if let left = Self.clear(staging) {
+                warnings.append("It also made “\(left.first)” beside its own folder, which was left in “\(left.folder)”.")
+            }
+            var trashed = 0
+            if environment.settings().afterExtract == .trash, warnings.isEmpty {
+                for volume in volumes {
+                    do {
+                        try await trash(volume)
+                        trashed += 1
+                    } catch {
+                        warnings.append("“\(volume.lastPathComponent)” could not be moved to the Trash.")
+                    }
+                }
+            }
+            return .extracted(folder: destination, trashed: trashed, warnings: warnings, verified: verified)
+        }
+    }
+
+    /// Runs the tool and compares what it made with what the archive says. Moves and removes nothing.
+    private func unpack(
+        _ source: ArchiveSource, volumes: [URL], with extractor: Extractor, password: String, listed: [ArchiveEntry]?,
+        usesBsdtarForRar: Bool, content: String, staging: String, progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> Unpacked {
+        let folder = destination ?? source.first.deletingLastPathComponent()
         // Two tools can read one file differently, so what was listed is no promise.
         let isListed = listed != nil
         let available = availableSpace(folder)
@@ -216,25 +294,22 @@ struct ArchiveExtraction: Sendable {
             }
         } catch let failure as ExtractorFailure {
             try Task.checkCancellation()
-            if !isListed, let refusal = tooMuch() { return refusal }
-            return try outcome(for: failure, source)
+            if !isListed, let refusal = tooMuch() { return .refused(refusal) }
+            return .refused(try outcome(for: failure, source))
         }
         try Task.checkCancellation()
-
-        let around = (try? FileManager.default.contentsOfDirectory(atPath: staging)) ?? []
-        let mark = Quarantine.read(source.first)
-        guard around == ["content"], ExtractedTree.secure(URL(filePath: content, directoryHint: .isDirectory), quarantine: mark)
-        else { return .hostile }
-        if let refusal = tooMuch() { return refusal }
+        if let refusal = tooMuch() { return .refused(refusal) }
         if usesBsdtarForRar {
+            // The check reads every file, which the walk makes possible.
+            _ = ExtractedTree.examine(URL(filePath: content, directoryHint: .isDirectory), quarantine: nil)
             switch try RarVerification.check(content, listed, progress: { progress(0.9 + $0 * 0.1) }) {
             case .correct(let unchecked):
                 if unchecked > 0 {
                     verified = false
                     warnings.append("Extracted files whose size is right but whose checksum could not be confirmed: \(unchecked).")
                 }
-            case .collision: return .failed("Two of its files have names that this disk cannot tell apart.")
-            case .wrong: return .unconfirmed
+            case .collision: return .refused(.failed("Two of its files have names that this disk cannot tell apart."))
+            case .wrong: return .refused(.unconfirmed)
             }
         }
         if extractor.kind == .sevenZip {
@@ -244,25 +319,7 @@ struct ArchiveExtraction: Sendable {
             }
             if lost > 0 { warnings.append("Links in the archive that were left out: \(lost).") }
         }
-        guard (try? FileManager.default.contentsOfDirectory(atPath: content))?.isEmpty == false else {
-            return .failed("The archive had nothing that could be extracted.")
-        }
-        guard let destination = Self.move(content, into: folder, as: name) else {
-            return .failed("The extracted folder could not be renamed.")
-        }
-
-        var trashed = 0
-        if environment.settings().afterExtract == .trash, warnings.isEmpty {
-            for volume in volumes {
-                do {
-                    try await trash(volume)
-                    trashed += 1
-                } catch {
-                    warnings.append("“\(volume.lastPathComponent)” could not be moved to the Trash.")
-                }
-            }
-        }
-        return .extracted(folder: destination, trashed: trashed, warnings: warnings, verified: verified)
+        return .complete(warnings: warnings, verified: verified)
     }
 
     // MARK: Folders
@@ -298,7 +355,38 @@ struct ArchiveExtraction: Sendable {
         return nil
     }
 
-    /// Removes what we made, including folders an archive made unwritable.
+    static let unfinishedSuffix = " (incomplete)"
+
+    /// Puts an unpacking that did not finish beside the archive under a name that says so. Nil when
+    /// there was nothing in it. The files are made safe to keep first: links that point outside go.
+    private static func keepUnfinished(
+        _ content: String, staging: String, in folder: URL, as name: String, quarantine mark: Data?
+    ) -> URL? {
+        _ = ExtractedTree.examine(URL(filePath: content, directoryHint: .isDirectory), quarantine: mark)
+        guard (try? FileManager.default.contentsOfDirectory(atPath: content))?.isEmpty == false else {
+            rmdir(content)
+            _ = clear(staging)
+            return nil
+        }
+        guard let kept = move(content, into: folder, as: name + unfinishedSuffix) else {
+            return URL(filePath: staging, directoryHint: .isDirectory)
+        }
+        _ = clear(staging)
+        return kept
+    }
+
+    /// Takes the working folder away once it is empty. What the Finder leaves in a folder that was
+    /// looked at does not count. Anything else stays where it is and is named.
+    private static func clear(_ staging: String) -> (first: String, folder: String)? {
+        unlink(staging + "/.DS_Store")
+        if rmdir(staging) == 0 { return nil }
+        let left = ((try? FileManager.default.contentsOfDirectory(atPath: staging)) ?? []).sorted()
+        guard let first = left.first else { return nil }
+        return (first, (staging as NSString).lastPathComponent)
+    }
+
+    /// Removes what we made, including folders an archive made unwritable. Only for a stop that the
+    /// owner asked for.
     private static func remove(_ staging: String) {
         if (try? FileManager.default.removeItem(atPath: staging)) != nil { return }
         _ = ExtractedTree.secure(URL(filePath: staging, directoryHint: .isDirectory), quarantine: nil)

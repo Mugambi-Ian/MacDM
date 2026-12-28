@@ -105,7 +105,7 @@ struct ExtractStage: PipelineStage {
     ) {
         let name = source.first.lastPathComponent
         let isAdopted = context.job.expectedSHA256 == nil && context.job.origin.isAdopted
-        switch outcome {
+        switch outcome.cause {
         case .extracted(let folder, let trashed, let warnings, let verified):
             if isAdopted, verified { context.job.verification = .passed }
             context.extractedFolder = folder
@@ -155,9 +155,12 @@ struct ExtractStage: PipelineStage {
             missing, and the one installed on this Mac cannot unpack RAR. Install MacDM again to get it back.
             """
         case .unconfirmed: """
-            “\(name)” could not be unpacked correctly, so nothing was kept. It is damaged, or macOS cannot read \
+            “\(name)” could not be unpacked correctly. It is damaged, or macOS cannot read \
             it. MacDM’s own 7-Zip, which could tell, is missing. Install MacDM again to get it back.
             """
+        case .kept(let folder, let reason):
+            message(reason, name: name) + " What was unpacked is in “\(folder.lastPathComponent)”; MacDM removes nothing."
+
         case .noExtractor: "MacDM’s own 7-Zip is missing, so “\(name)” was not extracted. Install MacDM again to get it back."
         case .hostile: "Archive tried to write outside its folder, so “\(name)” was not extracted."
         case .damaged: "“\(name)” is damaged and was not extracted."

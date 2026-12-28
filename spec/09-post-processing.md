@@ -123,7 +123,7 @@ On this Mac only `bsdtar` and `ditto` exist today. Since the owner's current dow
    - `-aou` renames on conflict; nothing is overwritten.
    - `-snl-` refuses to create symbolic links pointing outside the destination.
    - Progress parsed from `-bsp1` percent output.
-4. After extraction, walk the output: any entry whose resolved real path is outside the destination directory is deleted and the extraction is failed ("Archive tried to write outside its folder").
+4. After extraction, walk the output. A link whose resolved real path is outside the destination directory is removed and named in a warning; the files stay (owner, 2026-12-28, section 5.5).
 5. Extracted files inherit the quarantine attribute of the archive (set recursively), as Archive Utility does.
 6. Passwords: if the test reports a wrong or missing password, a prompt appears ("Password for base") with "Remember for this set" (stores `archivePassword(setID:)`). The password is passed as an argument element (`-p…`), which is visible to other local processes via `ps` for the tool's lifetime; this is documented in the prompt's help text. No shell is involved.
 7. `afterExtract`: `.keep` leaves the archives; `.trash` moves all volumes to the Trash after a successful extraction.
@@ -133,6 +133,17 @@ On this Mac only `bsdtar` and `ditto` exist today. Since the owner's current dow
 Manual "Extract" on a completed archive runs the same procedure regardless of `autoExtract`. The test and the unpacking are one bar: the test takes the first half and the unpacking the second, so that it never reaches the end and starts again. While a manual "Extract" runs, the row says "Extracting 43%" in the Progress column and has a Stop link; Stop ends the tool and removes what it made, and says nothing. The download stays Completed throughout (owner, 2026-12-28).
 
 ---
+
+### 5.5 Nothing that was unpacked is discarded (owner, 2026-12-28)
+
+MacDM never removes files it has unpacked; only the owner does. This replaces every "nothing is kept" rule above.
+
+- An unpacking that finished gets the archive's name whatever the walk found in it. What was found is a warning that names the first file of each kind: links that pointed outside (removed, the only thing that is), files also linked from outside, files that could not be given the quarantine mark, and anything the tool made beside its content folder (left in the working folder, which then stays). With a warning the archive is not moved to the Trash.
+- The Finder's `.DS_Store` in the working folder is not an objection: a folder that is looked at gets one.
+- An unpacking that did not finish, or whose result is not what the archive says (damaged, out of space, more than listed, checksums wrong, cancelled, MacDM quitting) is kept beside the archive as "name (incomplete)", and the message says so. When nothing was unpacked there is nothing to keep.
+- "Stop" on a running extraction asks first: "Stop and Remove" or "Keep Extracting". Only "Stop and Remove" removes what was unpacked.
+- When "Extract" starts, what the last attempt said is taken from the download: the row, the details and the warnings show only the new attempt.
+- "Extract To…" asks for the folder; the working folder is made there, so a set that does not fit beside the archive can go to another disk. The space check is made for that folder.
 
 ## 6. Per-download actions
 
@@ -217,7 +228,7 @@ Rules:
 | P6 | 3-part RAR set fixture (created in the test with `7zz a -v1m`; test skipped with a clear message when `7zz` is absent) | Extracted once after the last part completes; content hash matches. |
 | P7 | Set missing part 2 | "Missing part 2"; extracts after part 2 completes. |
 | P8 | Password-protected archive | Prompt; correct password extracts; wrong password re-prompts. |
-| P9 | Archive with `../evil` entry and with a symlink escaping the folder | Nothing written outside; extraction failed. |
+| P9 | Archive with `../evil` entry and with a symlink escaping the folder | Nothing written outside. Refused before unpacking when the listing shows it; a link found afterwards is removed and the rest kept (section 5.5). |
 | P10 | Extractor absent | RAR left alone, one warning, settings tab shows the install hint; zip still extracts with `ditto`. |
 | P11 | Command with a file name containing spaces, quotes, `$()`, and newlines | Command receives the exact name through `MACDM_FILE`; no injection (a canary file must not be created). |
 | P12 | Command exceeding timeout | Terminated; warning recorded. |

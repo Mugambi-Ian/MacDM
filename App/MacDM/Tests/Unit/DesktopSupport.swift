@@ -131,12 +131,16 @@ actor SpyQueue: QueueFacade {
 
     // "Extract": the test says what the extraction reports.
     private(set) var extractionsAsked: [Job.ID] = []
+    private(set) var extractionFolders: [URL?] = []
+    private(set) var extractionsBegun: [Job.ID] = []
+    private(set) var extractionsDiscarded: [Job.ID] = []
     private(set) var extractionsStopped = 0
     private(set) var extractionResults: [ExtractionResult?] = []
     private var extraction: AsyncStream<PostEvent>.Continuation?
 
-    func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> {
+    func extract(_ id: Job.ID, into folder: URL?) async -> AsyncStream<PostEvent> {
         extractionsAsked.append(id)
+        extractionFolders.append(folder)
         let (stream, continuation) = AsyncStream.makeStream(of: PostEvent.self)
         continuation.onTermination = { reason in
             if case .cancelled = reason { Task { await self.noteStopped() } }
@@ -153,6 +157,12 @@ actor SpyQueue: QueueFacade {
         }
     }
     func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async { extractionResults.append(result) }
+    func extractionStarted(_ id: Job.ID) async { extractionsBegun.append(id) }
+    /// As the engine does: it says that it was cancelled, and ends.
+    func stopExtracting(_ id: Job.ID) async {
+        extractionsDiscarded.append(id)
+        tell(.failed(JobError(code: "cancelled", message: "Extracting was cancelled.")))
+    }
     func refuseLinks(with error: EngineError?) { linkError = error }
 
     func events() async -> AsyncStream<QueueEvent> { AsyncStream { $0.finish() } }

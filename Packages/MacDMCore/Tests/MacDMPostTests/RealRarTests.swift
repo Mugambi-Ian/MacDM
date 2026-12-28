@@ -326,9 +326,10 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
 
     // MARK: Archives that are not in order
 
-    /// No file of the folder may do more than leave a warning.
+    /// No file of the folder may do more than leave a warning. What was unpacked before the damage
+    /// showed is kept under a name that says it is not everything: only the owner discards.
     @Test(arguments: Fixture.damaged)
-    func aDamagedArchiveLeavesNothingBehind(_ name: String) async throws {
+    func aDamagedArchiveIsNotGivenItsName(_ name: String) async throws {
         var world = try ArchiveWorld()
         world.settings.afterExtract = .trash
         let clock = ManualClock()
@@ -340,7 +341,10 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
         let outcome = await advancing(clock) { await Outcome(processor.run(job, partPath: "")) }
         #expect(outcome.job != nil)
         #expect(outcome.warnings.count == 1, "\(outcome.warnings)")
-        #expect(world.listing() == [name])
+        let unfinished = base(name) + ArchiveExtraction.unfinishedSuffix
+        #expect(world.listing().subtracting([unfinished]) == [name])
+        // Said where it is, when there is something.
+        #expect(world.listing().contains(unfinished) == (outcome.warnings.first?.contains("“\(unfinished)”") == true))
         #expect(world.trash.contents.isEmpty)
         #expect(await world.prompt.asked.isEmpty)
         try await world.expectNoProcess()
@@ -405,7 +409,7 @@ private func sorted(_ items: [RealRar.Item]) -> [RealRar.Item] { items.sorted { 
         let outcome = await advancing(clock) { await Outcome(processor.run(job, partPath: "")) }
         #expect(outcome.warnings.count == 1)
         #expect(outcome.warnings.first?.contains("could not be unpacked correctly") == true)
-        #expect(world.listing() == [name])
+        #expect(world.listing().subtracting([base(name) + ArchiveExtraction.unfinishedSuffix]) == [name])
         try await world.expectNoProcess()
     }
 

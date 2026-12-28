@@ -110,6 +110,8 @@ final class AppModel {
     /// The question that is on the screen, and those that wait for it to be answered.
     var linkOffer: LinkOffer?
     @ObservationIgnored var waitingOffers: [LinkOffer] = []
+    /// The archive whose "Stop" waits for the owner's answer.
+    var extractionToStop: Job.ID?
     /// "Extract" on archives, running or waiting their turn.
     @ObservationIgnored var extractions: [Job.ID: Task<Void, Never>] = [:]
     var detailsID: Job.ID?

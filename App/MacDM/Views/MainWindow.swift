@@ -37,6 +37,7 @@ struct MainWindow: View {
         }
         .modifier(RemovalAlerts(model: model))
         .modifier(LinkOfferAlert(model: model))
+        .modifier(StopExtractionAlert(model: model))
         .modifier(UpdateAlert(model: model))
         .modifier(OptionalFeedPresentations(model: model.feeds))
         .alert(Text(verbatim: model.alert?.title ?? ""),
@@ -85,6 +86,25 @@ private struct LinkOfferAlert: ViewModifier {
                 Button("Cancel", role: .cancel) { model.dismiss(offer) }
             } message: { offer in
                 Text(verbatim: offer.detail)
+            }
+        }
+    }
+}
+
+/// "Stop" on an extraction removes what was unpacked so far, so it asks (spec/09 section 5.4).
+private struct StopExtractionAlert: ViewModifier {
+    @Bindable var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear.alert(
+                Text("Stop extracting “\(model.extractionToStop.flatMap { model.boxes[$0]?.row.job.name } ?? "")”?"),
+                isPresented: Binding(get: { model.extractionToStop != nil }, set: { if !$0 { model.extractionToStop = nil } })
+            ) {
+                Button("Stop and Remove", role: .destructive) { Task { await model.confirmStopExtracting() } }
+                Button("Keep Extracting", role: .cancel) { model.extractionToStop = nil }
+            } message: {
+                Text("What has been unpacked so far will be removed. The archive itself stays.")
             }
         }
     }

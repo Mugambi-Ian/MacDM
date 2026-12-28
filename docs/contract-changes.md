@@ -231,3 +231,6 @@ All additive.
 | App | `UpdateChecker`, `ReleaseFetching` (inert with the system hooks off), `AppModel.updateNotice`; MacDM > Check for Updates… | The same |
 | MacDMPost | `ArchiveExtraction.testShare`: the fraction reported for an extraction covers the test and the unpacking together | One bar that does not start again (spec/09 section 5.4) |
 | App | `JobRow.extracting`, `AppModel.extractions`, `AppModel.stopExtracting(_:)`; the row shows the progress of "Extract" with a Stop link | The same |
+| MacDMPost | `ExtractedTree.examine` returns `Findings`; `ArchiveExtraction.Outcome.kept(folder:_)`, `unfinishedSuffix`, `destination`, `discardsWhenStopped`; `PostProcessor.extract(_:into:)`, `stopExtracting(_:)` | Nothing unpacked is discarded without the owner's word; "Extract To…" (spec/09 section 5.5) |
+| MacDMQueue | `extractionStarted(_:)` | A new attempt takes the old problem from the row and the warnings |
+| App | `QueueFacade.extract(_:into:)`, `extractionStarted(_:)`, `stopExtracting(_:)`; `JobAction.extractTo`; `AppModel.extractionToStop`, `confirmStopExtracting()`; "Stop" asks | The same |

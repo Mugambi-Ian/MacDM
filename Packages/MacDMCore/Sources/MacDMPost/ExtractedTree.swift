@@ -2,32 +2,71 @@ import Foundation
 
 /// The last check on what an extractor made, before it gets its name (spec/09 section 5.4 step 4).
 enum ExtractedTree {
-    /// Walks everything under `root` without following links. Returns false when something reaches
-    /// outside: a link that points out, or a file that is also linked from elsewhere. Special files
-    /// are removed, set-id bits, access lists and locks cleared, and everything is given the
-    /// archive's quarantine mark. Also false when something cannot be marked.
-    static func secure(_ root: URL, quarantine mark: Data?) -> Bool {
+    /// What the walk came upon. None of it reaches outside any more once the walk is over.
+    struct Findings: Equatable, Sendable {
+        /// Links that pointed outside, which were removed. Paths are below the root.
+        var removedLinks: [String] = []
+        /// Files that also have a name outside.
+        var shared: [String] = []
+        /// What could not be given the archive's quarantine mark.
+        var unmarked: [String] = []
+        var unreadable: [String] = []
+
+        var isClean: Bool { removedLinks.isEmpty && shared.isEmpty && unmarked.isEmpty && unreadable.isEmpty }
+
+        /// For the owner, naming the first of each kind.
+        var warnings: [String] {
+            func more(_ paths: [String]) -> String { paths.count > 1 ? " So are \(paths.count - 1) more." : "" }
+            var lines: [String] = []
+            if let first = removedLinks.first {
+                lines.append("Links that pointed outside the folder were removed: \(removedLinks.count). The first was “\(first)”.")
+            }
+            if let first = shared.first {
+                lines.append("“\(first)” is also linked from outside the extracted folder.\(more(shared))")
+            }
+            if let first = unmarked.first {
+                lines.append("“\(first)” could not be marked as downloaded from the internet.\(more(unmarked))")
+            }
+            if let first = unreadable.first {
+                lines.append("“\(first)” could not be looked at.\(more(unreadable))")
+            }
+            return lines
+        }
+    }
+
+    /// True when nothing under `root` reached outside or went unmarked. See `examine`.
+    static func secure(_ root: URL, quarantine mark: Data?) -> Bool { examine(root, quarantine: mark).isClean }
+
+    /// Walks everything under `root` without following links. A link that points out is removed.
+    /// Special files are removed, set-id bits, access lists and locks cleared, and everything is
+    /// given the archive's quarantine mark. Files are never removed: what is wrong with one is
+    /// reported, for the owner to decide.
+    static func examine(_ root: URL, quarantine mark: Data?) -> Findings {
         let top = root.path(percentEncoded: false).trimmingSuffix("/")
-        guard let real = realPath(top) else { return false }
-        var seen: [UInt64: (found: Int, links: Int)] = [:]
+        var findings = Findings()
+        guard let real = realPath(top) else {
+            findings.unreadable.append(root.lastPathComponent)
+            return findings
+        }
+        func name(_ path: String) -> String { path == top ? root.lastPathComponent : String(path.dropFirst(top.count + 1)) }
+        var seen: [UInt64: (found: Int, links: Int, path: String)] = [:]
         var pending = [top]
-        var isContained = true
         func quarantine(_ path: String) {
-            if let mark, !Quarantine.write(mark, to: path) { isContained = false }
+            if let mark, !Quarantine.write(mark, to: path) { findings.unmarked.append(name(path)) }
         }
         unlock(top)
         quarantine(top)
 
         while let folder = pending.popLast() {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else {
-                isContained = false
+                findings.unreadable.append(name(folder))
                 continue
             }
-            for name in names {
-                let path = folder + "/" + name
+            for entry in names {
+                let path = folder + "/" + entry
                 var info = stat()
                 guard lstat(path, &info) == 0 else {
-                    isContained = false
+                    findings.unreadable.append(name(path))
                     continue
                 }
                 switch info.st_mode & S_IFMT {
@@ -42,12 +81,12 @@ enum ExtractedTree {
                     chmod(path, (info.st_mode & 0o777) | 0o600)
                     quarantine(path)
                     if info.st_nlink > 1 {
-                        seen[info.st_ino, default: (0, Int(info.st_nlink))].found += 1
+                        seen[info.st_ino, default: (0, Int(info.st_nlink), name(path))].found += 1
                     }
                 case S_IFLNK:
                     if !points(path, inside: real) {
                         unlink(path)
-                        isContained = false
+                        findings.removedLinks.append(name(path))
                     }
                 default:
                     unlink(path)
@@ -55,8 +94,8 @@ enum ExtractedTree {
             }
         }
         // More links than were found inside: the same file also has a name outside.
-        if seen.values.contains(where: { $0.links > $0.found }) { isContained = false }
-        return isContained
+        findings.shared = seen.values.filter { $0.links > $0.found }.map(\.path).sorted()
+        return findings
     }
 
     /// An archive can bring access lists and locks that forbid marking or deleting its files.

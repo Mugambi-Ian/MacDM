@@ -61,9 +61,14 @@ protocol QueueFacade: TorrentFacade {
     /// "Keep Anyway" after a checksum mismatch.
     func keepAnyway(_ id: Job.ID) async
     /// "Extract" on a completed archive.
-    func extract(_ id: Job.ID) async -> AsyncStream<PostEvent>
+    /// `folder`: where the extracted folder is made, when not beside the archive.
+    func extract(_ id: Job.ID, into folder: URL?) async -> AsyncStream<PostEvent>
     /// What the row says about the extraction of its archive.
     func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async
+    /// "Extract" has begun: what the last attempt said goes from the row and the warnings.
+    func extractionStarted(_ id: Job.ID) async
+    /// "Stop", after the owner agreed that what was unpacked so far is removed.
+    func stopExtracting(_ id: Job.ID) async
 }
 
 extension QueueFacade {
@@ -82,6 +87,8 @@ extension QueueFacade {
     func trackerAddresses(_ id: Job.ID) async -> [[String]] { [] }
     func portForwarding() async -> PortForwardingStatus? { nil }
     func keepAnyway(_ id: Job.ID) async {}
-    func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> { AsyncStream { $0.finish() } }
+    func extract(_ id: Job.ID, into folder: URL?) async -> AsyncStream<PostEvent> { AsyncStream { $0.finish() } }
     func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async {}
+    func extractionStarted(_ id: Job.ID) async {}
+    func stopExtracting(_ id: Job.ID) async {}
 }

@@ -21,7 +21,7 @@ struct ActionTests {
         case .waiting: expected.formUnion(unfinished.union([.pause, .startNow]))
         case .failed: expected.formUnion(unfinished.union([.resume, .startNow, .retry, .downloadAgain]))
         case .processing: break
-        case .completed: expected.formUnion([.open, .quickLook, .copyPath, .removeAndDelete, .downloadAgain, .verify, .extract])
+        case .completed: expected.formUnion([.open, .quickLook, .copyPath, .removeAndDelete, .downloadAgain, .verify, .extract, .extractTo])
         }
         #expect(enabled == expected)
     }

@@ -40,6 +40,9 @@ struct ExtractionProgressTests {
 
         await queue.tell(.stage(.extracting))
         await eventually { row(job)?.extracting == 0 }
+        // What the last attempt said is taken from the download itself, not only hidden in the row.
+        await eventually { await queue.extractionsBegun == [job.id] }
+        #expect(await queue.extractionFolders == [nil])
         var shown = try #require(row(job))
         #expect(shown.isExtracting && shown.statusNote == "Extracting…")
         #expect(shown.fileWorkText == "Extracting \(Format.percent(0))")
@@ -73,7 +76,8 @@ struct ExtractionProgressTests {
         await eventually { await queue.extractionsAsked == [job.id, job.id] }
     }
 
-    @Test func stopEndsItWithoutAWord() async {
+    /// Stopping removes what was unpacked so far, and only the owner may say that it goes.
+    @Test func stopAsksBeforeAnythingIsRemoved() async {
         let job = archive()
         model.perform(.extract, on: [job.id])
         await eventually { await queue.extractionsAsked == [job.id] }
@@ -83,13 +87,52 @@ struct ExtractionProgressTests {
 
         model.stopExtracting(job.id)
 
+        // Asked, and nothing done yet.
+        #expect(model.extractionToStop == job.id)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await queue.extractionsDiscarded.isEmpty)
+        #expect(row(job)?.extracting == 0.2)
+        draw(MainWindow(model: model))
+
+        // "Keep Extracting": it goes on.
+        model.extractionToStop = nil
+        await queue.tell(.fraction(0.3))
+        await eventually { row(job)?.extracting == 0.3 }
+
+        // "Stop and Remove".
+        model.stopExtracting(job.id)
+        await model.confirmStopExtracting()
+
+        #expect(await queue.extractionsDiscarded == [job.id])
         await eventually { row(job)?.extracting == nil && model.extractions.isEmpty }
-        // The extraction itself is told, so that the tool stops and what it made is removed.
-        await eventually { await queue.extractionsStopped == 1 }
-        #expect(model.alert == nil)
-        // Nothing new is known about the archive: what was said before still stands.
+        // The owner stopped it and knows: no alert, and nothing new is said about the archive.
+        #expect(model.alert == nil && model.extractionToStop == nil)
         #expect(await queue.extractionResults.isEmpty)
-        #expect(row(job)?.wasNotExtracted == true)
+    }
+
+    @Test func stopIsOnlyForAnArchiveThatIsBeingExtracted() {
+        let job = archive()
+        model.stopExtracting(job.id)
+        #expect(model.extractionToStop == nil)
+    }
+
+    /// "Extract To…": a set that does not fit on this disk goes to one where it does.
+    @Test func extractToAsksForTheFolder() async {
+        let job = archive()
+        // Cancelled in the panel: nothing starts.
+        model.perform(.extractTo, on: [job.id])
+        await eventually { fixture.system.asked.count == 1 }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await queue.extractionsAsked.isEmpty)
+        #expect(fixture.system.asked.first?.kind == .folder && fixture.system.asked.first?.directory == "/nonexistent/macdm-tests")
+
+        let folder = URL(filePath: "/nonexistent/other-disk/games", directoryHint: .isDirectory)
+        fixture.system.choices = [folder]
+        model.perform(.extractTo, on: [job.id])
+        await eventually { await queue.extractionsAsked == [job.id] }
+        #expect(await queue.extractionFolders == [folder])
+        await queue.tell(.failed(JobError(code: "cancelled", message: "Extracting was cancelled.")))
+        await eventually { model.extractions.isEmpty }
     }
 
     @Test func aFailureIsSaidAndKept() async {
