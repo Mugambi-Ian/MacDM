@@ -21,7 +21,7 @@ struct NameCell: View {
                     .truncationMode(.middle)
                     .help(row.job.name)
                 // Why a download waits is shown in compact rows too: it looks stuck otherwise.
-                if let note, !compact || row.isError || row.hasExtractionProblem || row.job.torrentFilesProblem != nil || row.isWorkingOnFiles || row.job.status == .waiting {
+                if let note, !compact || row.isError || row.hasExtractionProblem || row.isExtracting || row.job.torrentFilesProblem != nil || row.isWorkingOnFiles || row.job.status == .waiting {
                     HStack(spacing: 6) {
                         if row.hasExtractionProblem || row.job.status == .completed && row.job.torrentFilesProblem != nil {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true).help(note)
@@ -36,7 +36,12 @@ struct NameCell: View {
                                 .fixedSize()
                                 .accessibilityIdentifier("row.startAnyway")
                         }
-                        if row.isWorkingOnFiles {
+                        if row.isExtracting {
+                            Button("Stop") { model.stopExtracting(box.id) }
+                                .buttonStyle(.link)
+                                .fixedSize()
+                                .accessibilityIdentifier("row.stopExtracting")
+                        } else if row.isWorkingOnFiles {
                             link("Stop", "row.stopFileWork", .stopFileWork)
                         } else if row.job.torrentFilesProblem != nil {
                             link("Locate…", "row.locate", .locate)

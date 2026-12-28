@@ -229,3 +229,5 @@ All additive.
 | App | `QueueFacade.updateLink(_:newURL:secrets:)`; `AppModel.takeUp`, `LinkOffer`; the capture bridge and the Add sheet look for the file before they add | The same |
 | MacDMModels | `Settings.checkForUpdates`, default off | The owner's opt-in check for a newer release (spec/05 section 16) |
 | App | `UpdateChecker`, `ReleaseFetching` (inert with the system hooks off), `AppModel.updateNotice`; MacDM > Check for Updates… | The same |
+| MacDMPost | `ArchiveExtraction.testShare`: the fraction reported for an extraction covers the test and the unpacking together | One bar that does not start again (spec/09 section 5.4) |
+| App | `JobRow.extracting`, `AppModel.extractions`, `AppModel.stopExtracting(_:)`; the row shows the progress of "Extract" with a Stop link | The same |

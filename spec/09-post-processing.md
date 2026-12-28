@@ -130,7 +130,7 @@ On this Mac only `bsdtar` and `ditto` exist today. Since the owner's current dow
 8. Free-space check before extracting: require at least the sum of the volumes' sizes free (a lower bound); if less, fail with `insufficientDiskSpace`.
 9. Cancelling terminates the tool and removes the `.macdm-extracting` directory.
 
-Manual "Extract" on a completed archive runs the same procedure regardless of `autoExtract`.
+Manual "Extract" on a completed archive runs the same procedure regardless of `autoExtract`. The test and the unpacking are one bar: the test takes the first half and the unpacking the second, so that it never reaches the end and starts again. While a manual "Extract" runs, the row says "Extracting 43%" in the Progress column and has a Stop link; Stop ends the tool and removes what it made, and says nothing. The download stays Completed throughout (owner, 2026-12-28).
 
 ---
 

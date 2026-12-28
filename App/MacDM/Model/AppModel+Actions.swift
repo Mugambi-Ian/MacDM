@@ -154,32 +154,51 @@ extension AppModel {
         }
     }
 
-    /// "Extract". The post-processor posts the notification when it is done.
+    /// "Extract", one archive after another. The post-processor posts the notification when it is done.
     private func extract(_ ids: [Job.ID]) {
-        Task {
-            for id in ids {
-                for await event in await queue.extract(id) {
-                    switch event {
-                    case .failed(let error, _):
-                        let next = error.code == "extractionFailed"
-                            ? " " + String(localized: "Try Extract again, or download the archive again.") : ""
-                        alert = AppAlert(title: String(localized: "“\(boxes[id]?.row.job.name ?? "")” was not extracted"),
-                                         detail: error.message + next)
-                        // Not when it was cancelled, or is being extracted already.
-                        if error.code == "extractionFailed" { await queue.setExtraction(id, ExtractionResult(problem: error.message)) }
-                    case .done(let job):
-                        await queue.setExtraction(id, job.extraction)
-                        let new = job.warnings.filter { boxes[id]?.row.job.warnings.contains($0) == false }
-                        if !new.isEmpty {
-                            alert = AppAlert(title: String(localized: "“\(job.name)” was extracted with warnings"),
-                                             detail: new.joined(separator: "\n") + "\n" + String(localized: "Check the extracted files."))
-                        }
-                    case .stage, .fraction, .warning: break
-                    }
+        var previous: Task<Void, Never>?
+        for id in ids where extractions[id] == nil {
+            let task = Task { [previous] in
+                await previous?.value
+                if !Task.isCancelled { await extract(id) }
+                boxes[id]?.row.extracting = nil
+                extractions[id] = nil
+            }
+            extractions[id] = task
+            previous = task
+        }
+    }
+
+    /// Ends early, without a word, when "Stop" cancels the task: the tool is stopped and what it made is removed.
+    private func extract(_ id: Job.ID) async {
+        for await event in await queue.extract(id) {
+            switch event {
+            case .stage: boxes[id]?.row.extracting = 0
+            case .fraction(let fraction):
+                // A whole percent at a time: the table is not drawn again for less.
+                let shown = (min(max(fraction, 0), 1) * 100).rounded(.down) / 100
+                if let box = boxes[id], box.row.extracting != shown { box.row.extracting = shown }
+            case .failed(let error, _):
+                let next = error.code == "extractionFailed"
+                    ? " " + String(localized: "Try Extract again, or download the archive again.") : ""
+                alert = AppAlert(title: String(localized: "“\(boxes[id]?.row.job.name ?? "")” was not extracted"),
+                                 detail: error.message + next)
+                // Not when it was cancelled, or is being extracted already.
+                if error.code == "extractionFailed" { await queue.setExtraction(id, ExtractionResult(problem: error.message)) }
+            case .done(let job):
+                await queue.setExtraction(id, job.extraction)
+                let new = job.warnings.filter { boxes[id]?.row.job.warnings.contains($0) == false }
+                if !new.isEmpty {
+                    alert = AppAlert(title: String(localized: "“\(job.name)” was extracted with warnings"),
+                                     detail: new.joined(separator: "\n") + "\n" + String(localized: "Check the extracted files."))
                 }
+            case .warning: break
             }
         }
     }
+
+    /// "Stop" beside an archive that is being extracted, or is waiting its turn.
+    func stopExtracting(_ id: Job.ID) { extractions[id]?.cancel() }
 
     func dismissExtractionProblem(_ id: Job.ID) {
         guard var result = boxes[id]?.row.job.extraction else { return }

@@ -110,6 +110,8 @@ final class AppModel {
     /// The question that is on the screen, and those that wait for it to be answered.
     var linkOffer: LinkOffer?
     @ObservationIgnored var waitingOffers: [LinkOffer] = []
+    /// "Extract" on archives, running or waiting their turn.
+    @ObservationIgnored var extractions: [Job.ID: Task<Void, Never>] = [:]
     var detailsID: Job.ID?
     var detailsAnchoredToRow = true
     var quickLookURL: URL?

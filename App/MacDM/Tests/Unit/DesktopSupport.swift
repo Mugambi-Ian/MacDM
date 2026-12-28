@@ -128,6 +128,31 @@ actor SpyQueue: QueueFacade {
     }
 
     func hold(_ jobs: [Job]) { self.jobs = jobs }
+
+    // "Extract": the test says what the extraction reports.
+    private(set) var extractionsAsked: [Job.ID] = []
+    private(set) var extractionsStopped = 0
+    private(set) var extractionResults: [ExtractionResult?] = []
+    private var extraction: AsyncStream<PostEvent>.Continuation?
+
+    func extract(_ id: Job.ID) async -> AsyncStream<PostEvent> {
+        extractionsAsked.append(id)
+        let (stream, continuation) = AsyncStream.makeStream(of: PostEvent.self)
+        continuation.onTermination = { reason in
+            if case .cancelled = reason { Task { await self.noteStopped() } }
+        }
+        extraction = continuation
+        return stream
+    }
+    private func noteStopped() { extractionsStopped += 1 }
+    func tell(_ event: PostEvent) {
+        extraction?.yield(event)
+        switch event {
+        case .done, .failed: extraction?.finish()
+        default: break
+        }
+    }
+    func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async { extractionResults.append(result) }
     func refuseLinks(with error: EngineError?) { linkError = error }
 
     func events() async -> AsyncStream<QueueEvent> { AsyncStream { $0.finish() } }

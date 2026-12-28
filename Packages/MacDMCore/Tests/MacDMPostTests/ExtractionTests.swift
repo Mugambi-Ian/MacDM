@@ -590,7 +590,7 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         var events: [PostEvent] = []
         for await event in processor.run(job, partPath: "") {
             events.append(event)
-            if event == .fraction(0.01) { await processor.cancel(job.id) }
+            if case .fraction = event { await processor.cancel(job.id) }
         }
         // Only the extract stage runs here; after a finalise stage this ends `.done` with a warning.
         #expect(Outcome.code(events.last) == "cancelled")
@@ -616,6 +616,30 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
 
         try Data("junk".utf8).write(to: world.downloads.appending(path: "j.7z"))
         #expect(await Outcome(processor.extract(world.job("j.7z"))).error?.code == "extractionFailed")
+    }
+
+    /// The test and the unpacking are one bar to the owner: it must not reach the end and start again.
+    @Test func theBarDoesNotStartAgainBetweenTheTestAndTheUnpacking() async throws {
+        var world = try ArchiveWorld()
+        let fake = try world.write("steps.sh", Data("""
+        #!/bin/sh
+        case "$1" in
+        i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
+        l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
+        t) echo ' 50%'; echo '100%';;
+        x) echo ' 50%'; printf x > fine; echo '100%';;
+        esac
+        exit 0
+        """.utf8))
+        chmod(fake.path(percentEncoded: false), 0o755)
+        world.tools.paths[.sevenZip] = fake.path(percentEncoded: false)
+        try Data("x".utf8).write(to: world.downloads.appending(path: "s.rar"))
+        var job = world.job("s.rar")
+        job.status = .completed
+        let outcome = await Outcome(world.processor().extract(job))
+        let fractions = outcome.events.compactMap { if case .fraction(let value) = $0 { value } else { nil } }
+        #expect(fractions == [0.25, 0.5, 0.75, 1])
+        #expect(world.listing("s") == ["fine"])
     }
 
     @Test func anExtractionIsAnnouncedToTheWebhook() async throws {

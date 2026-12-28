@@ -28,6 +28,8 @@ struct ArchiveExtraction: Sendable {
     var rarWatch = ProcessRunner.Watch()
 
     static let stagingSuffix = ".macdm-extracting"
+    /// How much of the bar the test before unpacking takes: it reads everything once, as unpacking does.
+    static let testShare = 0.5
     static let maximumPrompts = 10
 
     static func volumeSpace(_ folder: URL) -> Int64? {
@@ -79,7 +81,11 @@ struct ArchiveExtraction: Sendable {
                 }
                 if !testOnly, let refusal = space(for: source, entries: listing.entries ?? [], in: folder) { return refusal }
                 if usesBsdtarForRar { break }
-                try await Self.typed { try await extractor.test(source, password: password, progress: progress) }
+                // Unpacking follows on the same bar, which must not start again from nothing.
+                let share = testOnly ? 1 : Self.testShare
+                try await Self.typed {
+                    try await extractor.test(source, password: password) { progress($0 * share) }
+                }
                 break
             } catch {
                 guard error == .wrongPassword else { return try outcome(for: error, source) }
@@ -115,8 +121,10 @@ struct ArchiveExtraction: Sendable {
                 return try outcome(for: error, source)
             }
         }
+        // What bsdtar unpacks was not tested first, so the whole bar is its own.
+        let tested = usesBsdtarForRar ? 0 : Self.testShare
         return try await extract(source, volumes: volumes, with: extractor, password: password, listed: listed,
-                                 usesBsdtarForRar: usesBsdtarForRar, progress: progress)
+                                 usesBsdtarForRar: usesBsdtarForRar) { progress(tested + $0 * (1 - tested)) }
     }
 
     /// Keeps the typed error through a call that can also be cancelled.

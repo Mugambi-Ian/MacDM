@@ -31,6 +31,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var activity = JobActivity()
     /// Complete, but the file is no longer where it was saved.
     var isDeleted = false
+    /// How far "Extract" has got, while it runs. The download itself stays completed.
+    var extracting: Double?
 
     var id: Job.ID { job.id }
     var isRunning: Bool { job.status == .running }
@@ -88,6 +90,7 @@ struct JobRow: Identifiable, Equatable, Sendable {
         case .processing: activity.stage?.label ?? String(localized: "Processing…")
         case .failed: movingNote ?? job.torrentFilesProblem?.message ?? job.lastError?.message
         case .completed where isDeleted: String(localized: "The file was moved or deleted")
+        case .completed where isExtracting: String(localized: "Extracting…")
         case .completed: movingNote ?? job.torrentFilesProblem?.message ?? extractionNote ?? torrentNote
         case .running: torrentNote
         case .queued, .paused: movingNote
@@ -108,9 +111,12 @@ struct JobRow: Identifiable, Equatable, Sendable {
     /// The files are being moved or checked, which can be stopped.
     var isWorkingOnFiles: Bool { fileWork != nil }
 
+    var isExtracting: Bool { extracting != nil && job.status == .completed }
+
     /// For the Progress column: "Moving 35%".
     var fileWorkText: String? {
-        switch torrent?.phase {
+        if isExtracting, let extracting { return String(localized: "Extracting \(Format.percent(Self.share(extracting)))") }
+        return switch torrent?.phase {
         case .moving(let fraction): String(localized: "Moving \(Format.percent(Self.share(fraction)))")
         case .checking(let fraction): String(localized: "Checking \(Format.percent(Self.share(fraction)))")
         default: nil
@@ -156,7 +162,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
 
     var isError: Bool { job.status == .failed }
     /// Complete, but the archive was not extracted, or not all of it.
-    var hasExtractionProblem: Bool { job.status == .completed && job.extraction?.problem != nil }
+    /// Not while it is being tried again: what went wrong last time is about to be replaced.
+    var hasExtractionProblem: Bool { job.status == .completed && job.extraction?.problem != nil && !isExtracting }
     var wasNotExtracted: Bool { hasExtractionProblem && job.extraction?.folder == nil }
 }
 
