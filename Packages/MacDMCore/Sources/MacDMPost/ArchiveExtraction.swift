@@ -48,9 +48,9 @@ struct ArchiveExtraction: Sendable {
     }
 
     /// `key` names the archive in the secret store. With `testOnly` nothing is written.
-    /// `report` is told what is being done: `.stage(.checkingArchive)` for the reading through, which
-    /// has no fraction, then `.stage(.extracting)`, the size of what is unpacked where the listing
-    /// gives it, and fractions of the unpacking alone.
+    /// `report` is told what is being done: `.stage(.checkingArchive)` for the reading through, with
+    /// fractions of that, then `.stage(.extracting)`, the size of what is unpacked where the listing
+    /// gives it, and fractions of the unpacking, which begin at nothing again.
     func run(
         _ source: ArchiveSource, key: String, testOnly: Bool, report: @escaping @Sendable (PostEvent) -> Void
     ) async throws -> Outcome {
@@ -92,7 +92,7 @@ struct ArchiveExtraction: Sendable {
                 if !testOnly, let refusal = space(for: source, entries: listing.entries ?? [], in: folder) { return refusal }
                 if usesBsdtarForRar { break }
                 report(.stage(.checkingArchive))
-                try await Self.typed { try await extractor.test(source, password: password) { _ in } }
+                try await Self.typed { try await extractor.test(source, password: password) { report(.fraction($0)) } }
                 break
             } catch {
                 guard error == .wrongPassword else { return try outcome(for: error, source) }
@@ -122,7 +122,7 @@ struct ArchiveExtraction: Sendable {
             do throws(ExtractorFailure) {
                 report(.stage(.checkingArchive))
                 let unchecked = try await Self.typed {
-                    try await extractor.testRar(volumes, entries: listed ?? [], watch: rarWatch) { _ in }
+                    try await extractor.testRar(volumes, entries: listed ?? [], watch: rarWatch) { report(.fraction($0)) }
                 }
                 return .tested(verified: unchecked == 0)
             } catch {

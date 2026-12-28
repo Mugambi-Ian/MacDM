@@ -190,20 +190,20 @@ extension AppModel {
             switch event {
             case .stage(let stage):
                 let isNew = boxes[id]?.row.unpacking == nil
+                var unpacking = boxes[id]?.row.unpacking ?? Unpacking()
                 if stage == .extracting {
-                    var unpacking = boxes[id]?.row.unpacking ?? .checking
                     unpacking.begin(at: .now)
-                    boxes[id]?.row.unpacking = unpacking
-                } else if isNew {
-                    boxes[id]?.row.unpacking = .checking
+                } else if isNew || unpacking.isChecking && (unpacking.fraction ?? 0) == 0 {
+                    // Said again when the reading through itself begins: that is where its time starts.
+                    unpacking.check(at: .now)
                 }
+                boxes[id]?.row.unpacking = unpacking
                 // Nothing of the last attempt is left to read beside the new one.
                 if isNew { await queue.extractionStarted(id) }
             case .size(let bytes):
                 boxes[id]?.row.unpacking?.bytes = bytes
             case .fraction(let fraction):
-                // Only the unpacking has a bar.
-                if let box = boxes[id], var unpacking = box.row.unpacking, unpacking.fraction != nil,
+                if let box = boxes[id], var unpacking = box.row.unpacking,
                    unpacking.reach(fraction, at: .now) { box.row.unpacking = unpacking }
             // Stopped by the owner, who knows.
             case .failed(let error, _) where error.code == "cancelled": break

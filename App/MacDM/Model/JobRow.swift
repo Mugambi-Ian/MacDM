@@ -44,6 +44,17 @@ struct JobRow: Identifiable, Equatable, Sendable {
     /// download has. The totals of the window count downloads alone.
     var shownSpeed: Double? { isExtracting ? unpacking?.bytesPerSecond : speed }
     var shownTimeLeft: Duration? { isExtracting ? unpacking?.timeLeft : timeLeft }
+    /// The time left of an extraction is that of the step it is on, and says which: "12 min (1/2)".
+    var shownTimeLeftText: String {
+        guard isExtracting, let unpacking, let left = unpacking.timeLeft else { return Format.timeLeft(shownTimeLeft) }
+        return "\(Format.timeLeft(left)) \(unpacking.stepText)"
+    }
+    /// "Verifying (1/2)", then "Extracting (2/2)". nil when no archive is being extracted.
+    var extractionStepTitle: String? {
+        guard isExtracting, let unpacking else { return nil }
+        return unpacking.isChecking
+            ? String(localized: "Verifying \(unpacking.stepText)") : String(localized: "Extracting \(unpacking.stepText)")
+    }
     var connections: Int? { isRunning ? progress?.connectionsActive : nil }
 
     var torrent: TorrentActivity? { activity.torrent }
@@ -94,8 +105,7 @@ struct JobRow: Identifiable, Equatable, Sendable {
         case .processing: activity.stage?.label ?? String(localized: "Processing…")
         case .failed: movingNote ?? job.torrentFilesProblem?.message ?? job.lastError?.message
         case .completed where isDeleted: String(localized: "The file was moved or deleted")
-        case .completed where isChecking: String(localized: "Checking the archive…")
-        case .completed where isExtracting: String(localized: "Extracting…")
+        case .completed where isExtracting: extractionStepTitle
         case .completed: movingNote ?? job.torrentFilesProblem?.message ?? extractionNote ?? torrentNote
         case .running: torrentNote
         case .queued, .paused: movingNote
@@ -117,8 +127,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var isWorkingOnFiles: Bool { fileWork != nil }
 
     var isExtracting: Bool { unpacking != nil && job.status == .completed }
-    /// The archive is read through before anything is unpacked. That is not part of the bar.
-    var isChecking: Bool { isExtracting && unpacking?.fraction == nil }
+    /// The archive is read through before anything is unpacked. That has a bar of its own.
+    var isChecking: Bool { isExtracting && unpacking?.isChecking == true }
 
     /// For the Progress column: "Moving 35%".
     var fileWorkText: String? {
@@ -173,10 +183,12 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var wasNotExtracted: Bool { hasExtractionProblem && job.extraction?.folder == nil }
 }
 
-/// "Extract" on an archive: first it is checked, which has no bar, then unpacked, which has one
-/// with a speed and a time left, as a download has.
+/// "Extract" on an archive: first it is checked, then unpacked. Each has a bar of its own, from
+/// nothing to the end, with a time left; the unpacking has a speed too, as a download has.
 struct Unpacking: Equatable, Sendable {
-    /// nil while the archive is being checked.
+    /// The archive is being read through; nothing is written yet.
+    var isChecking = true
+    /// nil until the tool has said how far it is.
     var fraction: Double?
     /// What is unpacked in all, when the archive says.
     var bytes: Int64?
@@ -186,14 +198,29 @@ struct Unpacking: Equatable, Sendable {
     /// whole, so that it follows a disk that slows down.
     private var steps: [(at: ContinuousClock.Instant, fraction: Double)] = []
 
-    static let checking = Unpacking()
-
     static func == (a: Unpacking, b: Unpacking) -> Bool {
-        a.fraction == b.fraction && a.bytes == b.bytes && a.bytesPerSecond == b.bytesPerSecond && a.timeLeft == b.timeLeft
+        a.isChecking == b.isChecking && a.fraction == b.fraction && a.bytes == b.bytes
+            && a.bytesPerSecond == b.bytesPerSecond && a.timeLeft == b.timeLeft
+    }
+
+    /// Which of the two steps this is: "(1/2)" while every file of the archive is verified, "(2/2)"
+    /// while they are written.
+    var stepText: String { "(\(isChecking ? 1 : 2)/2)" }
+
+    /// Checking begins. Until the tool says how far it is, the bar only moves.
+    mutating func check(at now: ContinuousClock.Instant) {
+        isChecking = true
+        start(at: now)
+        fraction = nil
     }
 
     /// Unpacking begins, at nothing.
     mutating func begin(at now: ContinuousClock.Instant) {
+        isChecking = false
+        start(at: now)
+    }
+
+    private mutating func start(at now: ContinuousClock.Instant) {
         fraction = 0
         bytesPerSecond = nil
         timeLeft = nil

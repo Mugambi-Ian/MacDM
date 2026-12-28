@@ -23,8 +23,8 @@ public enum PostStage: String, Sendable, CaseIterable {
     /// Media jobs, before the pipeline proper: ffmpeg is combining the pieces.
     case merging
     case verifying, finalising, sorting, extracting, actions, afterAll
-    /// An archive is read through before anything is unpacked. It has no fraction: unpacking is
-    /// the work that the owner waits for, and its bar is its own.
+    /// An archive is read through before anything is unpacked. Its fractions are its own: the
+    /// unpacking that follows begins at nothing again.
     case checkingArchive
 
     /// Secondary line in the table.
@@ -35,7 +35,7 @@ public enum PostStage: String, Sendable, CaseIterable {
         case .finalising: "Finishing…"
         case .sorting: "Sorting…"
         case .extracting: "Extracting…"
-        case .checkingArchive: "Checking the archive…"
+        case .checkingArchive: "Verifying archive…"
         case .actions: "Running actions…"
         case .afterAll: "Finishing up…"
         }

@@ -38,28 +38,38 @@ struct ExtractionProgressTests {
         // Nothing is claimed before the extraction itself has begun.
         #expect(row(job)?.isExtracting == false)
 
-        // First the archive is read through. That has no end to count towards: a bar that only moves.
+        // First the archive is read through: a bar that only moves until the tool says how far it is.
         await queue.tell(.stage(.checkingArchive))
         await eventually { row(job)?.isChecking == true }
         // What the last attempt said is taken from the download itself, not only hidden in the row.
         await eventually { await queue.extractionsBegun == [job.id] }
         #expect(await queue.extractionFolders == [nil])
         var shown = try #require(row(job))
-        #expect(shown.isExtracting && shown.statusNote == "Checking the archive…")
+        #expect(shown.isExtracting && shown.statusNote == "Verifying (1/2)")
+        #expect(shown.shownTimeLeftText == Format.timeLeft(nil))
         #expect(shown.unpacking?.fraction == nil && shown.shownSpeed == nil && shown.shownTimeLeft == nil)
         // What went wrong last time is not shown beside the new attempt.
         #expect(!shown.hasExtractionProblem && !shown.wasNotExtracted)
         draw(ProgressCell(box: RowBox(shown)))
-        // Whatever the tool counts meanwhile is not the bar's.
-        await queue.tell(.fraction(0.9))
+        // Then it is measured, with a time left. Nothing is written, so there is no speed.
         await queue.tell(.stage(.checkingArchive))
+        try await Task.sleep(for: .milliseconds(30))
+        await queue.tell(.fraction(0.9))
+        await eventually { row(job)?.unpacking?.fraction == 0.9 }
+        shown = try #require(row(job))
+        #expect(shown.isChecking && shown.shownTimeLeft != nil && shown.shownSpeed == nil)
+        // The time is that of this step alone, and says so.
+        #expect(shown.shownTimeLeftText.hasSuffix(" (1/2)"))
+        draw(ProgressCell(box: RowBox(shown)))
 
         // Then it is unpacked: a bar of its own, from nothing.
         await queue.tell(.stage(.extracting))
         await queue.tell(.size(2_000_000_000))
         await eventually { row(job)?.unpacking?.fraction == 0 }
         shown = try #require(row(job))
-        #expect(!shown.isChecking && shown.statusNote == "Extracting…")
+        #expect(!shown.isChecking && shown.statusNote == "Extracting (2/2)" && shown.extractionStepTitle == "Extracting (2/2)")
+        // Nothing of the checking is carried over.
+        #expect(shown.shownTimeLeft == nil)
         // Asked once to forget the old problem, not at every stage.
         #expect(await queue.extractionsBegun == [job.id])
 
@@ -69,6 +79,7 @@ struct ExtractionProgressTests {
         shown = try #require(row(job))
         // As a download has them.
         #expect((shown.shownSpeed ?? 0) > 0 && shown.shownTimeLeft != nil)
+        #expect(shown.shownTimeLeftText.hasSuffix(" (2/2)"))
         // The window's totals are of downloads.
         #expect(shown.speed == nil && shown.timeLeft == nil)
         #expect(shown.job.status == .completed)
@@ -97,14 +108,18 @@ struct ExtractionProgressTests {
     /// The speed is that of the last steps, and the time left what is left at that speed.
     @Test func unpackingHasASpeedAndAnEndAsADownloadHas() {
         let start = ContinuousClock.now
-        var unpacking = Unpacking.checking
-        // Nothing of the checking counts.
-        #expect(unpacking.fraction == nil)
-        unpacking.bytes = 1_000_000_000
+        var unpacking = Unpacking()
+        // The checking is measured by itself: a time left, and no speed, for nothing is written.
+        unpacking.check(at: start - .seconds(100))
+        #expect(unpacking.isChecking && unpacking.fraction == nil)
+        var changed = unpacking.reach(0.5, at: start - .seconds(50))
+        #expect(changed && unpacking.timeLeft == .seconds(50) && unpacking.bytesPerSecond == nil)
+        // Nothing of it counts for the unpacking.
         unpacking.begin(at: start)
-        #expect(unpacking.fraction == 0 && unpacking.bytesPerSecond == nil && unpacking.timeLeft == nil)
+        unpacking.bytes = 1_000_000_000
+        #expect(!unpacking.isChecking && unpacking.fraction == 0 && unpacking.bytesPerSecond == nil && unpacking.timeLeft == nil)
 
-        var changed = unpacking.reach(0.101, at: start + .seconds(10))
+        changed = unpacking.reach(0.101, at: start + .seconds(10))
         #expect(changed)
         #expect(unpacking.fraction == 0.1)
         #expect(abs((unpacking.bytesPerSecond ?? 0) - 10_000_000) < 1)
@@ -119,7 +134,7 @@ struct ExtractionProgressTests {
         #expect(unpacking.timeLeft == .seconds(780))
 
         // Without a size there is still an end.
-        var unsized = Unpacking.checking
+        var unsized = Unpacking()
         unsized.begin(at: start)
         _ = unsized.reach(0.5, at: start + .seconds(30))
         #expect(unsized.bytesPerSecond == nil && unsized.timeLeft == .seconds(30))

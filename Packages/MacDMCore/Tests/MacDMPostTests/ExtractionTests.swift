@@ -679,8 +679,8 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(await Outcome(processor.extract(world.job("j.7z"))).error?.code == "extractionFailed")
     }
 
-    /// Checking is said, and has no fractions; the bar is the unpacking's alone, with what it writes.
-    @Test func checkingIsNotPartOfTheBar() async throws {
+    /// Checking is measured by itself; the unpacking then begins at nothing, with what it writes.
+    @Test func checkingAndUnpackingAreMeasuredApart() async throws {
         var world = try ArchiveWorld()
         let fake = try world.write("steps.sh", Data("""
         #!/bin/sh
@@ -699,7 +699,10 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         job.status = .completed
         let outcome = await Outcome(world.processor().extract(job))
         let shown = outcome.events.filter { if case .done = $0 { false } else { true } }
-        #expect(shown == [.stage(.checkingArchive), .stage(.checkingArchive), .stage(.extracting), .size(1), .fraction(0.5), .fraction(1)])
+        #expect(shown == [
+            .stage(.checkingArchive), .stage(.checkingArchive), .fraction(0.3), .fraction(1),
+            .stage(.extracting), .size(1), .fraction(0.5), .fraction(1),
+        ])
         #expect(world.listing("s") == ["fine"])
     }
 

@@ -132,7 +132,7 @@ struct JobTable: View {
             .customizationID(SortColumn.speed.rawValue)
 
             TableColumn(TableColumnID.title(.timeLeft), sortUsing: ColumnSort(column: .timeLeft)) { entry in
-                EntryCell(entry) { box in TextCell(box: box) { Format.timeLeft($0.shownTimeLeft) } } folder: { FolderTextCell(folder: $0) { $0.timeLeft.map(Format.timeLeft) ?? "" } }
+                EntryCell(entry) { box in TextCell(box: box) { $0.shownTimeLeftText } } folder: { FolderTextCell(folder: $0) { $0.timeLeft.map(Format.timeLeft) ?? "" } }
             }
             // Wide enough for what a folder says: "11 hrs, 18 min".
             .width(min: 86, ideal: 146)

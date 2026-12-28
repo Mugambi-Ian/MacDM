@@ -124,8 +124,8 @@ struct DetailsView: View {
             HStack {
                 Text(sizeLine)
                 Spacer()
-                if row.isRunning || row.isExtracting && !row.isChecking {
-                    Text(verbatim: "\(Format.speed(row.shownSpeed)) · \(Format.timeLeft(row.shownTimeLeft))")
+                if row.isRunning || row.isExtracting {
+                    Text(verbatim: "\(Format.speed(row.shownSpeed)) · \(row.shownTimeLeftText)")
                 }
             }
             if let progress = row.progress, row.isRunning, job.kind != .torrent {
