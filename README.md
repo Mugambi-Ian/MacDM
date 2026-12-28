@@ -49,7 +49,13 @@ MacDM splits each download across many connections, resumes what was interrupted
 
 ## Install
 
-There is no packaged release yet, so MacDM is built from source:
+### Download
+
+Get `MacDM-1.0.dmg` from the [latest release](https://github.com/Mugambi-Ian/MacDM/releases/latest), open it, and drag MacDM into Applications. It runs on Apple silicon Macs with macOS 26.
+
+The release is not notarized by Apple, so macOS stops the first launch. Open MacDM once, then go to System Settings > Privacy & Security and choose Open Anyway. This is needed only the first time.
+
+### Build from source
 
 ```bash
 brew install xcodegen
@@ -110,3 +116,7 @@ runs everything. `scripts/test.sh Engine` runs one module, and `MACDM_SKIP_UI_TE
 ## Third-party software
 
 MacDM carries [7-Zip](https://www.7-zip.org) by Igor Pavlov, built from source with its RAR decoders. 7-Zip is under the GNU LGPL; the RAR decoders are under the unRAR licence, which allows unpacking only. Both licence texts are bundled inside the app.
+
+## Licence
+
+MacDM is released under the [MIT licence](LICENSE). The bundled 7-Zip keeps its own licences, named above.
