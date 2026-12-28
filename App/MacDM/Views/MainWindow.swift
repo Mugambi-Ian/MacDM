@@ -99,11 +99,13 @@ private struct StopExtractionAlert: ViewModifier {
         content.background {
             Color.clear.alert(
                 Text("Stop extracting “\(model.extractionToStop.flatMap { model.boxes[$0]?.row.job.name } ?? "")”?"),
-                isPresented: Binding(get: { model.extractionToStop != nil }, set: { if !$0 { model.extractionToStop = nil } })
-            ) {
-                Button("Stop and Remove", role: .destructive) { Task { await model.confirmStopExtracting() } }
+                isPresented: Binding(get: { model.extractionToStop != nil }, set: { if !$0 { model.extractionToStop = nil } }),
+                presenting: model.extractionToStop
+            ) { id in
+                // Closing the question forgets which archive it was about: the button remembers.
+                Button("Stop and Remove", role: .destructive) { Task { await model.confirmStopExtracting(id) } }
                 Button("Keep Extracting", role: .cancel) { model.extractionToStop = nil }
-            } message: {
+            } message: { _ in
                 Text("What has been unpacked so far will be removed. The archive itself stays.")
             }
         }

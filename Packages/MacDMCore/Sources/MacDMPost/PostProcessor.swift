@@ -111,13 +111,12 @@ public actor PostProcessor: PostProcessing {
                 continuation.yield(.failed(JobError(code: "alreadyExtracting", message: "This archive is being extracted.")))
                 return
             }
-            continuation.yield(.stage(.extracting))
+            // Finding out what is in it is part of the checking.
+            continuation.yield(.stage(.checkingArchive))
             do {
                 var extraction = services.extraction(context)
                 extraction.destination = folder
-                let outcome = try await extraction.run(source, key: setID, testOnly: false) {
-                    continuation.yield(.fraction($0))
-                }
+                let outcome = try await extraction.run(source, key: setID, testOnly: false) { continuation.yield($0) }
                 if case .extracted(let folder, _, let warnings, _) = outcome {
                     await services.coordinator.release(setID, extracted: true)
                     warnings.forEach { context.warn($0) }

@@ -234,3 +234,6 @@ All additive.
 | MacDMPost | `ExtractedTree.examine` returns `Findings`; `ArchiveExtraction.Outcome.kept(folder:_)`, `unfinishedSuffix`, `destination`, `discardsWhenStopped`; `PostProcessor.extract(_:into:)`, `stopExtracting(_:)` | Nothing unpacked is discarded without the owner's word; "Extract To…" (spec/09 section 5.5) |
 | MacDMQueue | `extractionStarted(_:)` | A new attempt takes the old problem from the row and the warnings |
 | App | `QueueFacade.extract(_:into:)`, `extractionStarted(_:)`, `stopExtracting(_:)`; `JobAction.extractTo`; `AppModel.extractionToStop`, `confirmStopExtracting()`; "Stop" asks | The same |
+| MacDMModels | `PostStage.checkingArchive`, `PostEvent.size(_:)` | Checking an archive is a stage without a fraction; the unpacking says how much it writes, for a speed |
+| MacDMPost | `ArchiveExtraction.run(_:key:testOnly:report:)` reports events; `testShare` removed | The bar is the unpacking's alone |
+| App | `JobRow.unpacking` (`Unpacking`) replaces `extracting`; `shownSpeed`, `shownTimeLeft`, `isChecking`; `confirmStopExtracting(_:)` takes the id | Bar, speed and time left for an extraction; "Stop and Remove" did nothing, the question having forgotten its archive when it closed |

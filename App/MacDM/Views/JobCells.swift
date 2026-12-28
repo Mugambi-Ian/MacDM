@@ -134,7 +134,7 @@ struct SpeedCell: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Upload speed \(Format.speed(torrent.uploadBytesPerSecond))")
         } else {
-            TextCell(box: box) { Format.speed($0.speed) }
+            TextCell(box: box) { Format.speed($0.shownSpeed) }
         }
     }
 }
@@ -155,7 +155,12 @@ struct ProgressCell: View {
 
     var body: some View {
         let row = box.row
-        if let work = row.fileWorkText {
+        if row.isChecking {
+            // No end to count towards: unpacking, which follows, has the bar.
+            working(String(localized: "Checking"))
+        } else if row.isExtracting {
+            bar(row.unpacking?.fraction, label: String(localized: "Extracting"))
+        } else if let work = row.fileWorkText {
             status(work).monospacedDigit()
         } else {
             state(row)
@@ -183,6 +188,17 @@ struct ProgressCell: View {
 
     private func status(_ text: String) -> some View {
         Text(text).foregroundStyle(.secondary).lineLimit(1)
+    }
+
+    /// A bar that only moves.
+    private func working(_ word: String) -> some View {
+        HStack(spacing: 6) {
+            ProgressView(value: nil as Double?)
+                .progressViewStyle(.linear)
+            Text(word).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(word)
     }
 
     private func bar(_ row: JobRow, label: String) -> some View {

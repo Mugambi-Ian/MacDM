@@ -332,13 +332,17 @@ struct Extractor: Sendable {
         throw Self.failure(result, source)
     }
 
-    /// 7-Zip's `-bsp1` progress, rewritten in place with backspaces and returns.
+    /// 7-Zip's `-bsp1` progress, rewritten in place with backspaces and returns. Each line is the
+    /// percentage, then the number of files, the command and the file's name, where there are any.
+    /// Opening the archive has percentages of its own, with the command "Open": a large set runs
+    /// through them in seconds, before the work proper begins at nothing again. They are not counted.
     static func percentages(_ progress: @escaping @Sendable (Double) -> Void) -> @Sendable (Data) -> Void {
         let best = Mutex(0)
         return { data in
             let text = String(decoding: data, as: UTF8.self)
             for part in text.split(whereSeparator: { $0 == "\u{8}" || $0 == "\r" || $0 == "\n" || $0 == "\r\n" }) {
-                guard let match = part.firstMatch(of: /^ *([0-9]{1,3})%/), let value = Int(match.1), value <= 100 else { continue }
+                guard let match = part.firstMatch(of: /^ *([0-9]{1,3})%(?: [0-9]+)?( Open(?: |$))?/), match.2 == nil,
+                      let value = Int(match.1), value <= 100 else { continue }
                 let isNew = best.withLock { best in
                     guard value > best else { return false }
                     best = value

@@ -31,8 +31,8 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var activity = JobActivity()
     /// Complete, but the file is no longer where it was saved.
     var isDeleted = false
-    /// How far "Extract" has got, while it runs. The download itself stays completed.
-    var extracting: Double?
+    /// What "Extract" is doing, while it runs. The download itself stays completed.
+    var unpacking: Unpacking?
 
     var id: Job.ID { job.id }
     var isRunning: Bool { job.status == .running }
@@ -40,6 +40,10 @@ struct JobRow: Identifiable, Equatable, Sendable {
     var total: Int64? { progress?.total ?? job.totalBytes }
     var speed: Double? { isRunning ? progress?.bytesPerSecond : nil }
     var timeLeft: Duration? { isRunning ? progress?.eta : nil }
+    /// For the row's own cells: an archive that is being unpacked has a speed and an end as a
+    /// download has. The totals of the window count downloads alone.
+    var shownSpeed: Double? { isExtracting ? unpacking?.bytesPerSecond : speed }
+    var shownTimeLeft: Duration? { isExtracting ? unpacking?.timeLeft : timeLeft }
     var connections: Int? { isRunning ? progress?.connectionsActive : nil }
 
     var torrent: TorrentActivity? { activity.torrent }
@@ -90,6 +94,7 @@ struct JobRow: Identifiable, Equatable, Sendable {
         case .processing: activity.stage?.label ?? String(localized: "Processing…")
         case .failed: movingNote ?? job.torrentFilesProblem?.message ?? job.lastError?.message
         case .completed where isDeleted: String(localized: "The file was moved or deleted")
+        case .completed where isChecking: String(localized: "Checking the archive…")
         case .completed where isExtracting: String(localized: "Extracting…")
         case .completed: movingNote ?? job.torrentFilesProblem?.message ?? extractionNote ?? torrentNote
         case .running: torrentNote
@@ -111,12 +116,13 @@ struct JobRow: Identifiable, Equatable, Sendable {
     /// The files are being moved or checked, which can be stopped.
     var isWorkingOnFiles: Bool { fileWork != nil }
 
-    var isExtracting: Bool { extracting != nil && job.status == .completed }
+    var isExtracting: Bool { unpacking != nil && job.status == .completed }
+    /// The archive is read through before anything is unpacked. That is not part of the bar.
+    var isChecking: Bool { isExtracting && unpacking?.fraction == nil }
 
     /// For the Progress column: "Moving 35%".
     var fileWorkText: String? {
-        if isExtracting, let extracting { return String(localized: "Extracting \(Format.percent(Self.share(extracting)))") }
-        return switch torrent?.phase {
+        switch torrent?.phase {
         case .moving(let fraction): String(localized: "Moving \(Format.percent(Self.share(fraction)))")
         case .checking(let fraction): String(localized: "Checking \(Format.percent(Self.share(fraction)))")
         default: nil
@@ -165,6 +171,55 @@ struct JobRow: Identifiable, Equatable, Sendable {
     /// Not while it is being tried again: what went wrong last time is about to be replaced.
     var hasExtractionProblem: Bool { job.status == .completed && job.extraction?.problem != nil && !isExtracting }
     var wasNotExtracted: Bool { hasExtractionProblem && job.extraction?.folder == nil }
+}
+
+/// "Extract" on an archive: first it is checked, which has no bar, then unpacked, which has one
+/// with a speed and a time left, as a download has.
+struct Unpacking: Equatable, Sendable {
+    /// nil while the archive is being checked.
+    var fraction: Double?
+    /// What is unpacked in all, when the archive says.
+    var bytes: Int64?
+    var bytesPerSecond: Double?
+    var timeLeft: Duration?
+    /// When each of the last steps was reached: the speed is that of the last minutes, not of the
+    /// whole, so that it follows a disk that slows down.
+    private var steps: [(at: ContinuousClock.Instant, fraction: Double)] = []
+
+    static let checking = Unpacking()
+
+    static func == (a: Unpacking, b: Unpacking) -> Bool {
+        a.fraction == b.fraction && a.bytes == b.bytes && a.bytesPerSecond == b.bytesPerSecond && a.timeLeft == b.timeLeft
+    }
+
+    /// Unpacking begins, at nothing.
+    mutating func begin(at now: ContinuousClock.Instant) {
+        fraction = 0
+        bytesPerSecond = nil
+        timeLeft = nil
+        steps = [(now, 0)]
+    }
+
+    /// A whole percent at a time: the table is not drawn again for less. Returns whether anything
+    /// that is shown changed.
+    mutating func reach(_ value: Double, at now: ContinuousClock.Instant) -> Bool {
+        let shown = (min(max(value, 0), 1) * 100).rounded(.down) / 100
+        guard shown != fraction else { return false }
+        if steps.isEmpty { steps = [(now, fraction ?? 0)] }
+        fraction = shown
+        steps.append((now, shown))
+        if steps.count > Self.window { steps.removeFirst(steps.count - Self.window) }
+        guard let first = steps.first, shown > first.fraction else { return true }
+        let seconds = Double((now - first.at).components.seconds) + Double((now - first.at).components.attoseconds) / 1e18
+        guard seconds > 0 else { return true }
+        let rate = (shown - first.fraction) / seconds
+        bytesPerSecond = bytes.map { Double($0) * rate }
+        let left = ((1 - shown) / rate).rounded(.up)
+        timeLeft = left < 365 * 86_400 ? .seconds(Int64(left)) : nil
+        return true
+    }
+
+    private static let window = 12
 }
 
 /// Lets a progress tick redraw one row's cells without rebuilding the whole table.

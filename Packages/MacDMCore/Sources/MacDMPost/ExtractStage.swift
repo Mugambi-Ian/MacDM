@@ -44,7 +44,7 @@ struct ExtractStage: PipelineStage {
         let outcome: ArchiveExtraction.Outcome
         do {
             outcome = try await context.services.extraction(context).run(
-                source, key: setID, testOnly: testOnly) { emit(.fraction($0)) }
+                source, key: setID, testOnly: testOnly, report: emit)
         } catch {
             await coordinator.release(setID, extracted: false)
             throw error

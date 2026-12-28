@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import MacDMModels
 import MacDMTestSupport
 import Testing
@@ -678,15 +679,15 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         #expect(await Outcome(processor.extract(world.job("j.7z"))).error?.code == "extractionFailed")
     }
 
-    /// The test and the unpacking are one bar to the owner: it must not reach the end and start again.
-    @Test func theBarDoesNotStartAgainBetweenTheTestAndTheUnpacking() async throws {
+    /// Checking is said, and has no fractions; the bar is the unpacking's alone, with what it writes.
+    @Test func checkingIsNotPartOfTheBar() async throws {
         var world = try ArchiveWorld()
         let fake = try world.write("steps.sh", Data("""
         #!/bin/sh
         case "$1" in
         i) printf 'Codecs:\\n  D 40303 Rar3\\n  D 40305 Rar5\\n';;
         l) printf -- '----------\\nPath = fine\\nSize = 1\\n';;
-        t) echo ' 50%'; echo '100%';;
+        t) echo ' 30%'; echo '100%';;
         x) echo ' 50%'; printf x > fine; echo '100%';;
         esac
         exit 0
@@ -697,8 +698,8 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         var job = world.job("s.rar")
         job.status = .completed
         let outcome = await Outcome(world.processor().extract(job))
-        let fractions = outcome.events.compactMap { if case .fraction(let value) = $0 { value } else { nil } }
-        #expect(fractions == [0.25, 0.5, 0.75, 1])
+        let shown = outcome.events.filter { if case .done = $0 { false } else { true } }
+        #expect(shown == [.stage(.checkingArchive), .stage(.checkingArchive), .stage(.extracting), .size(1), .fraction(0.5), .fraction(1)])
         #expect(world.listing("s") == ["fine"])
     }
 
@@ -750,6 +751,32 @@ private let needsSevenZip: ConditionTrait = .enabled(if: hasSevenZip, "7zz is no
         bad.origin = .hyperDM(adopted: true)
         #expect(await Outcome(world.processor().run(bad, partPath: "")).job?.verification == .failed(actual: ""))
         #expect(world.listing() == ["ok.7z", "bad.7z"])
+    }
+}
+
+@Suite struct SevenZipProgressTests {
+    private func fractions(_ chunks: [String]) -> [Double] {
+        let seen = Mutex<[Double]>([])
+        let read = Extractor.percentages { value in seen.withLock { $0.append(value) } }
+        for chunk in chunks { read(Data(chunk.utf8)) }
+        return seen.withLock { $0 }
+    }
+
+    /// Opening a large set counts to the end in seconds. Taken for the work itself, the bar would
+    /// jump to the end and stand there for the half hour that the work takes.
+    @Test func thePercentagesOfOpeningTheArchiveAreNotTheWork() {
+        let erase = String(repeating: "\u{8}", count: 12)
+        let output = [
+            "\nTesting archive: /d/set.part01.rar\n",
+            " 11% 1 Open", erase + " 55% 5 Open", erase + " 99% 9 Open", erase + "100% Open", erase,
+            "--\nPath = /d/set.part01.rar\nType = Rar5\nVolumes = 9\n\n",
+            "  0% T Open Me.txt", erase + "  3% 1 T data/a.bin", erase + " 47% 12 T data/b.bin", erase + "100% 295",
+        ]
+        #expect(fractions(output) == [0.03, 0.47, 1])
+    }
+
+    @Test func plainPercentagesStillCount() {
+        #expect(fractions([" 1%", "\r 50%\r", "\n100%\n", " 40%", "101%", "no 5%"]) == [0.01, 0.5, 1])
     }
 }
 

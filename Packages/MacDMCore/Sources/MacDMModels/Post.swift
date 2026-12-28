@@ -6,6 +6,9 @@ public enum PostEvent: Sendable, Equatable {
     case stage(PostStage)
     /// 0...1 within the current stage.
     case fraction(Double)
+    /// How many bytes the current stage writes in all, when that is known: with the fraction it
+    /// gives a speed.
+    case size(Int64)
     case warning(String)
     /// Last event on success: the job with its final path, dates, and verification filled in.
     /// `status` is left for the queue to change.
@@ -20,6 +23,9 @@ public enum PostStage: String, Sendable, CaseIterable {
     /// Media jobs, before the pipeline proper: ffmpeg is combining the pieces.
     case merging
     case verifying, finalising, sorting, extracting, actions, afterAll
+    /// An archive is read through before anything is unpacked. It has no fraction: unpacking is
+    /// the work that the owner waits for, and its bar is its own.
+    case checkingArchive
 
     /// Secondary line in the table.
     public var label: String {
@@ -29,6 +35,7 @@ public enum PostStage: String, Sendable, CaseIterable {
         case .finalising: "Finishing…"
         case .sorting: "Sorting…"
         case .extracting: "Extracting…"
+        case .checkingArchive: "Checking the archive…"
         case .actions: "Running actions…"
         case .afterAll: "Finishing up…"
         }

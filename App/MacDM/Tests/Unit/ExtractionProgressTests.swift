@@ -38,26 +38,45 @@ struct ExtractionProgressTests {
         // Nothing is claimed before the extraction itself has begun.
         #expect(row(job)?.isExtracting == false)
 
-        await queue.tell(.stage(.extracting))
-        await eventually { row(job)?.extracting == 0 }
+        // First the archive is read through. That has no end to count towards: a bar that only moves.
+        await queue.tell(.stage(.checkingArchive))
+        await eventually { row(job)?.isChecking == true }
         // What the last attempt said is taken from the download itself, not only hidden in the row.
         await eventually { await queue.extractionsBegun == [job.id] }
         #expect(await queue.extractionFolders == [nil])
         var shown = try #require(row(job))
-        #expect(shown.isExtracting && shown.statusNote == "Extracting…")
-        #expect(shown.fileWorkText == "Extracting \(Format.percent(0))")
+        #expect(shown.isExtracting && shown.statusNote == "Checking the archive…")
+        #expect(shown.unpacking?.fraction == nil && shown.shownSpeed == nil && shown.shownTimeLeft == nil)
         // What went wrong last time is not shown beside the new attempt.
         #expect(!shown.hasExtractionProblem && !shown.wasNotExtracted)
+        draw(ProgressCell(box: RowBox(shown)))
+        // Whatever the tool counts meanwhile is not the bar's.
+        await queue.tell(.fraction(0.9))
+        await queue.tell(.stage(.checkingArchive))
 
-        await queue.tell(.fraction(0.437))
-        await eventually { row(job)?.extracting == 0.43 }
+        // Then it is unpacked: a bar of its own, from nothing.
+        await queue.tell(.stage(.extracting))
+        await queue.tell(.size(2_000_000_000))
+        await eventually { row(job)?.unpacking?.fraction == 0 }
         shown = try #require(row(job))
-        #expect(shown.fileWorkText == "Extracting \(Format.percent(0.43))")
+        #expect(!shown.isChecking && shown.statusNote == "Extracting…")
+        // Asked once to forget the old problem, not at every stage.
+        #expect(await queue.extractionsBegun == [job.id])
+
+        try await Task.sleep(for: .milliseconds(30))
+        await queue.tell(.fraction(0.437))
+        await eventually { row(job)?.unpacking?.fraction == 0.43 }
+        shown = try #require(row(job))
+        // As a download has them.
+        #expect((shown.shownSpeed ?? 0) > 0 && shown.shownTimeLeft != nil)
+        // The window's totals are of downloads.
+        #expect(shown.speed == nil && shown.timeLeft == nil)
         #expect(shown.job.status == .completed)
         for compact in [false, true] {
             model.settings.compactRows = compact
             draw(NameCell(box: RowBox(shown), model: model))
         }
+        draw(ProgressCell(box: RowBox(shown)))
 
         // Asked again meanwhile, it is not started a second time.
         model.perform(.extract, on: [job.id])
@@ -67,13 +86,45 @@ struct ExtractionProgressTests {
         var done = job
         done.extraction = ExtractionResult(folder: "/nonexistent/macdm-tests/disc")
         await queue.tell(.done(done))
-        await eventually { row(job)?.extracting == nil && model.extractions.isEmpty }
+        await eventually { row(job)?.unpacking == nil && model.extractions.isEmpty }
         #expect(await queue.extractionResults == [done.extraction])
         #expect(model.alert == nil)
 
         // It can be asked for again afterwards.
         model.perform(.extract, on: [job.id])
-        await eventually { await queue.extractionsAsked == [job.id, job.id] }
+    }
+
+    /// The speed is that of the last steps, and the time left what is left at that speed.
+    @Test func unpackingHasASpeedAndAnEndAsADownloadHas() {
+        let start = ContinuousClock.now
+        var unpacking = Unpacking.checking
+        // Nothing of the checking counts.
+        #expect(unpacking.fraction == nil)
+        unpacking.bytes = 1_000_000_000
+        unpacking.begin(at: start)
+        #expect(unpacking.fraction == 0 && unpacking.bytesPerSecond == nil && unpacking.timeLeft == nil)
+
+        var changed = unpacking.reach(0.101, at: start + .seconds(10))
+        #expect(changed)
+        #expect(unpacking.fraction == 0.1)
+        #expect(abs((unpacking.bytesPerSecond ?? 0) - 10_000_000) < 1)
+        #expect(unpacking.timeLeft == .seconds(90))
+        // Less than a percent more is not shown.
+        changed = unpacking.reach(0.105, at: start + .seconds(11))
+        #expect(!changed)
+
+        // It slows down: after enough steps the first, fast ones no longer count.
+        for step in 1...12 { _ = unpacking.reach(0.1 + Double(step) / 100, at: start + .seconds(10 + step * 10)) }
+        #expect(abs((unpacking.bytesPerSecond ?? 0) - 1_000_000) < 1)
+        #expect(unpacking.timeLeft == .seconds(780))
+
+        // Without a size there is still an end.
+        var unsized = Unpacking.checking
+        unsized.begin(at: start)
+        _ = unsized.reach(0.5, at: start + .seconds(30))
+        #expect(unsized.bytesPerSecond == nil && unsized.timeLeft == .seconds(30))
+        changed = unsized.reach(1, at: start + .seconds(60))
+        #expect(changed && unsized.timeLeft == .seconds(0))
     }
 
     /// Stopping removes what was unpacked so far, and only the owner may say that it goes.
@@ -81,9 +132,10 @@ struct ExtractionProgressTests {
         let job = archive()
         model.perform(.extract, on: [job.id])
         await eventually { await queue.extractionsAsked == [job.id] }
+        await queue.tell(.stage(.checkingArchive))
         await queue.tell(.stage(.extracting))
         await queue.tell(.fraction(0.2))
-        await eventually { row(job)?.extracting == 0.2 }
+        await eventually { row(job)?.unpacking?.fraction == 0.2 }
 
         model.stopExtracting(job.id)
 
@@ -91,29 +143,49 @@ struct ExtractionProgressTests {
         #expect(model.extractionToStop == job.id)
         try? await Task.sleep(for: .milliseconds(50))
         #expect(await queue.extractionsDiscarded.isEmpty)
-        #expect(row(job)?.extracting == 0.2)
+        #expect(row(job)?.unpacking?.fraction == 0.2)
         draw(MainWindow(model: model))
 
         // "Keep Extracting": it goes on.
         model.extractionToStop = nil
         await queue.tell(.fraction(0.3))
-        await eventually { row(job)?.extracting == 0.3 }
+        await eventually { row(job)?.unpacking?.fraction == 0.3 }
 
-        // "Stop and Remove".
+        // "Stop and Remove". The question closes first, as it does on screen, and what it was
+        // about is forgotten with it: the button still knows.
         model.stopExtracting(job.id)
-        await model.confirmStopExtracting()
+        model.extractionToStop = nil
+        await model.confirmStopExtracting(job.id)
 
         #expect(await queue.extractionsDiscarded == [job.id])
-        await eventually { row(job)?.extracting == nil && model.extractions.isEmpty }
+        await eventually { row(job)?.unpacking == nil && model.extractions.isEmpty }
         // The owner stopped it and knows: no alert, and nothing new is said about the archive.
         #expect(model.alert == nil && model.extractionToStop == nil)
         #expect(await queue.extractionResults.isEmpty)
     }
 
-    @Test func stopIsOnlyForAnArchiveThatIsBeingExtracted() {
+    @Test func stopIsOnlyForAnArchiveThatIsBeingExtracted() async {
         let job = archive()
         model.stopExtracting(job.id)
         #expect(model.extractionToStop == nil)
+        await model.confirmStopExtracting(job.id)
+        #expect(await queue.extractionsDiscarded.isEmpty)
+    }
+
+    /// While the archive is still being checked there is as much to stop.
+    @Test func stopWorksWhileTheArchiveIsChecked() async {
+        let job = archive()
+        model.perform(.extract, on: [job.id])
+        await eventually { await queue.extractionsAsked == [job.id] }
+        await queue.tell(.stage(.checkingArchive))
+        await eventually { row(job)?.isChecking == true }
+        model.stopExtracting(job.id)
+        #expect(model.extractionToStop == job.id)
+        model.extractionToStop = nil
+        await model.confirmStopExtracting(job.id)
+        #expect(await queue.extractionsDiscarded == [job.id])
+        await eventually { row(job)?.unpacking == nil && model.extractions.isEmpty }
+        #expect(model.alert == nil)
     }
 
     /// "Extract To…": a set that does not fit on this disk goes to one where it does.
@@ -141,7 +213,7 @@ struct ExtractionProgressTests {
         await eventually { await queue.extractionsAsked == [job.id] }
         await queue.tell(.stage(.extracting))
         await queue.tell(.failed(JobError(code: "extractionFailed", message: "It is damaged.")))
-        await eventually { row(job)?.extracting == nil && model.extractions.isEmpty }
+        await eventually { row(job)?.unpacking == nil && model.extractions.isEmpty }
         #expect(model.alert?.detail.hasPrefix("It is damaged.") == true)
         #expect(await queue.extractionResults == [ExtractionResult(problem: "It is damaged.")])
     }

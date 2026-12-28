@@ -37,8 +37,6 @@ struct ArchiveExtraction: Sendable {
     var discardsWhenStopped: @Sendable () -> Bool = { false }
 
     static let stagingSuffix = ".macdm-extracting"
-    /// How much of the bar the test before unpacking takes: it reads everything once, as unpacking does.
-    static let testShare = 0.5
     static let maximumPrompts = 10
 
     static func volumeSpace(_ folder: URL) -> Int64? {
@@ -50,8 +48,11 @@ struct ArchiveExtraction: Sendable {
     }
 
     /// `key` names the archive in the secret store. With `testOnly` nothing is written.
+    /// `report` is told what is being done: `.stage(.checkingArchive)` for the reading through, which
+    /// has no fraction, then `.stage(.extracting)`, the size of what is unpacked where the listing
+    /// gives it, and fractions of the unpacking alone.
     func run(
-        _ source: ArchiveSource, key: String, testOnly: Bool, progress: @escaping @Sendable (Double) -> Void
+        _ source: ArchiveSource, key: String, testOnly: Bool, report: @escaping @Sendable (PostEvent) -> Void
     ) async throws -> Outcome {
         if let missing = source.missingPart { return .missingPart(missing) }
         let folder = destination ?? source.first.deletingLastPathComponent()
@@ -90,11 +91,8 @@ struct ArchiveExtraction: Sendable {
                 }
                 if !testOnly, let refusal = space(for: source, entries: listing.entries ?? [], in: folder) { return refusal }
                 if usesBsdtarForRar { break }
-                // Unpacking follows on the same bar, which must not start again from nothing.
-                let share = testOnly ? 1 : Self.testShare
-                try await Self.typed {
-                    try await extractor.test(source, password: password) { progress($0 * share) }
-                }
+                report(.stage(.checkingArchive))
+                try await Self.typed { try await extractor.test(source, password: password) { _ in } }
                 break
             } catch {
                 guard error == .wrongPassword else { return try outcome(for: error, source) }
@@ -122,18 +120,19 @@ struct ArchiveExtraction: Sendable {
         if testOnly {
             guard usesBsdtarForRar else { return .tested(verified: true) }
             do throws(ExtractorFailure) {
+                report(.stage(.checkingArchive))
                 let unchecked = try await Self.typed {
-                    try await extractor.testRar(volumes, entries: listed ?? [], watch: rarWatch, progress: progress)
+                    try await extractor.testRar(volumes, entries: listed ?? [], watch: rarWatch) { _ in }
                 }
                 return .tested(verified: unchecked == 0)
             } catch {
                 return try outcome(for: error, source)
             }
         }
-        // What bsdtar unpacks was not tested first, so the whole bar is its own.
-        let tested = usesBsdtarForRar ? 0 : Self.testShare
+        report(.stage(.extracting))
+        if let bytes = listed?.reduce(Int64(0), { $0 + max(0, $1.size) }), bytes > 0 { report(.size(bytes)) }
         return try await extract(source, volumes: volumes, with: extractor, password: password, listed: listed,
-                                 usesBsdtarForRar: usesBsdtarForRar) { progress(tested + $0 * (1 - tested)) }
+                                 usesBsdtarForRar: usesBsdtarForRar) { report(.fraction($0)) }
     }
 
     /// Keeps the typed error through a call that can also be cancelled.

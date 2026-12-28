@@ -173,7 +173,7 @@ extension AppModel {
             let task = Task { [previous] in
                 await previous?.value
                 let said = Task.isCancelled ? nil : await extract(id, into: folder)
-                boxes[id]?.row.extracting = nil
+                boxes[id]?.row.unpacking = nil
                 extractions[id] = nil
                 // Last, when everything about it is settled: "Extract" can be chosen again at once.
                 if let said { alert = said }
@@ -188,14 +188,23 @@ extension AppModel {
         var said: AppAlert?
         for await event in await queue.extract(id, into: folder) {
             switch event {
-            case .stage:
-                boxes[id]?.row.extracting = 0
+            case .stage(let stage):
+                let isNew = boxes[id]?.row.unpacking == nil
+                if stage == .extracting {
+                    var unpacking = boxes[id]?.row.unpacking ?? .checking
+                    unpacking.begin(at: .now)
+                    boxes[id]?.row.unpacking = unpacking
+                } else if isNew {
+                    boxes[id]?.row.unpacking = .checking
+                }
                 // Nothing of the last attempt is left to read beside the new one.
-                await queue.extractionStarted(id)
+                if isNew { await queue.extractionStarted(id) }
+            case .size(let bytes):
+                boxes[id]?.row.unpacking?.bytes = bytes
             case .fraction(let fraction):
-                // A whole percent at a time: the table is not drawn again for less.
-                let shown = (min(max(fraction, 0), 1) * 100).rounded(.down) / 100
-                if let box = boxes[id], box.row.extracting != shown { box.row.extracting = shown }
+                // Only the unpacking has a bar.
+                if let box = boxes[id], var unpacking = box.row.unpacking, unpacking.fraction != nil,
+                   unpacking.reach(fraction, at: .now) { box.row.unpacking = unpacking }
             // Stopped by the owner, who knows.
             case .failed(let error, _) where error.code == "cancelled": break
             case .failed(let error, _):
@@ -225,10 +234,11 @@ extension AppModel {
         extractionToStop = id
     }
 
-    /// "Stop and Remove" in that question.
-    func confirmStopExtracting() async {
-        guard let id = extractionToStop else { return }
+    /// "Stop and Remove" in that question. The archive is named by the button: the question is
+    /// closed, and with it forgotten, before this runs.
+    func confirmStopExtracting(_ id: Job.ID) async {
         extractionToStop = nil
+        guard boxes[id]?.row.isExtracting == true else { return }
         // Said first, so that what is removed is removed because of it.
         await queue.stopExtracting(id)
         extractions[id]?.cancel()
