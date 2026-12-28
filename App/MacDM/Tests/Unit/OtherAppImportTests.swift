@@ -36,6 +36,56 @@ struct OtherAppImportTests {
         #expect(apps[\.imported].isEmpty)
     }
 
+    /// Stop, close the sheet, quit: what the import made is still being taken back.
+    @Test func quittingWaitsForAnImportThatWasStoppedAndClosed() async throws {
+        let session = try open()
+        await session.load()
+        apps[\.hangs] = true
+        apps[\.holds] = true
+        let work = Task { await session.startImport() }
+        await fixture.eventually { session.apps.phase == .importing && apps[\.imported].count == 1 }
+        // As the sheet does when it goes.
+        session.close()
+        fixture.model.importSession = nil
+        var hasQuit = false
+        let quit = Task {
+            await fixture.model.shutDown()
+            hasQuit = true
+        }
+        await fixture.eventually { apps[\.stopped] == 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!hasQuit && apps[\.tidied] == 0)
+        apps[\.holds] = false
+        await quit.value
+        #expect(hasQuit && apps[\.tidied] == 1)
+        _ = await work.value
+    }
+
+    @Test func quittingWaitsForABrowserImportThatWasStoppedAndClosed() async throws {
+        let browsers = FakeBrowserImporter()
+        fixture.useSupport(importer: hyperDM, browsers: browsers, otherApps: apps)
+        fixture.model.showBrowserImport()
+        let session = try #require(fixture.model.browserImport)
+        browsers[\.hangs] = true
+        browsers[\.holds] = true
+        let work = Task { await session.load() }
+        await fixture.eventually { session.phase == .scanning }
+        session.cancel()
+        fixture.model.browserImport = nil
+        var hasQuit = false
+        let quit = Task {
+            await fixture.model.shutDown()
+            hasQuit = true
+        }
+        await fixture.eventually { browsers[\.stopped] == 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!hasQuit)
+        browsers[\.holds] = false
+        await quit.value
+        #expect(hasQuit)
+        _ = await work.value
+    }
+
     @Test func onlyWhatWasChosenIsImported() async throws {
         let session = try open()
         await session.load()

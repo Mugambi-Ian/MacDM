@@ -122,9 +122,16 @@ final class AppModel {
     var isChoosingTorrent = false
     /// Opens or fronts the torrent inspector window.
     @ObservationIgnored var openInspector: (() -> Void)?
-    var importSession: ManagerImportSession?
+    var importSession: ManagerImportSession? {
+        didSet { if let oldValue, oldValue !== importSession { tidyUp { await oldValue.stop() } } }
+    }
     /// The "Import from Browser…" sheet.
-    var browserImport: BrowserImportSession?
+    var browserImport: BrowserImportSession? {
+        didSet { if let oldValue, oldValue !== browserImport { tidyUp { await oldValue.stop() } } }
+    }
+    /// Imports whose sheet has gone while they were still taking back what they had made. Quitting waits
+    /// for them.
+    @ObservationIgnored private var tidying: Task<Void, Never>?
     var welcome: WelcomeModel?
 
     /// Menu bar, Dock, clipboard, notifications, login item. nil in tests that don't need them.
@@ -277,6 +284,14 @@ final class AppModel {
         rebuild()
     }
 
+    private func tidyUp(_ work: @escaping @MainActor () async -> Void) {
+        let before = tidying
+        tidying = Task {
+            await before?.value
+            await work()
+        }
+    }
+
     /// Checkpoints and stops the downloads, writes everything to disk, and posts the notifications
     /// that were being held back to be combined.
     func shutDown() async {
@@ -286,6 +301,7 @@ final class AppModel {
         await live?.stop()
         await importSession?.stop()
         await browserImport?.stop()
+        await tidying?.value
         await welcome?.managers.stop()
         await welcome?.browsers.stop()
         await settingsSave?.value

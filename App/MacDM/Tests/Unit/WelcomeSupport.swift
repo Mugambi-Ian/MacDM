@@ -16,6 +16,8 @@ final class FakeBrowserImporter: BrowserImporting {
         var scans = 0
         /// Cancelled while it waited.
         var stopped = 0
+        /// After it was stopped, it is busy taking back what it made for as long as this is set.
+        var holds = false
         var imported: [BrowserImportSelection] = []
     }
     struct Failure: Error {}
@@ -31,6 +33,7 @@ final class FakeBrowserImporter: BrowserImporting {
         if self[\.hangs] {
             do { try await Task.sleep(for: .seconds(3_600)) } catch {
                 self[\.stopped] += 1
+                while self[\.holds] { await Task.yield() }
                 throw error
             }
         }
@@ -89,6 +92,9 @@ final class FakeOtherApps: OtherAppImporting {
         /// Stopping comes too late: it waits until it is cancelled and imports all the same.
         var isLate = false
         var stopped = 0
+        /// After it was stopped, it is busy taking back what it made for as long as this is set.
+        var holds = false
+        var tidied = 0
         var imported: [Set<OtherApp>] = []
     }
     struct Failure: Error {}
@@ -104,6 +110,8 @@ final class FakeOtherApps: OtherAppImporting {
         if self[\.hangs] {
             do { try await Task.sleep(for: .seconds(3_600)) } catch {
                 self[\.stopped] += 1
+                while self[\.holds] { await Task.yield() }
+                self[\.tidied] += 1
                 throw error
             }
         }
