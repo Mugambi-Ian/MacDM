@@ -9,6 +9,9 @@ struct AriaReader: AppReading {
     private static let fileLimit = 100_000
     /// aria2's own record of a download that is not complete. It is never opened.
     static let controlSuffix = ".aria2"
+    /// aria2 can make a file in its whole size before that record is there, and writes the record at most
+    /// this long afterwards (`auto-save-interval`, which goes up to 600 seconds).
+    static let recordInterval: TimeInterval = 600
 
     let app: OtherApp
     let home: URL

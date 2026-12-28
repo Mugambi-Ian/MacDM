@@ -19,6 +19,8 @@ private struct Harness {
         let inserter = RecordingInserter(existing)
         self.inserter = inserter
         var hooks = ImportHooks()
+        // What the tests have just written is at rest (see `AriaReader.recordInterval`).
+        hooks.now = { Date.now.addingTimeInterval(3_600) }
         change(&hooks)
         let downloads = path(fixture.paths.defaultDownloadDirectory)
         importer = OtherAppImporter(environment: OtherAppEnvironment(
@@ -322,6 +324,34 @@ private let piece = 256 * 1024
         #expect(try !String(decoding: JSONEncoder().encode(jobs), as: UTF8.self).contains("secret"))
         try fixture.expectUnchanged(before)
         #expect(try await h.importAll().leftOut[.alreadyInMacDM] == 4)
+    }
+
+    /// aria2 can make a file in its whole size before it writes its own record of it, and writes that
+    /// record at most every ten minutes. So long a file with no record is not known to be finished.
+    @Test func aFileThatAria2MayStillBeMakingIsNotFinished() async throws {
+        let media = path(fixture.media)
+        try Data(count: 500).write(to: fixture.media.appending(path: "fresh.zip"))
+        try aria("https://a.example/fresh.zip\n dir=\(media)\n")
+        let now = Date.now
+        #expect(try await Harness(fixture) { $0.now = { now } }.only().counts == [.unfinished: 1])
+        #expect(try await Harness(fixture) { $0.now = { now.addingTimeInterval(599) } }.only().counts == [.unfinished: 1])
+        // A clock that was set back says nothing either.
+        #expect(try await Harness(fixture) { $0.now = { now.addingTimeInterval(-3_600) } }.only().counts == [.unfinished: 1])
+        let h = Harness(fixture) { $0.now = { now.addingTimeInterval(700) } }
+        #expect(try await h.only().counts == [.finished: 1])
+        let early = Harness(fixture) { $0.now = { now } }
+        #expect(try await early.importAll().imported == [.unfinished: 1])
+        let job = try await early.job()
+        #expect(job.status == .paused && job.finalPath == nil && job.receivedBytes == 0)
+    }
+
+    @Test func torrentsOfAria2ThatMayStillBeMadeAreChecked() async throws {
+        try folder.write(to: fixture.media)
+        let file = try fixture.write(folder.metainfo, "torrents/a.torrent")
+        try aria("\(path(file))\n dir=\(path(fixture.media))\n")
+        let now = Date.now
+        #expect(try await Harness(fixture) { $0.now = { now } }.only().counts == [.unfinishedTorrent: 1])
+        #expect(try await Harness(fixture) { $0.now = { now.addingTimeInterval(700) } }.only().counts == [.finishedTorrent: 1])
     }
 
     @Test func torrentsOfMotrix() async throws {

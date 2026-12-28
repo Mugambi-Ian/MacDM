@@ -78,13 +78,18 @@ struct OtherAppResolver {
         guard isSafe, !link.isPaused, link.directory != nil, directory == folder, let last = parts.last else { return Found(kind: .unfinished, job: job) }
         let path = directory + "/" + last
         var info = stat()
-        guard lstat(path + AriaReader.controlSuffix, &info) != 0, let file = Self.file(path), file.size > 0 else { return Found(kind: .unfinished, job: job) }
+        guard lstat(path + AriaReader.controlSuffix, &info) != 0, let file = Self.file(path), file.size > 0, hasRested(file.modified)
+        else { return Found(kind: .unfinished, job: job) }
         job.status = .completed
         job.finalPath = path
         (job.totalBytes, job.receivedBytes) = (file.size, file.size)
         job.completedAt = file.modified.roundedToMilliseconds
         return Found(kind: .finished, job: job)
     }
+
+    /// Whether aria2 would have written its own record of a file by now, if it were still at work on
+    /// it. A clock that was set back says nothing.
+    private func hasRested(_ modified: Date) -> Bool { now.timeIntervalSince(modified) >= AriaReader.recordInterval }
 
     private static func file(_ path: String) -> (size: Int64, modified: Date)? {
         var info = stat()
@@ -153,7 +158,8 @@ struct OtherAppResolver {
             return isClaimed(torrent, index, entry.progress, hasControlFile: entry.controlSuffix != nil)
         }
         if isComplete, let whole = whole(torrent, wanted, present, renamed), !forbidden.contains((whole.path as NSString).deletingLastPathComponent), torrent.isSingleFile || !forbidden.overlaps(whole.path),
-           entry.controlSuffix.map({ Self.exists(whole.path + $0) }) != true {
+           entry.controlSuffix.map({ Self.exists(whole.path + $0) }) != true,
+           entry.controlSuffix == nil || wanted.allSatisfy({ index in present[index].flatMap { Self.file($0.full) }.map { hasRested($0.modified) } == true }) {
             for (index, name) in whole.names.enumerated() where !torrent.isSingleFile { job.torrent?.files[index].path = name }
             let name = (whole.path as NSString).lastPathComponent
             job.name = name
