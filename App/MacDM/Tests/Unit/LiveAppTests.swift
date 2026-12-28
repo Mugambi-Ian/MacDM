@@ -367,6 +367,7 @@ struct LiveAppTests {
         #expect(app.job(other.id)?.finalPath == place + "/Unsure")
         await app.model.queue.setSeeding([whole.id], active: true)
         await app.wait { app.job(whole.id)?.isSeeding == true }
+        #expect(app.job(whole.id)?.origin == .otherApp(name: "Transmission"))
         await app.quit()
         let after = [done, unsure].map { torrent in torrent.files.map { file in
             TorrentFixture.sha256(of: URL(filePath: place + "/" + torrent.name + (torrent.isSingleFile ? "" : "/" + file.path[0]))) } }
@@ -404,6 +405,8 @@ struct LiveAppTests {
         await app.model.queue.resume([id])
         await app.waitFor(.completed, id)
         #expect(app.job(id)?.finalPath == place + "/" + MacDMModels.Category.video.folderName + "/new.mkv")
+        // Its own from here on: damage is repaired without asking.
+        #expect(app.job(id)?.origin == .otherApp(name: "Transmission", ownsFiles: true))
         await app.quit()
         #expect(try Data(contentsOf: URL(filePath: place + "/new.mkv.part")) == data)
         #expect(app.blocked.isEmpty)

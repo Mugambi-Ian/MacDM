@@ -599,8 +599,9 @@ extension QueueController {
         summaryChanged()
         reschedule()
         guard let job = jobs[id], job.torrent?.seeding == .stopped(.damaged) else { return }
-        // A repair renames the files, which another app may still use. The owner can ask for it.
-        if case .otherApp(let name) = job.origin {
+        // A repair renames the files, which another app may still use. The owner can ask for it. Not so
+        // when MacDM put the files together itself.
+        if case .otherApp(let name, false) = job.origin {
             addWarning("Some of the files are not right. They came from \(name), so MacDM has not changed them. To repair them, choose Download Again.", to: id)
         } else {
             repair(id)

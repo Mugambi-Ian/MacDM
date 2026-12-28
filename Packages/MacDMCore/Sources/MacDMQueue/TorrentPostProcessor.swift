@@ -33,7 +33,11 @@ public struct TorrentPostProcessor: PostProcessing {
         }
         var job = job
         job.name = file.lastPathComponent
-        if wasInPlace, case .otherApp = job.origin { return finishInPlace(job, at: file) }
+        if case .otherApp(let name, _) = job.origin {
+            if wasInPlace { return finishInPlace(job, at: file) }
+            // MacDM has put these together itself, so from here on they are its own to repair.
+            job.origin = .otherApp(name: name, ownsFiles: true)
+        }
         guard info.st_mode & S_IFMT == S_IFREG else { return finishFolder(job, at: file) }
 
         var attempt = 0

@@ -140,7 +140,8 @@ private var fullSettings: Settings {
     try roundTrip(fullSettings)
 
     let origins: [JobOrigin] = [.manual, .clipboard, .dragDrop, .urlScheme, .service, .shortcut, .browser(name: "Chrome"),
-                                .hyperDM(adopted: true), .browserHistory(name: "Google Chrome", adopted: true), .otherApp(name: "Transmission"), .feed(id: UUID(), itemGUID: "x")]
+                                .hyperDM(adopted: true), .browserHistory(name: "Google Chrome", adopted: true), .otherApp(name: "Transmission"),
+                                .otherApp(name: "Deluge", ownsFiles: true), .feed(id: UUID(), itemGUID: "x")]
     try roundTrip(origins)
     let states: [SourceState] = [.unknown, .ok, .quarantined, .dead(reason: "gone")]
     try roundTrip(states)

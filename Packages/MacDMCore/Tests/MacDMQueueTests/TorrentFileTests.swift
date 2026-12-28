@@ -121,6 +121,21 @@ private func completed(_ number: Int = 1) -> Job {
     await h.expectStatus(job.id, .running)
 }
 
+@Test func damagedFilesThatMacDMMadeOfAnotherAppsTorrentAreRepaired() async throws {
+    var job = completed()
+    job.origin = .otherApp(name: "Transmission", ownsFiles: true)
+    let h = try await Rig(jobs: [job])
+    await h.expectTorrents([job.id])
+    h.torrents.state.withLock { $0.fileWork = { _, job, _ in moved(job, Rig.folder + "/t.macdmpart") } }
+    var state = try #require(job.torrent)
+    state.seeding = .stopped(.damaged)
+    h.torrents.send(.metadata(state), to: job.id)
+    h.torrents.end(job.id)
+    await h.expectStatus(job.id, .running)
+    let now = try #require(await h.job(job.id))
+    #expect(now.finalPath == nil && now.warnings.isEmpty && now.origin == job.origin)
+}
+
 @Test func T63_locatedFilesAreUsedAgain() async throws {
     var job = completed()
     job.torrent?.seeding = .stopped(.filesMissing)

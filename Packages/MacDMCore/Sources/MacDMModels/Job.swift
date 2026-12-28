@@ -386,7 +386,8 @@ public enum JobOrigin: Codable, Sendable, Equatable {
     case browserHistory(name: String, adopted: Bool)
     /// From the list of another download manager or torrent app. Files that were complete there are
     /// still that app's too, so nothing happens to them without a command from the owner.
-    case otherApp(name: String)
+    /// `ownsFiles`: MacDM has since put the files together itself, so they are its own.
+    case otherApp(name: String, ownsFiles: Bool = false)
     case feed(id: UUID, itemGUID: String)
 
     /// Handed over by another program rather than typed by the owner. Such a job never overwrites
@@ -412,7 +413,7 @@ public enum JobOrigin: Codable, Sendable, Equatable {
         if case .feed = self { true } else { false }
     }
 
-    private enum CodingKeys: String, CodingKey { case type, name, adopted, id, itemGUID }
+    private enum CodingKeys: String, CodingKey { case type, name, adopted, id, itemGUID, ownsFiles }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -428,7 +429,7 @@ public enum JobOrigin: Codable, Sendable, Equatable {
         case "hyperDM": self = .hyperDM(adopted: try c.value(.adopted, or: false))
         case "browserHistory":
             self = .browserHistory(name: try c.value(.name, or: ""), adopted: try c.value(.adopted, or: false))
-        case "otherApp": self = .otherApp(name: try c.value(.name, or: ""))
+        case "otherApp": self = .otherApp(name: try c.value(.name, or: ""), ownsFiles: try c.value(.ownsFiles, or: false))
         case "feed": self = .feed(id: try c.decode(UUID.self, forKey: .id), itemGUID: try c.value(.itemGUID, or: ""))
         default: throw c.unknownType(.type, type)
         }
@@ -453,9 +454,10 @@ public enum JobOrigin: Codable, Sendable, Equatable {
             try c.encode("browserHistory", forKey: .type)
             try c.encode(name, forKey: .name)
             try c.encode(adopted, forKey: .adopted)
-        case .otherApp(let name):
+        case .otherApp(let name, let ownsFiles):
             try c.encode("otherApp", forKey: .type)
             try c.encode(name, forKey: .name)
+            if ownsFiles { try c.encode(true, forKey: .ownsFiles) }
         case .feed(let id, let itemGUID):
             try c.encode("feed", forKey: .type)
             try c.encode(id, forKey: .id)
