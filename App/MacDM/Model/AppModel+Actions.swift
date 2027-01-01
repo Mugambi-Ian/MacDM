@@ -11,10 +11,12 @@ struct Removal: Identifiable, Equatable {
 
 /// A small sheet asking for one value.
 struct Prompt: Identifiable, Equatable {
-    enum Kind: Equatable { case updateLink, addMirror, speedLimit, torrentFiles, verify, uploadLimit, renameTorrent }
+    enum Kind: Equatable { case updateLink, addMirror, speedLimit, torrentFiles, verify, uploadLimit, rename, newFolder, renameFolder }
     let id = UUID()
     var kind: Kind
     var ids: [Job.ID]
+    /// For `newFolder` the folder it is made in; for `renameFolder` the folder itself.
+    var folder: String?
 }
 
 /// What the Add sheet opens with.
@@ -148,9 +150,9 @@ extension AppModel {
             let isOn = !seeds.allSatisfy { $0.options?.superSeeding == true }
             changeOptions(seeds.map(\.id)) { $0.superSeeding = isOn }
         case .setLocation:
-            let torrents = items.filter { $0.options != nil && $0.filesProblem != .missing }.map(\.id)
-            Task { await chooseLocation(torrents) }
-        case .rename: prompt = Prompt(kind: .renameTorrent, ids: targets)
+            let movable = items.filter { $0.status != .processing && $0.filesProblem != .missing }.map(\.id)
+            Task { await chooseLocation(movable) }
+        case .rename: prompt = Prompt(kind: .rename, ids: targets)
         case .locate: Task { await locate(targets[0]) }
         case .stopFileWork: stopFileWork(targets)
         case .torrentOptions, .connections, .priority, .category: break  // submenus

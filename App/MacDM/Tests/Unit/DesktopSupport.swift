@@ -165,6 +165,25 @@ actor SpyQueue: QueueFacade {
     }
     func refuseLinks(with error: EngineError?) { linkError = error }
 
+    // Names and folders: what was asked for, in order. The test says which of them is refused.
+    private(set) var fileCommands: [String] = []
+    private var fileError: TorrentFilesError?
+    func refuseFiles(with error: TorrentFilesError?) { fileError = error }
+    private func note(_ command: String) throws {
+        fileCommands.append(command)
+        if let fileError { throw fileError }
+    }
+    func rename(_ id: Job.ID, to text: String) async throws { try note("rename \(text)") }
+    func relocate(_ id: Job.ID, to folder: String) async throws { try note("move \(jobs.first { $0.id == id }?.name ?? "?") \(folder)") }
+    func createFolder(in parent: String, named text: String) async throws -> String {
+        try note("new \(parent) \(text)")
+        return parent + "/" + text
+    }
+    func renameFolder(_ path: String, to text: String) async throws -> String {
+        try note("rename folder \(path) \(text)")
+        return (path as NSString).deletingLastPathComponent + "/" + text
+    }
+
     func events() async -> AsyncStream<QueueEvent> { AsyncStream { $0.finish() } }
     func start() async throws {}
     func shutDown() async {}

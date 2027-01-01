@@ -27,6 +27,9 @@ struct MacDMCommands: Commands {
             Button("Open Torrent File…") { inWindow { model.isChoosingTorrent = true } }
                 .keyboardShortcut("o")
             Button("Create Torrent…") { inWindow { model.showCreateTorrent() } }
+            Button("New Folder…") { inWindow { if let folder = model.folderForNewFolder { model.askForNewFolder(in: folder) } } }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(model.folderForNewFolder == nil)
             AddFeedButton(model: model.feeds) { openWindow(id: "main") }
             Button("Import from Download Manager…") { inWindow { model.showImportSheet() } }
             Button("Import from Browser…") { inWindow { model.showBrowserImport() } }

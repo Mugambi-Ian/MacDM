@@ -44,6 +44,10 @@ struct ViewPictures {
         tree.model.setExpanded(false, try #require(tree.model.folders.values.first { $0.title == "Documents" }))
         tree.model.tableSelection = [try #require(tree.model.folders.values.first { $0.title == "Archives" }).id]
         try await Camera.take("main-tree", width: 1_000, height: .fixed(620), sidebar: AnyView(Sidebar(model: tree.model))) { window(tree.model) }
+        // A folder that the owner made in the tree, still empty.
+        tree.model.noteFolder("\(PictureSamples.folder)/Archives/Games")
+        tree.model.tableSelection = [FolderTree.id(ofFolder: "\(PictureSamples.folder)/Archives/Games")]
+        try await Camera.take("main-tree-new-folder", width: 1_000, height: .fixed(620), sidebar: AnyView(Sidebar(model: tree.model))) { window(tree.model) }
         // Those whose file is gone, in the list of their own.
         let gone = PictureStage.full()
         (gone.model.system as? FakeSystem)?.gone = ["Annual Report.pdf", "Typefaces.zip"].reduce(into: []) {
@@ -209,10 +213,15 @@ struct ViewPictures {
         let kinds: [(String, Prompt.Kind, Job.ID)] = [
             ("updateLink", .updateLink, image), ("addMirror", .addMirror, image), ("speedLimit", .speedLimit, image),
             ("torrentFiles", .torrentFiles, film), ("verify", .verify, stage.job("Annual Report.pdf").id), ("uploadLimit", .uploadLimit, film),
-            ("renameTorrent", .renameTorrent, film),
+            ("renameTorrent", .rename, film), ("rename", .rename, image),
         ]
         for (name, kind, id) in kinds {
             try await Camera.take("prompt-\(name)", width: 460) { PromptSheet(model: stage.model, prompt: Prompt(kind: kind, ids: [id])).fixedSize() }
+        }
+        for (name, kind) in [("newFolder", Prompt.Kind.newFolder), ("renameFolder", .renameFolder)] {
+            try await Camera.take("prompt-\(name)", width: 460) {
+                PromptSheet(model: stage.model, prompt: Prompt(kind: kind, ids: [], folder: "\(PictureSamples.folder)/Archives")).fixedSize()
+            }
         }
     }
 

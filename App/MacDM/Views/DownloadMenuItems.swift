@@ -30,6 +30,9 @@ struct DownloadMenuItems: View {
         button("Copy Link", .copyLink, KeyboardShortcut("c", modifiers: [.command, .shift]))
         button("Copy File Path", .copyPath)
         Divider()
+        button("Rename…", .rename)
+        button("Move To…", .setLocation)
+        Divider()
         button("Update Link…", .updateLink)
         button("Add Mirror…", .addMirror)
         speedLimitMenu
@@ -130,8 +133,6 @@ struct DownloadMenuItems: View {
             toggle("First and Last Pieces First", \.firstAndLastFirst)
             Divider()
             button("Choose Files…", .chooseFiles)
-            button("Set Location…", .setLocation)
-            button("Rename…", .rename)
             button("Locate…", .locate)
             button("Check Files", .recheck)
             button("Stop Checking or Moving", .stopFileWork)

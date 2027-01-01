@@ -34,6 +34,8 @@ final class FakeTorrents: TorrentDownloading {
         var created: CreatedTorrent?
         /// What `settleMoves` finds.
         var places: [Job.ID: String] = [:]
+        /// Folders that the queue said were renamed, with the torrent in them.
+        var renamedFolders: [(id: Job.ID, old: String, new: String)] = []
         /// What a call that works on files does. nil: it is not possible.
         var fileWork: (@Sendable (String, Job, @Sendable (Double) -> Void) async throws -> TorrentState)?
     }
@@ -103,6 +105,7 @@ final class FakeTorrents: TorrentDownloading {
         guard let created = state.withLock({ $0.created }) else { throw TorrentCreationError.empty }
         return created
     }
+    func folderRenamed(_ job: Job, from old: String, to new: String) async { state.withLock { $0.renamedFolders.append((job.id, old, new)) } }
     func filesOnDisk(_ job: Job) async -> [URL] { [URL(filePath: job.finalPath ?? "/nowhere/part", directoryHint: .notDirectory)] }
 
     // MARK: Script

@@ -124,6 +124,7 @@ In order, with separators between groups; items are disabled, not hidden, when t
 1. Open — Show in Finder — Quick Look
 2. Resume — Pause — Start Now — Retry
 3. Get Info (opens the details popover) — Copy Link — Copy File Path
+3a. Rename… — Move To… (section 3.2.1; for a download of any kind, torrents included)
 4. Update Link… — Add Mirror… — Set Speed Limit ▸ (None, 500 KB/s, 1 MB/s, 5 MB/s, Custom…) — Connections ▸ (Adaptive, 1, 4, 8, 16, 32)
 5. Priority ▸ (High, Normal, Low) — Move to Top — Move to Bottom
 6. Category ▸ (the seven, plus Automatic)
@@ -141,7 +142,18 @@ The table shows the downloads under the folders they are saved in (Tree, the def
 - A folder's row says its name, the size and the number of the downloads under it, and while any runs their speed together and the time left for all of them (section 11). The whole path is its help tag.
 - A selected folder stands for the downloads under it: the toolbar, the Download menu and the context menu act on them. Double-click and Return open or close it.
 - The filters of the sidebar and the search work as in the list; folders without a match are not shown.
-- Rows are not reordered by dragging in the tree.
+- Rows are not reordered by dragging in the tree. Dropped on a folder they are moved into it (section 3.2.1).
+
+#### 3.2.1 Folders and names (owner, 2026-12-29)
+
+The folders of the tree are the folders on disk, so making, renaming and filling them is done on disk. Nothing here ever replaces a file or folder that is there already, and nothing is done to a download while its file is being put in its place, checked or extracted: the owner is told to try again afterwards.
+
+- **New Folder…** (context menu of a folder row; File > New Folder…, Shift-Command-N, which uses the selected folder, the folder the selected downloads share, or the only folder at the top): asks for a name and makes an empty folder in that folder. It is a row from then on, "No downloads" while it is empty, and is never joined with another row. MacDM remembers the folders made here; one that is gone from the disk stops being a row at the next look at the disk (section 3.3). Empty folders are shown in All, and in another list while that has rows; not during a search.
+- **Rename Folder…** (context menu of a folder row): the folder on disk gets the new name in one step, with all that is in it, also what MacDM did not download. Every download in it or below it follows: the finished file, the destination, the partial file, a torrent's data and its record, and the folder an archive was extracted into. A download that is running there, or a torrent that is seeding, is stopped first, and goes on by itself once the folder has its name; what it had is kept. Not renamed: a folder of macOS (the home folder and what is above it, Desktop, Documents, Downloads, Movies, Music, Pictures, Public, Applications, the Library), a whole disk, and the folder that new downloads are saved in or the watch folder, with what is above them. A joined row ("a/b/c") renames its last folder. A folder that is not on disk yet, because nothing has begun there, is renamed in the list only.
+- **Rename…** (one download): a finished file is renamed on disk, and the row with it; a download that is not finished keeps the name of its partial file and gets the new name when it is complete; a torrent is renamed as in spec/13 section 20.12. A name that differs only in the case of its letters is allowed.
+- **Move To…** (any number of downloads; asks for the folder), and **dropping rows on a folder row**: a finished file is moved, to another disk by copying it under a hidden name that becomes the real one only when the copy is whole; a torrent moves with all it has (spec/13 section 20.12); a download that is not finished is only bound for the new folder, and what it has stays where it is until it is complete (spec/09), so a running one goes on after a moment's stop. Downloads that are in the folder already are left out. After the first that cannot be moved, the rest stays where it is and the owner is told why.
+- Folders themselves are not moved into other folders here.
+- Names: one name without `/` or `:`, not empty, not beginning or ending with a dot or a space.
 
 ### 3.3 Deleted (owner, 2026-12-27)
 
@@ -297,6 +309,7 @@ Standard App, Edit, View, Window, Help menus are kept. Added:
 |---|---|
 | New Download… | Command-N |
 | Add from Clipboard | Shift-Command-V |
+| New Folder… (tree only, section 3.2.1) | Shift-Command-N |
 | Import from Download Manager… (spec/15) | |
 | Import from Browser… (spec/14) | |
 | Close Window | Command-W |
@@ -326,6 +339,7 @@ Standard App, Edit, View, Window, Help menus are kept. Added:
 | Get Info | Command-I |
 | Show in Finder | Shift-Command-R |
 | Copy Link | Shift-Command-C |
+| Rename… / Move To… (section 3.2.1) | |
 | Update Link… | |
 | Move to Top / Bottom | Option-Command-Up / Down |
 | Limit Speed | Command-L |

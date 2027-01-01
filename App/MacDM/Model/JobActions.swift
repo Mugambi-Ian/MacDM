@@ -95,8 +95,9 @@ enum JobAction: CaseIterable, Sendable {
         case .forceStart, .torrentOptions, .uploadLimit: return items.contains { $0.options != nil }
         // Only a torrent that has everything can hide some of it.
         case .superSeeding: return items.contains { $0.status == .completed && $0.seeding == .on }
-        case .setLocation: return items.contains { $0.options != nil && $0.status != .processing && $0.filesProblem != .missing }
-        case .rename: return single?.options != nil && single?.status != .processing && single?.filesProblem != .missing
+        // Of any kind. A file that is being put in its place is left alone.
+        case .setLocation: return items.contains { $0.status != .processing && $0.filesProblem != .missing }
+        case .rename: return single.map { $0.status != .processing && $0.filesProblem != .missing } ?? false
         case .locate: return single?.filesProblem != nil
         case .stopFileWork: return items.contains { $0.hasTorrentFiles }
         case .downloadAgain: return any([.completed, .failed])

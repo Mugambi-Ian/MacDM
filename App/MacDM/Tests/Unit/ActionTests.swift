@@ -13,6 +13,8 @@ struct ActionTests {
         let enabled = Set(JobAction.allCases.filter { $0.isEnabled(for: items) })
         var expected: Set<JobAction> = [.showInFinder, .copyLink, .getInfo, .priority, .moveTop, .moveBottom,
                                         .category, .remove]
+        // A file that is being put in its place keeps its name and its folder.
+        if status != .processing { expected.formUnion([.rename, .setLocation]) }
         let unfinished: Set<JobAction> = [.updateLink, .addMirror, .speedLimit, .connections]
         switch status {
         case .queued: expected.formUnion(unfinished.union([.pause, .startNow]))

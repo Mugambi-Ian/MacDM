@@ -37,6 +37,24 @@ struct FolderTreeTests {
         #expect(tree[0].folders[0].folders.map(\.title) == ["d"])
     }
 
+    /// A folder that the owner made is a row of its own, empty or not, and is not joined away.
+    @Test func aFolderTheOwnerMadeIsARowAlsoWhileItIsEmpty() {
+        let items = [(id: ids[0], directory: "/Users/someone/Downloads/roms")]
+        var tree = FolderTree.build(items, made: ["/Users/someone/Downloads/roms/PS5"], home: "/Users/someone")
+        #expect(tree.map(\.title) == ["~/Downloads/roms"])
+        #expect(tree[0].folders == [FolderNode(path: "/Users/someone/Downloads/roms/PS5", title: "PS5")])
+        #expect(tree[0].count == 1)
+
+        // What is in a folder below it does not hide it.
+        tree = FolderTree.build([(id: ids[0], directory: "/d/made/a/b")], made: ["/d/made"], home: "/Users/someone")
+        #expect(tree.map(\.title) == ["/d/made"])
+        #expect(tree[0].folders.map(\.title) == ["a/b"])
+
+        // Alone, with no download anywhere.
+        tree = FolderTree.build([], made: ["/Users/someone/Downloads/new"], home: "/Users/someone")
+        #expect(tree == [FolderNode(path: "/Users/someone/Downloads/new", title: "~/Downloads/new")])
+    }
+
     @Test func otherDisksKeepTheirWholePath() {
         let tree = build(["/Volumes/Disk/Films", "/Users/someone/Downloads"])
         #expect(tree.map(\.title) == ["~/Downloads", "/Volumes/Disk/Films"])

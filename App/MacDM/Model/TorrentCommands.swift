@@ -77,12 +77,12 @@ extension AppModel {
         }
     }
 
-    /// "Set Location…"
+    /// "Move To…", and "Set Location…" of a torrent.
     func chooseLocation(_ ids: [Job.ID]) async {
         guard let first = jobs(ids).first,
               let folder = await system.choose(FileChoice(
                 kind: .folder, prompt: String(localized: "Move Here"), directory: first.folder)) else { return }
-        for id in ids where !(await changeFiles(orSay: String(localized: "The files could not be moved")) { try await $0.moveTorrent(id, to: folder.plainPath) }) { return }
+        await move(ids, into: folder.plainPath)
     }
 
     /// "Locate…"

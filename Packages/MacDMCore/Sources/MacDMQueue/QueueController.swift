@@ -69,8 +69,11 @@ public actor QueueController: DraftAccepting, JobInserting {
     var slowTimer: (date: Date, task: Task<Void, Never>)?
     /// Seeding that ended by itself: not tried again until something changes.
     var seedHolds: Set<Job.ID> = []
-    /// Torrents whose files are being moved, renamed or deleted. They do not start meanwhile.
+    /// Downloads whose files are being moved, renamed or deleted, or whose folder is being renamed. They
+    /// do not start meanwhile.
     var fileWork: [Job.ID: FileWork] = [:]
+    /// Completed files that are on their way to another folder.
+    var relocating: Set<Job.ID> = []
     /// Magnet links that the Add sheet is asking about, by info-hash.
     var previews: [String: Preview] = [:]
     var watchFolder: (choice: WatchFolderChoice, folder: WatchFolder)?

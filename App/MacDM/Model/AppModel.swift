@@ -70,6 +70,14 @@ final class AppModel {
         didSet { defaults?.set(Array(collapsedFolders.sorted().prefix(Self.maximumCollapsed)), forKey: "collapsedFolders") }
     }
     private static let maximumCollapsed = 1_000
+    /// Folders that the owner made in the tree, by path. They are shown also while they are empty.
+    private(set) var madeFolders: Set<String> = [] {
+        didSet {
+            guard madeFolders != oldValue else { return }
+            defaults?.set(Array(madeFolders.sorted().prefix(Self.maximumCollapsed)), forKey: "madeFolders")
+            refreshTree()
+        }
+    }
     /// Column order, widths, and visibility. One copy, shared by the table and the View menu.
     var columns = TableColumnCustomization<ListEntry>() {
         didSet {
@@ -232,6 +240,7 @@ final class AppModel {
             columns = stored
         }
         collapsedFolders = Set(defaults?.stringArray(forKey: "collapsedFolders") ?? [])
+        madeFolders = Set(defaults?.stringArray(forKey: "madeFolders") ?? [])
         // The tree is what a new installation shows (owner, 2026-12-27). A model with nowhere to keep
         // the choice, as in the tests and the previews, has the plain list.
         listStyle = defaults.map { $0.string(forKey: "listStyle").flatMap(ListStyle.init(rawValue:)) ?? .tree } ?? .list
@@ -286,7 +295,8 @@ final class AppModel {
             guard let path = box.row.job.finalPath else { continue }
             places[box.id] = [path] + (box.row.job.extraction?.folder.map { [$0] } ?? [])
         }
-        let missing = await system.missing(Array(Set(places.values.joined())))
+        let missing = await system.missing(Array(Set(places.values.joined()).union(madeFolders)))
+        forgetFolders(missing)
         // What changed while the disk was read is left for the next time.
         let gone = Set(places.filter { id, paths in
             paths.allSatisfy(missing.contains) && boxes[id]?.row.job.status == .completed && boxes[id]?.row.job.finalPath == paths[0]
@@ -531,10 +541,13 @@ final class AppModel {
             return
         }
         let items = visible.map { (id: $0.id, directory: FolderTree.directory(of: $0.row.job)) }
-        let key = items.map { "\($0.id) \($0.directory)" }
-        guard key != treeKey || (tree.isEmpty && !items.isEmpty) else { return }
+        // A search is for downloads; a feed or a search for torrents shows none.
+        let isSearching = !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+        let made = (sidebar == .all || !items.isEmpty) && sidebar.showsDownloads && !isSearching ? madeFolders.sorted() : []
+        let key = items.map { "\($0.id) \($0.directory)" } + made
+        guard key != treeKey || (tree.isEmpty && !key.isEmpty) else { return }
         treeKey = key
-        tree = FolderTree.build(items).map { FolderBox($0, boxes: boxes) }
+        tree = FolderTree.build(items, made: made).map { FolderBox($0, boxes: boxes) }
         folders = Dictionary(tree.flatMap(\.withFolders).map { ($0.id, $0) }) { first, _ in first }
         settleSelection()
     }
@@ -564,6 +577,26 @@ final class AppModel {
     }
 
     func expandAll() { collapsedFolders = [] }
+
+    /// The owner made this folder: it is a row of the tree from now on, and open.
+    func noteFolder(_ path: String) {
+        openFolder(path)
+        madeFolders.insert(path)
+    }
+
+    func openFolder(_ path: String) { collapsedFolders.remove(path) }
+
+    /// A folder has another name: what the tree remembers about it, and about those in it, follows.
+    func folderRenamed(from old: String, to new: String) {
+        func moved(_ paths: Set<String>) -> Set<String> { Set(paths.map { FolderPath.moved($0, from: old, to: new) ?? $0 }) }
+        collapsedFolders = moved(collapsedFolders)
+        madeFolders = moved(madeFolders)
+    }
+
+    /// Folders that were made here and are gone from the disk are no rows any more.
+    func forgetFolders(_ missing: Set<String>) {
+        madeFolders.subtract(missing)
+    }
 
     func collapseAll() { collapsedFolders.formUnion(folders.values.map(\.path)) }
 

@@ -70,6 +70,12 @@ struct JobTable: View {
             .contextMenu(forSelectionType: Job.ID.self) { ids in
                 // A folder of the tree stands for the downloads in it.
                 let jobs = model.jobIDs(in: ids)
+                if ids.count == 1, let folder = model.folderRows(in: ids).first {
+                    Button("New Folder…") { model.askForNewFolder(in: folder.path) }
+                    Button("Rename Folder…") { model.askToRenameFolder(folder.path) }
+                    Button("Show Folder in Finder") { model.showFolder(folder.path) }
+                    Divider()
+                }
                 if jobs.isEmpty {
                     Button("New Download…") { model.showAddSheet() }
                     Button("Add from Clipboard") { model.addFromClipboard() }
@@ -114,7 +120,7 @@ struct JobTable: View {
             .disabledCustomizationBehavior(.visibility)
 
             TableColumn(TableColumnID.title(.size), sortUsing: ColumnSort(column: .size)) { entry in
-                EntryCell(entry) { box in TextCell(box: box) { Format.size($0) } } folder: { FolderTextCell(folder: $0) { Format.bytes($0.totalBytes) } }
+                EntryCell(entry) { box in TextCell(box: box) { Format.size($0) } } folder: { FolderTextCell(folder: $0) { $0.all.isEmpty ? "—" : Format.bytes($0.totalBytes) } }
             }
             .width(min: 142, ideal: 142)
             .customizationID(SortColumn.size.rawValue)
@@ -324,7 +330,7 @@ struct JobTable: View {
     // MARK: Empty and details
 
     @ViewBuilder private var emptyState: some View {
-        if model.visible.isEmpty {
+        if model.visible.isEmpty, model.tree.isEmpty {
             if !model.searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                 ContentUnavailableView.search(text: model.searchText)
             } else if model.sidebar == .failed {
@@ -370,6 +376,23 @@ struct FolderRows: TableRowContent {
             ForEach(folder.jobs) { box in
                 TableRow(ListEntry.job(box)).itemProvider { JobTable.itemProvider(for: box.row.job) }
             }
+        }
+        // Rows dropped on a folder are moved into it.
+        .dropDestination(for: DraggedJob.self) { dragged in
+            let (model, path) = (model, folder.path)
+            Task { await model.move(dragged.map(\.id), into: path) }
+        }
+    }
+}
+
+/// A row of the table on its way to a folder of the tree. Carries what `JobTable.itemProvider` gives.
+struct DraggedJob: Transferable {
+    let id: Job.ID
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .macdmJob) { data in
+            guard let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else { throw CocoaError(.fileReadCorruptFile) }
+            return DraggedJob(id: id)
         }
     }
 }

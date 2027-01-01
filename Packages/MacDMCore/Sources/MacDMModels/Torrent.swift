@@ -477,6 +477,9 @@ public protocol TorrentDownloading: Sendable {
     func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState
     /// What belongs to the torrent on disk: its folder, or single files when there is more in it.
     func filesOnDisk(_ job: Job) async -> [URL]
+    /// The folder `old`, with the torrent somewhere in it, is called `new` now, and `job` says so already.
+    /// Only for a torrent that is not active. What is known of its pieces still counts.
+    func folderRenamed(_ job: Job, from old: String, to new: String) async
 
     /// Makes a torrent of files on this Mac (spec/13 section 20.13). Throws a `TorrentCreationError`, or
     /// `CancellationError`.
@@ -506,6 +509,7 @@ extension TorrentDownloading {
     public func locateFiles(_ job: Job, at path: String) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func reopen(_ job: Job, files: [TorrentFile]) async throws -> TorrentState { throw TorrentFilesError.notAvailable }
     public func filesOnDisk(_ job: Job) async -> [URL] { [] }
+    public func folderRenamed(_ job: Job, from old: String, to new: String) async {}
     public func createTorrent(_ recipe: TorrentRecipe, progress: @escaping @Sendable (Double) -> Void) async throws -> CreatedTorrent { throw TorrentFilesError.notAvailable }
     public func countAdded(_ torrents: Int) async {}
     public func summarizeTorrent(_ recipe: TorrentRecipe) async throws -> TorrentRecipeSummary { throw TorrentFilesError.notAvailable }

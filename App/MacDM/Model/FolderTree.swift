@@ -48,21 +48,25 @@ enum FolderTree {
     /// The folders that hold the downloads. A folder that holds none itself and leads to one folder
     /// only is joined with that one, so the tree begins where the downloads are and has no rows
     /// that only lead further down.
-    static func build(_ items: [(id: Job.ID, directory: String)], home: String = NSHomeDirectory()) -> [FolderNode] {
+    ///
+    /// `made`: folders that the owner made here. They are rows of their own also while they are empty.
+    static func build(_ items: [(id: Job.ID, directory: String)], made: [String] = [], home: String = NSHomeDirectory()) -> [FolderNode] {
         let root = Branch()
-        for item in items {
+        func branch(at directory: String) -> Branch {
             var branch = root
-            for name in clean(item.directory).split(separator: "/") {
+            for name in clean(directory).split(separator: "/") {
                 let name = String(name)
                 if branch.children[name] == nil { branch.children[name] = Branch() }
                 branch = branch.children[name] ?? branch
             }
-            branch.jobs.append(item.id)
+            return branch
         }
+        for item in items { branch(at: item.directory).jobs.append(item.id) }
+        for path in made where path.hasPrefix("/") { branch(at: path).isMade = true }
         // What every download has in common is not shown as rows of its own.
         var top = root
         var path = ""
-        while top.jobs.isEmpty, top.children.count == 1, let (name, only) = top.children.first {
+        while top.isPassage, let (name, only) = top.children.first {
             top = only
             path += "/" + name
         }
@@ -72,7 +76,7 @@ enum FolderTree {
             if path == home { return (path as NSString).lastPathComponent }
             return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
         }
-        if !top.jobs.isEmpty { return [node(top, path: path.isEmpty ? "/" : path, title: shown(path))] }
+        if !top.jobs.isEmpty || top.isMade { return [node(top, path: path.isEmpty ? "/" : path, title: shown(path))] }
         return sorted(top.children).map { name, child in
             let joined = join(child, path: path + "/" + name)
             return node(joined.branch, path: joined.path, title: shown(joined.path))
@@ -89,6 +93,9 @@ enum FolderTree {
     private final class Branch {
         var children: [String: Branch] = [:]
         var jobs: [Job.ID] = []
+        var isMade = false
+        /// Holds nothing itself and only leads to one folder.
+        var isPassage: Bool { jobs.isEmpty && !isMade && children.count == 1 }
     }
 
     private static func sorted(_ children: [String: Branch]) -> [(String, Branch)] {
@@ -99,7 +106,7 @@ enum FolderTree {
         var branch = branch
         var path = path
         var names: [String] = []
-        while branch.jobs.isEmpty, branch.children.count == 1, let (name, only) = branch.children.first {
+        while branch.isPassage, let (name, only) = branch.children.first {
             branch = only
             path += "/" + name
             names.append(name)
@@ -144,7 +151,8 @@ final class FolderBox: Identifiable {
     var timeLeft: Duration? { all.lazy.map(\.row).timeLeftTogether }
 
     var countText: String {
-        all.count == 1 ? String(localized: "1 download") : String(localized: "\(all.count.formatted()) downloads")
+        if all.isEmpty { return String(localized: "No downloads") }
+        return all.count == 1 ? String(localized: "1 download") : String(localized: "\(all.count.formatted()) downloads")
     }
 }
 

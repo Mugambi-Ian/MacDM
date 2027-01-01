@@ -17,7 +17,7 @@ struct PromptSheet: View {
     private var isValid: Bool {
         switch prompt.kind {
         case .speedLimit, .uploadLimit: unit.bytesPerSecond(text) != nil
-        case .renameTorrent: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .rename, .newFolder, .renameFolder: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         default: url != nil
         }
     }
@@ -35,10 +35,17 @@ struct PromptSheet: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
-            if prompt.kind == .renameTorrent {
-                TextField("Name", text: $text)
+            if isName {
+                TextField("Name", text: $text, prompt: prompt.kind == .newFolder ? Text("untitled folder") : nil)
                     .labelsHidden()
                     .accessibilityLabel("Name")
+                    .onSubmit { if isValid { apply() } }
+                if let note {
+                    Text(note)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else if prompt.kind == .speedLimit || prompt.kind == .uploadLimit {
                 HStack {
                     TextField(title, text: $text, prompt: Text("None"))
@@ -62,7 +69,7 @@ struct PromptSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("OK") { apply() }
+                Button(confirmTitle) { apply() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isValid)
             }
@@ -71,7 +78,22 @@ struct PromptSheet: View {
         .padding(20)
         .frame(width: 420)
         .onAppear {
-            if prompt.kind == .renameTorrent { text = prompt.ids.first.flatMap { model.boxes[$0]?.row.job.name } ?? "" }
+            switch prompt.kind {
+            case .rename: text = prompt.ids.first.flatMap { model.boxes[$0]?.row.job.name } ?? ""
+            case .renameFolder: text = prompt.folder.map { ($0 as NSString).lastPathComponent } ?? ""
+            default: break
+            }
+        }
+    }
+
+    private var isName: Bool { [.rename, .newFolder, .renameFolder].contains(prompt.kind) }
+
+    /// What else happens, under the field.
+    private var note: String? {
+        switch prompt.kind {
+        case .newFolder: prompt.folder.map { String(localized: "In “\(FolderLabel.name($0))”.") }
+        case .renameFolder: String(localized: "Everything in the folder goes with it. Downloads that are running there stop for a moment and then go on.")
+        default: nil
         }
     }
 
@@ -81,13 +103,33 @@ struct PromptSheet: View {
         case .addMirror: "Add Mirror"
         case .speedLimit: "Speed Limit"
         case .uploadLimit: "Upload Limit"
-        case .renameTorrent: "Rename"
+        case .rename: "Rename"
+        case .newFolder: "New Folder"
+        case .renameFolder: "Rename Folder"
         case .torrentFiles: "Choose Files"
         case .verify: "Verify Checksum"
         }
     }
 
+    /// The button says what it does where one word says it.
+    private var confirmTitle: LocalizedStringKey {
+        switch prompt.kind {
+        case .rename, .renameFolder: "Rename"
+        case .newFolder: "Create"
+        default: "OK"
+        }
+    }
+
     private func apply() {
+        let name = text
+        if let folder = prompt.folder {
+            switch prompt.kind {
+            case .newFolder: Task { await model.makeFolder(in: folder, named: name) }
+            case .renameFolder: Task { await model.renameFolder(folder, to: name) }
+            default: break
+            }
+            return dismiss()
+        }
         guard let id = prompt.ids.first else { return }
         switch prompt.kind {
         case .updateLink:
@@ -99,10 +141,9 @@ struct PromptSheet: View {
         case .uploadLimit:
             let limit = unit.bytesPerSecond(text)
             model.changeOptions(prompt.ids) { $0.uploadLimit = limit }
-        case .renameTorrent:
-            let name = text
-            Task { await model.changeFiles(orSay: String(localized: "The torrent could not be renamed")) { try await $0.renameTorrent(id, to: name) } }
-        case .torrentFiles, .verify: break
+        case .rename:
+            Task { await model.rename(id, to: name) }
+        case .torrentFiles, .verify, .newFolder, .renameFolder: break
         }
         dismiss()
     }

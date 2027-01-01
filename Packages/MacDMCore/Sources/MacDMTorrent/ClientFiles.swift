@@ -279,6 +279,22 @@ extension TorrentClient {
         throw TorrentFilesError.filesMissing
     }
 
+    public func folderRenamed(_ job: Job, from old: String, to new: String) async {
+        guard await active(job.id) == nil, let hash = job.torrent.flatMap({ InfoHash($0) }) else { return }
+        await ending(job.id)?.ended()
+        let files = files
+        await Self.offQueue {
+            guard var record = files.loadResume(hash), record.jobID == job.id, let path = FolderPath.moved(record.path, from: old, to: new) else { return }
+            record.formerPlace = record.path
+            record.path = path
+            if let move = record.move {
+                record.move = TorrentResume.Move(from: FolderPath.moved(move.from, from: old, to: new) ?? move.from,
+                                                 to: FolderPath.moved(move.to, from: old, to: new) ?? move.to, copied: move.copied)
+            }
+            try? files.saveResume(record, for: hash)
+        }
+    }
+
     public func reopen(_ job: Job, files selection: [TorrentFile]) async throws -> TorrentState {
         var resting = try await resting(job)
         guard job.status == .completed, let path = resting.path, Self.exists(path), selection.count == resting.files.count,

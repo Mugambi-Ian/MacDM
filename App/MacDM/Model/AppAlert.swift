@@ -30,6 +30,8 @@ extension TorrentFilesError {
         case .diskFull: String(localized: "Free some space, or choose another folder.")
         case .permissionDenied: String(localized: "Choose another folder, or change its permissions in Finder.")
         case .disk: String(localized: "Check the disk, then try again.")
+        case .fileMissing: String(localized: "Download it again, or remove it from the list.")
+        case .folderKept: String(localized: "Make a folder inside it instead.")
         }
         return next.isEmpty ? message : "\(message) \(next)"
     }

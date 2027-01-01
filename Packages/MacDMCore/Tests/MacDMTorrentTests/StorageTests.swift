@@ -364,6 +364,40 @@ private func expectLeecherCompletes(_ fixture: TorrentFixture, from seeder: Test
         await client.client.shutDown()
     }
 
+    /// The folder a torrent is in gets another name in MacDM: its record follows, and nothing is checked again.
+    @Test func aTorrentFollowsItsRenamedFolder() async throws {
+        let client = try TestClient { _ in } environment: { $0.tracker = FakeTracker.peers { [] } }
+        var job = try await client.seedJob(album)
+        var log = EventLog(client.client.start(job, resume: true))
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .seeding }
+        await client.client.pause(job.id)
+        await eventually { log.isOver }
+        let files = TorrentFiles(paths: client.folder.paths), state = try #require(job.torrent)
+        let hash = try #require(InfoHash(state))
+        let before = try #require(files.loadResume(hash))
+        let path = try #require(job.finalPath), old = (path as NSString).deletingLastPathComponent
+        let new = (old as NSString).deletingLastPathComponent + "/renamed"
+        #expect(before.path == path)
+
+        try FileManager.default.moveItem(atPath: old, toPath: new)
+        let moved = try #require(FolderPath.moved(path, from: old, to: new))
+        job.finalPath = moved
+        job.destinationDirectory = new
+        job.torrent?.path = moved
+        await client.client.folderRenamed(job, from: old, to: new)
+        let after = try #require(files.loadResume(hash))
+        #expect(after.path == moved && after.pieces == before.pieces && after.needsCheck == before.needsCheck && after.isComplete)
+        // A torrent that is somewhere else is left alone.
+        await client.client.folderRenamed(job, from: "/somewhere/else", to: "/another")
+        #expect(files.loadResume(hash) == after)
+
+        log = EventLog(client.client.start(job, resume: true))
+        await eventually { await client.client.torrentSnapshot(job.id)?.phase == .seeding }
+        #expect(!FileManager.default.fileExists(atPath: path))
+        try await expectLeecherCompletes(album, from: client)
+        await client.client.shutDown()
+    }
+
     @Test func T63_aPartialDownloadThatIsGoneIsNotBegunAgain() async throws {
         let fixture = TorrentFixture.single("gone.bin", size: 4 * mebibyte, pieceLength: 65_536, trackers: nowhere)
         let seeder = try TestClient()

@@ -19,6 +19,8 @@ actor FakeEngine: Downloading {
     private var probeResult: ProbeResult?
     private var replaceError: EngineError?
     private var holdStarts = false
+    private var partPath = "/nowhere/file.macdmpart"
+    private var resumeStore: (any ResumeStoring)?
     private var held: [CheckedContinuation<Void, Never>] = []
     private(set) var startsHeld = 0
 
@@ -37,10 +39,18 @@ actor FakeEngine: Downloading {
         return stream
     }
 
+    /// Where the next paused download says its partial file is, and where that is recorded, as the
+    /// real engine does when it stops.
+    func setPart(_ path: String, store: any ResumeStoring) {
+        partPath = path
+        resumeStore = store
+    }
+
     func pause(_ id: Job.ID) async {
         paused.append(id)
-        let state = ResumeState(jobID: id, partPath: "/nowhere/file.macdmpart", total: 100,
+        let state = ResumeState(jobID: id, partPath: partPath, total: 100,
                                 segments: [Segment(start: 0, end: 100, cursor: 40)])
+        try? resumeStore?.save(state)
         end(id, with: .paused(state))
     }
 

@@ -69,6 +69,17 @@ protocol QueueFacade: TorrentFacade {
     func extractionStarted(_ id: Job.ID) async
     /// "Stop", after the owner agreed that what was unpacked so far is removed.
     func stopExtracting(_ id: Job.ID) async
+
+    // MARK: Names and folders. What throws, throws a `TorrentFilesError` and has changed nothing.
+
+    /// The file, when there is one already, and the name in the list.
+    func rename(_ id: Job.ID, to text: String) async throws
+    /// Into another folder: the finished file, a torrent with all it has, or where the file goes when done.
+    func relocate(_ id: Job.ID, to folder: String) async throws
+    /// Returns the path of the new, empty folder.
+    func createFolder(in parent: String, named text: String) async throws -> String
+    /// With all that is in it. Returns the new path.
+    func renameFolder(_ path: String, to text: String) async throws -> String
 }
 
 extension QueueFacade {
@@ -91,4 +102,8 @@ extension QueueFacade {
     func setExtraction(_ id: Job.ID, _ result: ExtractionResult?) async {}
     func extractionStarted(_ id: Job.ID) async {}
     func stopExtracting(_ id: Job.ID) async {}
+    func rename(_ id: Job.ID, to text: String) async throws { throw TorrentFilesError.notAvailable }
+    func relocate(_ id: Job.ID, to folder: String) async throws { throw TorrentFilesError.notAvailable }
+    func createFolder(in parent: String, named text: String) async throws -> String { throw TorrentFilesError.notAvailable }
+    func renameFolder(_ path: String, to text: String) async throws -> String { throw TorrentFilesError.notAvailable }
 }

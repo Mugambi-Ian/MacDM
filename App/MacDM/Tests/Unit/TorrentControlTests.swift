@@ -41,7 +41,8 @@ struct TorrentControlTests {
         #expect(missing.isSuperset(of: [.locate, .downloadAgain]) && missing.isDisjoint(with: [.setLocation, .rename]))
         #expect(enabled(torrent(seeding: .stopped(.damaged))).isSuperset(of: [.locate, .downloadAgain]))
         #expect(enabled(torrent(.failed, error: .filesMissing)).contains(.locate))
-        #expect(enabled(Fixture().job("a.zip")).isDisjoint(with: mine))
+        // Any download can be renamed and moved; the rest is for torrents.
+        #expect(enabled(Fixture().job("a.zip")).intersection(mine) == [.setLocation, .rename])
         #expect(!JobAction.rename.isEnabled(for: [ActionItem(torrent()), ActionItem(torrent())]))
     }
 
@@ -201,7 +202,7 @@ struct TorrentControlTests {
         draw(DownloadsSettingsView(model: fixture.model))
         draw(AdvancedSettingsView(model: fixture.model))
         draw(HelpView(), height: 1_600)
-        for kind in [Prompt.Kind.uploadLimit, .renameTorrent] {
+        for kind in [Prompt.Kind.uploadLimit, .rename] {
             draw(PromptSheet(model: fixture.model, prompt: Prompt(kind: kind, ids: [jobs[0].id])))
         }
     }

@@ -520,7 +520,7 @@ Decision D7 (details in a popover) remains for ordinary downloads. For torrents,
 | Pieces | Piece map at one cell per piece for torrents up to 20,000 pieces (coalesced above that), availability bar, pieces in progress list |
 | Speed | Chart of download and upload rate over the last 30 minutes |
 
-Main window additions beyond section 10.2: columns Seeds, Peers, Availability, Ratio, Uploaded, Upload Speed, Upload Limit, Download Limit, Tracker (host), Completed On, all available in the Columns menu; a "Torrents" group in the sidebar under Library with Downloading, Seeding, Paused, Failed; context-menu items Force Start, Set Location…, Rename…, Download in Order, Super Seeding, Limit ▸, Copy Magnet Link, Copy Info Hash, Open Torrent Info.
+Main window additions beyond section 10.2: columns Seeds, Peers, Availability, Ratio, Uploaded, Upload Speed, Upload Limit, Download Limit, Tracker (host), Completed On, all available in the Columns menu; a "Torrents" group in the sidebar under Library with Downloading, Seeding, Paused, Failed; context-menu items Force Start, Download in Order, Super Seeding, Limit ▸, Copy Magnet Link, Copy Info Hash, Open Torrent Info. Moving and renaming a torrent are "Move To…" and "Rename…" of the main menu, which serve every kind of download (spec/05 section 3.2.1).
 
 Sheets: Add Torrent (section 10.1) gains download order options, "Skip hash check" (for data already on disk), and "Add to top of queue"; Create Torrent (20.13); Add Peer; Add Trackers; Set Location progress.
 

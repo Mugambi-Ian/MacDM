@@ -157,5 +157,9 @@ actor LiveQueue: QueueFacade {
     }
     nonisolated func extractionStarted(_ id: Job.ID) async { await controller.extractionStarted(id) }
     nonisolated func stopExtracting(_ id: Job.ID) async { await stack.post.stopExtracting(id) }
+    nonisolated func rename(_ id: Job.ID, to text: String) async throws { try await controller.rename(id, to: text) }
+    nonisolated func relocate(_ id: Job.ID, to folder: String) async throws { try await controller.relocate(id, to: folder) }
+    nonisolated func createFolder(in parent: String, named text: String) async throws -> String { try controller.createFolder(in: parent, named: text) }
+    nonisolated func renameFolder(_ path: String, to text: String) async throws -> String { try await controller.renameFolder(path, to: text) }
     nonisolated func probe(_ request: JobRequest) async throws -> ProbeResult { try await stack.engine.probe(request) }
 }
