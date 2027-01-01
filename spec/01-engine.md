@@ -174,30 +174,33 @@ When a connection finishes its segment or is newly added:
 
 1. Under the job lock, find the segment with the largest `remaining = end - cursor` that is currently being served or unassigned.
 2. Prefer an unassigned segment with `remaining > 0` (left by a failed or retired connection). Take it whole.
-3. Otherwise, if the largest `remaining >= 2 * minSplit` (`minSplit` = 4 MiB), split it: `mid = alignDown(cursor + remaining / 2, 64 KiB)`. The victim keeps `[start, mid)`; a new segment `[mid, oldEnd)` with `cursor = mid` is created and assigned to the idle connection. The victim's in-flight request is not restarted; its writer clamps at the new `end` and cancels when it reaches it.
+3. Otherwise, if the largest `remaining >= 2 * minSplit` (`minSplit`, below), split it: `mid = alignDown(cursor + remaining / 2, 64 KiB)`. The victim keeps `[start, mid)`; a new segment `[mid, oldEnd)` with `cursor = mid` is created and assigned to the idle connection. The victim's in-flight request is not restarted; its writer clamps at the new `end` and cancels when it reaches it.
 4. Otherwise there is no work: the connection retires.
 
-`minSplit` scales down for slow links: if aggregate speed is under 1 MiB/s, `minSplit` = 1 MiB.
+`minSplit` is what one connection brings in 4 s (aggregate speed divided by the connections that are fetching), rounded down to 64 KiB, no less than 512 KiB and no more than 4 MiB; 4 MiB before any speed is known. With 256 connections of 200 kB/s each, a piece of 4 MiB would occupy one of them for 20 s and leave the others idle at the end of the file.
 
-The segment list is unbounded in principle; in practice it stays under 200 entries. Adjacent segments that are both complete are merged when the resume sidecar is written.
+The segment list is unbounded in principle. A complete segment is merged with a complete neighbour from the same source when its connection gives it back, and all complete neighbours are merged when the resume sidecar is written.
 
 ---
 
 ## 6. Adaptive connection controller
 
-`ConnectionPolicy` is `.adaptive(max: Int)` (default, max 32) or `.fixed(Int)` (1...32).
+`ConnectionPolicy` is `.adaptive(max: Int)` or `.fixed(Int)`, both 1...256. The ceiling of an adaptive download is the owner's setting `adaptiveMaximum` (default 32; spec/04 section 2 step 8). The rules below are what makes a ceiling above 32 worth having (owner, 2026-12-29): more connections are opened only on the evidence that they make the download faster, they are closed again when they stop doing so, and a host is never asked for much more than it takes.
 
 ### 6.1 Measurement
 
 - Aggregate throughput is an exponentially weighted moving average of bytes written, sampled every 250 ms, time constant 3 s.
-- A decision window is 3 s. Windows in which the limiter (section 7) was active for more than 20 percent of the time are ignored: the controller must not chase a speed the owner has capped.
+- A decision window is 3 s. It starts 1 s after the last connection of a step was opened or closed, so that connections still gathering speed do not count against the step. Windows in which the limiter (section 7) was active for more than 20 percent of the time are ignored: the controller must not chase a speed the owner has capped.
+- A step that has brought at least 60 percent of what its connections promised after half a window is decided then.
 
 ### 6.2 Climb
 
 1. Start with `start = hostProfile.bestConnections ?? settings.adaptiveStart` (default 8), clamped to `1...max`.
-2. After each window, if not at `max` and not in hold: add 2 connections (4 if current count is under 8). Record throughput before the step.
-3. After the next full window, compare. If throughput rose by at least 5 percent, continue climbing. If it rose less than 5 percent, count a miss.
-4. After 2 consecutive misses: remove the connections added by the last step, enter hold for 60 s, then try one more climb step. After 3 holds the controller stops climbing for the life of the job.
+2. A step from `a` to `b` connections promises `(b - a) / a` more speed. It **pays** if the speed rose by at least 3 percent and by at least a quarter of the promise. It is **proven** if the speed rose by at least 60 percent of the promise.
+3. The first step adds half as many again (4 at the start of 8). A proven step doubles the next: 8, 12, 20, 36, 68, 132, 256. A step that pays without being proven is followed by the smallest step: `max(2, count / 8)`, or 4 below 8 connections.
+4. A step that does not pay, or a step of at least twice the smallest that pays without being proven, has gone past the point where connections stop paying. That point is looked for inside the step: the count goes to the middle, which is judged against the speed before the step, and so on by halves, upwards after a half that pays and downwards after one that does not, until no step of the smallest size fits between what pays and what does not.
+5. The controller then holds for 60 s, then 120 s, 240 s, and 300 s from then on, and after each hold tries in turn a step up (the smallest; rule 2 decides) and, above 16 connections, a step down: the smallest step is closed, and if the connections that went did not pay by rule 2 it stays closed and the next is tried, down to where they do. A download never stops trying, so a line that becomes faster is used and a line that becomes slower is not kept busy with connections that bring nothing.
+6. At the ceiling nothing is tried, and there is no hold: when the ceiling rises, the next window climbs.
 
 ### 6.3 Back-off
 
@@ -207,15 +210,26 @@ Any of these on a connection opened in the last 10 s, or `429`/`503` on any conn
 - TCP reset or refusal during connect.
 - TLS handshake failure after other connections to the same host succeeded.
 
-On refusal: set `ceiling = max(1, active - 2)`, close the refused connections, honour `Retry-After` (cap 120 s), and do not climb above `ceiling` for 5 minutes. Three refusals within 5 minutes fix the ceiling for the life of the job.
+On refusal: `ceiling` = the number of other connections to that host that have been answered. Requests that were under way at the refusal and are answered within 10 s raise it by one each: the host takes those. The refused connections are closed, `Retry-After` is honoured (cap 120 s), and nothing climbs above `ceiling` for 5 minutes. Three refusals within 5 minutes fix the ceiling for the life of the job.
+
+**Opening.** The connections of a step are not requested at once. At any moment at most `max(8, answered / 4)` requests may be waiting for their first answer, where `answered` is the number of connections the server has accepted a request on; each answer lets the next be sent. A host that takes 40 is thus asked for about 50, not for 256.
+
+**Refusals of our own making.** When the engine closes a response before its end (a segment was split, a connection became surplus), the server may count that connection for a moment longer and refuse one request because of it. For 2 s each such closing excuses one refusal: that request is asked again after 250 ms, 500 ms and 1 s (or `Retry-After`) and counts as refused only after the third. It is not asked again once the host is known to take no more connections than it has.
 
 ### 6.4 Host profile
 
-After a job finishes, store per host (the primary's final host): the connection count at which the best throughput window was observed, and whether refusals happened. File: `host-profiles.json` in Application Support, capped at 500 hosts, least recently used evicted. The next job on that host starts there.
+After a job finishes, store per host (the primary's final host): `bestConnections`, the fewest connections that were within 2 percent of the best throughput window; whether refusals happened; and if they did, `refusedAbove`, the connections the host took. File: `host-profiles.json` in Application Support, capped at 500 hosts, least recently used evicted. The next job on that host starts there.
+
+- A profile older than 15 minutes with more than 16 connections is not taken on trust: after the first window the count is halved, and halved again, as long as the half that went did not pay (6.2 rule 2); then the climb goes on from there.
+- `refusedAbove` is a ceiling for the whole of the next job on that host, which therefore asks for nothing that was refused. That job saves a profile without refusals, so the one after it may try again.
 
 ### 6.5 Fixed policy
 
-Opens exactly `n` connections, still subject to back-off (6.3). Never climbs.
+Opens exactly `n` connections, still subject to back-off (6.3) and to the host's share (6.6). Never climbs.
+
+### 6.6 One host, several downloads
+
+All downloads of an engine together have at most 256 connections to one host. Every 250 ms each running job says how many it has or is about to have on each of its hosts, and learns its share: the others keep what they want up to an equal part, and what they leave of theirs goes to those that want more. Two downloads that both want everything have 128 each; seven have 36 each; a download that wants 8 leaves 248 to the other. A job above its share closes the surplus. The owner's `maxTotalConnections` (spec/04) is a separate limit across all hosts.
 
 ---
 
@@ -403,3 +417,7 @@ All run against `Tools/rangeserver` on a random loopback port. No test contacts 
 | E18 | File name from `Content-Disposition` `filename*=UTF-8''...` | Name decoded correctly; sanitised. |
 | E19 | Invariants fuzz | 10,000 random split, advance, fail, reassign operations never violate 4.1. |
 | E20 | Throughput | 1 GiB, 16 connections, unthrottled loopback: under 5 s. |
+| E21 | Ceiling 256; each connection 256 KiB/s; the line carries 40 of them | Faster than with ceiling 32; settles at 36 to 56 connections; never more than 80. |
+| E22 | Ceiling 256; the host takes 40 connections | Settles at 38 to 40; at most 24 requests refused; the next download from that host is refused nothing. |
+| E23 | Two fixed-32 downloads from one host, 24 for the host | 12 each while both run; the one that is left has more again. |
+| E24 | Ceiling 256 against 32; 1 GiB; each connection 256 KiB/s (run with `MACDM_BENCHMARK=1`) | More than 200 connections; less than half the time; less than a quarter when the host is known. |

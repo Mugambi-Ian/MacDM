@@ -94,9 +94,26 @@ struct SettingsTests {
         model.usesAdaptiveConnections.wrappedValue = false
         #expect(model.settings.defaultConnectionPolicy == .fixed(8))
         model.fixedConnections.wrappedValue = 64
-        #expect(model.settings.defaultConnectionPolicy == .fixed(32))
+        #expect(model.settings.defaultConnectionPolicy == .fixed(64))
+        model.fixedConnections.wrappedValue = 1_000
+        #expect(model.settings.defaultConnectionPolicy == .fixed(256))
         model.usesAdaptiveConnections.wrappedValue = true
         #expect(model.settings.defaultConnectionPolicy == .default)
+    }
+
+    /// The owner may let adaptive downloads go beyond the usual 32, up to 256.
+    @Test func theAdaptiveCeilingIsTheOwnersToSet() {
+        let fixture = Fixture()
+        let model = fixture.model
+        #expect(model.settings.adaptiveMaximum == 32)
+        let ceiling = model.setting(\.adaptiveMaximum, in: SettingsRange.connections)
+        ceiling.wrappedValue = 128
+        #expect(model.settings.adaptiveMaximum == 128)
+        ceiling.wrappedValue = 5_000
+        #expect(model.settings.adaptiveMaximum == 256)
+        ceiling.wrappedValue = 0
+        #expect(model.settings.adaptiveMaximum == 1)
+        #expect(ConnectionChoice.all.map(\.count) == [0, 1, 4, 8, 16, 32, 64, 128, 256])
     }
 
     @Test func textSettingsAreCleaned() {

@@ -10,7 +10,7 @@ MacDM splits each download across many connections, resumes what was interrupted
 
 **Fast, resumable downloads**
 
-- Up to 32 connections per file, added while they make the download faster and dropped when a server pushes back.
+- Up to 32 connections per file, or up to 256 if you allow it, added only while they make the download faster and dropped when they stop paying or a server pushes back.
 - Slow segments are split again so the fast connections take over their work.
 - Mirrors: several links to the same file are used together.
 - Pause, quit or lose the network; the download carries on from where it stopped.

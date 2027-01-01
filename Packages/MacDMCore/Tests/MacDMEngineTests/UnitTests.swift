@@ -326,84 +326,267 @@ import Testing
 }
 
 @Suite struct ControllerTests {
-    /// Runs whole windows in which `speed` tells the throughput for a number of connections.
+    /// Runs time in steps of 250 ms. `speed` tells the throughput for a number of connections, and
+    /// the connections asked for are there at the next step.
     private struct Simulation {
         var controller: AdaptiveController
         var now: Duration = .zero
-        var ceiling = 32
+        var ceiling = ConnectionPolicy.maximumConnections
         var isLimited = false
+        /// Part of the speed that comes and goes from one step to the next.
+        var noise = 0.0
+        var random = SystemRandomNumberGenerator()
+        /// Every count the controller asked for, in order.
+        var targets: [Int] = []
 
-        mutating func window(_ speed: (Int) -> Double) {
-            for _ in 0..<12 {
+        init(_ policy: ConnectionPolicy = .default, start: Int = 8, isRemembered: Bool = false) {
+            controller = AdaptiveController(policy: policy, start: start, isRemembered: isRemembered, now: .zero)
+        }
+
+        var target: Int { controller.target }
+
+        mutating func run(_ seconds: Int, _ speed: (Int) -> Double) {
+            for _ in 0..<(seconds * 4) {
                 now += .milliseconds(250)
-                controller.sample(bytes: Int64(speed(controller.target) / 4), limited: isLimited, open: controller.target, ceiling: ceiling, now: now)
+                let open = controller.target
+                let factor = 1 + Double.random(in: -noise...noise, using: &random)
+                controller.sample(bytes: Int64(speed(open) * factor / 4), limited: isLimited, open: open, ceiling: ceiling, now: now)
+                if controller.target != open { targets.append(controller.target) }
             }
         }
     }
 
-    @Test func climbsWhileItHelps() {
-        var simulation = Simulation(controller: AdaptiveController(policy: .default, start: 8, now: .zero))
-        var targets: [Int] = []
-        for _ in 0..<14 {
-            simulation.window { Double($0) * 1e6 }
-            targets.append(simulation.controller.target)
-        }
-        #expect(targets.prefix(3) == [10, 12, 14])
-        #expect(targets.last == 32)
+    /// Each connection brings the same, up to what the line carries.
+    private static func line(of connections: Int, each: Double = 250_000) -> (Int) -> Double { { Double(min($0, connections)) * each } }
+
+    @Test func aServerThatPaysForEveryConnectionIsFollowedToTheCeiling() {
+        var simulation = Simulation(.adaptive(max: 256))
+        simulation.run(20) { Double($0) * 250_000 }
+        // Half as many again at first; every step that brought what it promised doubles the next.
+        #expect(simulation.targets == [12, 20, 36, 68, 132, 256])
+        simulation.run(600) { Double($0) * 250_000 }
+        #expect(simulation.target == 256)
+        #expect(simulation.controller.best?.connections == 256)
+    }
+
+    @Test func theUsualCeilingIsThirtyTwo() {
+        var simulation = Simulation()
+        simulation.run(60) { Double($0) * 250_000 }
+        #expect(simulation.targets == [12, 20, 32])
         #expect(simulation.controller.best?.connections == 32)
     }
 
     @Test func stepsOfFourBelowEight() {
-        var simulation = Simulation(controller: AdaptiveController(policy: .default, start: 2, now: .zero))
-        simulation.window { Double($0) * 1e6 }
-        #expect(simulation.controller.target == 6)
+        var simulation = Simulation(start: 2)
+        simulation.run(5) { Double($0) * 1e6 }
+        #expect(simulation.target == 6)
     }
 
-    @Test func twoMissesStepBackAndHoldAndThreeHoldsSettle() {
-        var simulation = Simulation(controller: AdaptiveController(policy: .default, start: 8, now: .zero))
-        for _ in 0..<3 { simulation.window { _ in 1e7 } }
-        #expect(simulation.controller.target == 10)
-        for _ in 0..<19 { simulation.window { _ in 1e7 }; #expect(simulation.controller.target == 10) }
-        simulation.window { _ in 1e7 }
-        #expect(simulation.controller.target == 12)
-        for _ in 0..<200 { simulation.window { _ in 1e7 } }
-        #expect(simulation.controller.target == 10)
-        for _ in 0..<50 { simulation.window { Double($0) * 1e7 } }
-        #expect(simulation.controller.target == 10)
+    /// The line carries what 40 connections bring: more of them are tried once, in ever smaller
+    /// steps, and not kept.
+    @Test(arguments: [12, 40, 90, 150]) func theCountBeyondWhichNothingIsGainedIsFound(full: Int) {
+        var simulation = Simulation(.adaptive(max: 256))
+        simulation.run(120, Self.line(of: full))
+        #expect(simulation.target >= full - AdaptiveController.smallestStep(above: full))
+        #expect(simulation.target <= full + full / 4)
+        #expect(simulation.targets.max()! <= max(2 * full, 16))
+        // What it tries afterwards it gives back, and of what it has it keeps only what pays.
+        let settled = simulation.target
+        simulation.run(1800, Self.line(of: full))
+        #expect(simulation.target <= settled)
+        #expect(simulation.target >= full - AdaptiveController.smallestStep(above: full))
+        #expect(simulation.target <= max(full + full / 8, 16))
+    }
+
+    @Test func nothingToGainStaysWhereItStarted() {
+        var simulation = Simulation(.adaptive(max: 256))
+        simulation.run(20) { _ in 1e7 }
+        #expect(simulation.targets == [12, 10, 8])
+        // One step is tried again after 60 s, 120 s, 240 s and then every 300 s.
+        simulation.run(40) { _ in 1e7 }
+        #expect(simulation.targets == [12, 10, 8])
+        simulation.run(1200) { _ in 1e7 }
+        #expect(simulation.targets.max() == 12)
+        #expect(simulation.targets.count { $0 == 10 } == 6)
+        #expect(simulation.target == 8)
+    }
+
+    /// A faster line is found at the next try, however long the download has been running.
+    @Test func whatChangesLaterIsFollowed() {
+        var simulation = Simulation(.adaptive(max: 256))
+        simulation.run(3000, Self.line(of: 8))
+        #expect(simulation.target == 8)
+        simulation.run(400, Self.line(of: 200))
+        #expect(simulation.target >= 175)
+    }
+
+    /// The line got slower, or other downloads took their part of it: connections that no longer
+    /// bring anything are closed, a step at a time, down to those that do.
+    @Test func whatStopsPayingIsGivenBack() {
+        var simulation = Simulation(.adaptive(max: 256))
+        simulation.run(120, Self.line(of: 200))
+        #expect(simulation.target >= 190)
+        simulation.run(900, Self.line(of: 40))
+        #expect((40...46).contains(simulation.target))
+        // Never below what is worth keeping.
+        simulation.run(3000, Self.line(of: 40))
+        #expect((40...46).contains(simulation.target))
+        var paying = Simulation(.adaptive(max: 256))
+        paying.run(3000) { Double($0) * 250_000 }
+        #expect(paying.target == 256)
+        #expect(paying.targets.min()! >= 10)
+    }
+
+    @Test func aSpeedThatComesAndGoesDoesNotMislead() {
+        for _ in 0..<20 {
+            var paying = Simulation(.adaptive(max: 256))
+            paying.noise = 0.1
+            paying.run(600) { Double($0) * 250_000 }
+            #expect(paying.target >= 200)
+            var full = Simulation(.adaptive(max: 256))
+            full.noise = 0.1
+            full.run(600, Self.line(of: 40))
+            #expect((30...64).contains(full.target))
+        }
     }
 
     @Test func limitedWindowsAreIgnored() {
-        var simulation = Simulation(controller: AdaptiveController(policy: .default, start: 8, now: .zero))
+        var simulation = Simulation()
         simulation.isLimited = true
-        for _ in 0..<10 { simulation.window { _ in 1e6 } }
-        #expect(simulation.controller.target == 8)
+        simulation.run(30) { _ in 1e6 }
+        #expect(simulation.target == 8)
         #expect(simulation.controller.best == nil)
     }
 
     @Test func fixedNeverClimbsAndCeilingHolds() {
-        var fixed = Simulation(controller: AdaptiveController(policy: .fixed(5), start: 8, now: .zero))
-        for _ in 0..<5 { fixed.window { Double($0) } }
-        #expect(fixed.controller.target == 5)
-        var capped = Simulation(controller: AdaptiveController(policy: .default, start: 8, now: .zero))
+        var fixed = Simulation(.fixed(5))
+        fixed.run(15) { Double($0) }
+        #expect(fixed.target == 5)
+        var capped = Simulation(.adaptive(max: 256))
         capped.ceiling = 9
-        for _ in 0..<5 { capped.window { Double($0) * 1e6 } }
-        #expect(capped.controller.target == 9)
+        capped.run(60) { Double($0) * 1e6 }
+        #expect(capped.target == 9)
+        // The ceiling rose: no hold is in the way.
+        capped.ceiling = 256
+        capped.run(5) { Double($0) * 1e6 }
+        #expect(capped.target > 9)
+    }
+
+    /// What an earlier download found is tried at half first: it may have been found on a faster line.
+    @Test func aRememberedCountIsNotTakenOnTrust() {
+        var right = Simulation(.adaptive(max: 256), start: 200, isRemembered: true)
+        right.run(10) { Double($0) * 250_000 }
+        #expect(right.targets == [100, 200])
+        right.run(20) { Double($0) * 250_000 }
+        #expect(right.target == 256)
+
+        var stale = Simulation(.adaptive(max: 256), start: 200, isRemembered: true)
+        stale.run(120, Self.line(of: 40))
+        #expect(stale.targets.prefix(4) == [100, 50, 25, 50])
+        #expect((40...52).contains(stale.target))
+
+        var fresh = Simulation(.adaptive(max: 256), start: 200)
+        fresh.run(4, Self.line(of: 40))
+        #expect(fresh.targets.isEmpty)
+        var small = Simulation(start: 16, isRemembered: true)
+        small.run(5) { Double($0) * 250_000 }
+        #expect(small.targets == [24])
+    }
+
+    @Test func aRefusalEndsWhatWasBeingTried() {
+        var simulation = Simulation(.adaptive(max: 256))
+        simulation.run(14) { Double($0) * 250_000 }
+        #expect(simulation.target == 68)
+        simulation.controller.refused(allowed: 44, now: simulation.now)
+        simulation.ceiling = 44
+        simulation.run(600) { Double($0) * 250_000 }
+        #expect(simulation.target == 44)
+        simulation.controller.limit(to: 100, now: simulation.now)
+        #expect(simulation.target == 44)
+    }
+
+    @Test func whatAStepMustBring() {
+        // Two more on eight: a quarter more connections, so a sixteenth more speed at least.
+        #expect(AdaptiveController.pays(from: 8, to: 10, before: 100, after: 106).isKept == false)
+        #expect(AdaptiveController.pays(from: 8, to: 10, before: 100, after: 107).isKept)
+        #expect(AdaptiveController.pays(from: 8, to: 10, before: 100, after: 107).isProven == false)
+        #expect(AdaptiveController.pays(from: 8, to: 10, before: 100, after: 116).isProven)
+        // Twice as many must bring a quarter more.
+        #expect(AdaptiveController.pays(from: 64, to: 128, before: 100, after: 120).isKept == false)
+        #expect(AdaptiveController.pays(from: 64, to: 128, before: 100, after: 125).isKept)
+        // A small step still has to show above the noise.
+        #expect(AdaptiveController.pays(from: 64, to: 72, before: 100, after: 102).isKept == false)
+        #expect(AdaptiveController.pays(from: 64, to: 72, before: 100, after: 104).isKept)
+        #expect((1...256).allSatisfy { AdaptiveController.smallestStep(above: $0) * 8 >= min($0, 16) })
     }
 
     @Test func refusals() {
         var limit = HostLimit()
-        func refuse(_ open: Int, _ at: Duration, _ now: Duration, _ retry: Duration? = nil) -> Int? {
-            limit.refuse(open: open, requestedAt: at, retryAfter: retry, backOff: { BackOff.delay(attempt: $0, jitter: 1) }, now: now)
+        func refuse(_ working: Int, _ at: Duration, _ now: Duration, _ retry: Duration? = nil) -> Int? {
+            limit.refuse(working: working, requestedAt: at, retryAfter: retry, backOff: { BackOff.delay(attempt: $0, jitter: 1) }, now: now)
         }
-        #expect(refuse(8, .zero, .seconds(1), .seconds(500)) == 6)
+        // Six are being answered when the seventh is refused: six it is.
+        #expect(refuse(6, .zero, .seconds(1), .seconds(500)) == 6)
         #expect(limit.notBefore == .seconds(121))
         // Same burst.
         #expect(refuse(7, .zero, .milliseconds(1010)) == nil)
         #expect(limit.ceiling(at: .seconds(300)) == 6)
         #expect(limit.ceiling(at: .seconds(302)) == nil)
-        #expect(refuse(6, .seconds(200), .seconds(201)) == 4)
+        #expect(refuse(4, .seconds(200), .seconds(201)) == 4)
         #expect(refuse(1, .seconds(210), .seconds(211)) == 1)
         #expect(limit.ceiling(at: .seconds(100_000)) == 1)
+    }
+
+    /// A request that was under way when another was refused may still be answered. The host takes
+    /// that connection, so it counts.
+    @Test func answersAfterARefusalRaiseTheCeiling() {
+        var limit = HostLimit()
+        func refuse(_ working: Int, _ now: Duration) -> Int? {
+            limit.refuse(working: working, requestedAt: now, retryAfter: nil, backOff: { _ in .zero }, now: now)
+        }
+        #expect(refuse(36, .seconds(1)) == 36)
+        limit.delivered(working: 38, now: .seconds(2))
+        limit.delivered(working: 40, now: .seconds(3))
+        #expect(limit.ceiling(at: .seconds(4)) == 40)
+        // Later answers are no news about that refusal.
+        limit.delivered(working: 50, now: .seconds(20))
+        #expect(limit.ceiling(at: .seconds(21)) == 40)
+        // Never above what an earlier refusal showed.
+        #expect(refuse(30, .seconds(30)) == 30)
+        limit.delivered(working: 44, now: .seconds(31))
+        #expect(limit.ceiling(at: .seconds(32)) == 40)
+
+        let remembered = HostLimit(remembered: 12)
+        #expect(remembered.ceiling(at: .seconds(100_000)) == 12)
+        #expect(!remembered.everRefused)
+    }
+
+    @Test func aHostIsSharedByItsDownloads() {
+        #expect(HostBudget.share(of: 256, others: []) == 256)
+        #expect(HostBudget.share(of: 256, others: [256]) == 128)
+        #expect(HostBudget.share(of: 256, others: [200, 200, 200, 200, 200, 200]) == 36)
+        // What one does not want goes to the others.
+        #expect(HostBudget.share(of: 256, others: [8]) == 248)
+        #expect(HostBudget.share(of: 256, others: [8, 200]) == 124)
+        #expect(HostBudget.share(of: 4, others: [9, 9, 9, 9, 9, 9, 9, 9]) == 1)
+
+        let budget = HostBudget(perHost: 24)
+        let (first, second) = (Job.ID(), Job.ID())
+        #expect(budget.update(first, wants: ["a": 32]) == ["a": 24])
+        #expect(budget.update(second, wants: ["a": 8, "b": 8]) == ["a": 12, "b": 24])
+        #expect(budget.update(first, wants: ["a": 32]) == ["a": 16])
+        #expect(budget.update(second, wants: ["a": 12]) == ["a": 12])
+        #expect(budget.update(first, wants: ["a": 16]) == ["a": 12])
+        budget.leave(second)
+        #expect(budget.update(first, wants: ["a": 12]) == ["a": 24])
+    }
+
+    @Test func aPieceIsWorthFourSecondsOfOneConnection() {
+        #expect(JobState.minSplit(bytesPerSecond: 0, connections: 0) == 4 * MiB)
+        #expect(JobState.minSplit(bytesPerSecond: 80e6, connections: 8) == 4 * MiB)
+        // 256 connections of 200 kB/s each: a piece of 4 MiB would last one of them 20 s.
+        #expect(JobState.minSplit(bytesPerSecond: 51.2e6, connections: 256) == 768 * 1024)
+        #expect(JobState.minSplit(bytesPerSecond: 20_000, connections: 4) == 512 * 1024)
     }
 
     @Test func backOffSequence() {

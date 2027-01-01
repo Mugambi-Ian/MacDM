@@ -185,11 +185,12 @@ private final class Target: Sendable {
     @Test func paceClimbsAndBacksOff() {
         var pace = FetchPace(policy: .adaptive(max: 16), start: 8, now: .zero)
         #expect(pace.target(at: .zero) == 8)
-        for step in 1...13 { pace.sample(bytes: 1000, work: 1000, over: .milliseconds(250), limited: false, open: 8, now: .milliseconds(250 * step)) }
-        #expect(pace.target(at: .seconds(4)) == 10)
-        #expect(pace.refused(open: 10, working: 0, requestedAt: .seconds(3.5), retryAfter: nil, backOff: { _ in .seconds(1) }, now: .seconds(4)) == 8)
-        #expect(pace.target(at: .seconds(4)) == 8)
-        #expect(pace.notBefore == .seconds(5))
+        // One second for the connections to gather speed, three to measure, then half as many again.
+        for step in 1...17 { pace.sample(bytes: 1000, work: 1000, over: .milliseconds(250), limited: false, open: 8, now: .milliseconds(250 * step)) }
+        #expect(pace.target(at: .seconds(5)) == 12)
+        #expect(pace.refused(open: 12, working: 0, requestedAt: .seconds(4.5), retryAfter: nil, backOff: { _ in .seconds(1) }, now: .seconds(5)) == 10)
+        #expect(pace.target(at: .seconds(5)) == 10)
+        #expect(pace.notBefore == .seconds(6))
         #expect(pace.bytesPerSecond > 0)
     }
 }

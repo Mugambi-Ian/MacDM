@@ -52,7 +52,7 @@ Runs on every relevant change (job added, finished, paused, settings changed, sy
 5. `slots = maxRunningJobs == 0 ? unlimited : maxRunningJobs - runningCount`. Jobs in `processing` do not occupy a slot.
 6. Start the first `slots` jobs. Jobs started with `startNow` do not count against `slots` and are never pre-empted.
 7. Pre-emption: none in version 1. Raising a queued job's priority does not stop a running one.
-8. If `maxTotalConnections > 0`, each running job's adaptive maximum is `max(1, maxTotalConnections / runningCount)`, pushed to the engine with `setConnectionPolicy`.
+8. The ceiling of an adaptive job is `settings.adaptiveMaximum` (1...256, default 32), whatever `max` is stored with the job; a fixed job has its own number. If `maxTotalConnections > 0`, either is at most `max(1, maxTotalConnections / runningCount)`. The result is pushed to the engine with `setConnectionPolicy`, also when the setting changes while jobs run.
 
 Adding jobs:
 

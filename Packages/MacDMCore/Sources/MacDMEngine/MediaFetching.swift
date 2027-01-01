@@ -507,10 +507,10 @@ package struct FetchPace: Sendable {
     /// part of a refusal already counted.
     package mutating func refused(open: Int, working: Int, requestedAt: Duration, retryAfter: Duration?, backOff: (Int) -> Duration,
                                   now: Duration) -> Int? {
-        guard let ceiling = limit.refuse(open: open, requestedAt: requestedAt, retryAfter: retryAfter, backOff: backOff, now: now) else { return nil }
+        guard let ceiling = limit.refuse(working: max(1, open - 2), requestedAt: requestedAt, retryAfter: retryAfter, backOff: backOff, now: now) else { return nil }
         controller.refused(allowed: max(ceiling, working, 1), now: now)
         return ceiling
     }
 
-    package mutating func delivered() { limit.delivered() }
+    package mutating func delivered() { limit.delivered(working: 0, now: .zero) }
 }

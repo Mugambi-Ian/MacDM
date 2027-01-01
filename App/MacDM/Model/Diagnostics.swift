@@ -51,7 +51,7 @@ struct Diagnostics: Codable, Equatable {
             sortIntoCategoryFolders: s.sortIntoCategoryFolders, compactRows: s.compactRows,
             keepRunningWhenWindowCloses: s.keepRunningWhenWindowCloses,
             removeCompletedAfterDays: s.removeCompletedAfterDays, adaptiveConnections: adaptive,
-            maximumConnections: s.defaultConnectionPolicy.maximum, adaptiveStart: s.adaptiveStart,
+            maximumConnections: adaptive ? s.adaptiveMaximum : s.defaultConnectionPolicy.maximum, adaptiveStart: s.adaptiveStart,
             maxRunningJobs: s.maxRunningJobs, maxTotalConnections: s.maxTotalConnections,
             usesDefaultUserAgent: s.userAgent == Settings().userAgent, connectTimeout: s.connectTimeout,
             readIdleTimeout: s.readIdleTimeout, stallTimeout: s.stallTimeout, proxyConfigured: !s.proxy.isEmpty,

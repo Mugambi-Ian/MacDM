@@ -113,6 +113,23 @@ struct SegmentMap: Sendable {
         guard let index = index(id, connection) else { return }
         entries[index].owner = nil
         entries[index].reservedEnd = nil
+        merge(around: index)
+    }
+
+    /// Finished neighbours from the same source become one entry: with many connections the list
+    /// would otherwise grow with every split, and every write looks through it.
+    private mutating func merge(around index: Int) {
+        func joins(_ first: Entry, _ second: Entry) -> Bool {
+            first.owner == nil && second.owner == nil && first.segment.isComplete && second.segment.isComplete
+                && first.segment.sourceIndex == second.segment.sourceIndex && first.segment.end == second.segment.start
+        }
+        var index = index
+        if index > 0, joins(entries[index - 1], entries[index]) { index -= 1 }
+        while index + 1 < entries.count, joins(entries[index], entries[index + 1]) {
+            entries[index].segment.end = entries[index + 1].segment.end
+            entries[index].segment.cursor = entries[index + 1].segment.end
+            entries.remove(at: index + 1)
+        }
     }
 
     // MARK: Writing

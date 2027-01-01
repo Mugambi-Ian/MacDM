@@ -25,6 +25,10 @@ final class JobRunner: @unchecked Sendable {
     static let offlineLimit: Duration = .seconds(30)
     /// How long a start waits for mirrors, so that connections can be spread from the beginning.
     static let mirrorGrace: Duration = .seconds(2)
+    /// Seconds for which the number of connections a host was found to be worth is taken on trust.
+    static let profileTrust: TimeInterval = 900
+    /// How often in a row one request is asked again after a refusal that may be of our own making.
+    static let maximumExcuses = 3
 
     let request: JobRequest
     private let environment: EngineEnvironment
@@ -143,6 +147,7 @@ final class JobRunner: @unchecked Sendable {
         for record in connections { record.connection.stop(); record.task?.cancel() }
         for record in connections { await record.task?.value }
         for helper in helpers { await helper.value }
+        environment.hostBudget.leave(request.jobID)
 
         if state.withLock({ $0.part != nil && $0.ending != .cancelled(deletePartFile: true) }) {
             await onDisk {
@@ -198,9 +203,11 @@ final class JobRunner: @unchecked Sendable {
         let refused = limit?.everRefused ?? false
         var best = last.controller.best?.connections
         if case .fixed = last.policy { best = nil }
-        if refused, let ceiling = limit?.ceiling(at: now) { best = min(best ?? ceiling, ceiling) }
+        // Also for a fixed number: the next download need not ask for what was refused.
+        let ceiling = refused ? limit?.ceiling(at: now) : nil
+        if let ceiling { best = min(best ?? ceiling, ceiling) }
         guard let best else { return }
-        await environment.hostProfiles.save(HostProfile(host: host, bestConnections: best, sawRefusals: refused))
+        await environment.hostProfiles.save(HostProfile(host: host, bestConnections: best, sawRefusals: refused, refusedAbove: ceiling))
     }
 
     // MARK: - Preparing
@@ -289,7 +296,11 @@ final class JobRunner: @unchecked Sendable {
                 }
                 return runtime
             }
-            state.controller = AdaptiveController(policy: state.policy, start: profile?.bestConnections ?? settings.adaptiveStart, now: now)
+            // What was learned a while ago is tried again; what was learned just now is taken as it is.
+            let isOld = profile.map { Date.now.timeIntervalSince($0.lastUsed) > Self.profileTrust } ?? false
+            state.controller = AdaptiveController(policy: state.policy, start: profile?.bestConnections ?? settings.adaptiveStart,
+                                                  isRemembered: isOld, now: now)
+            if let ceiling = profile?.refusedAbove { state.hosts[probe.finalURL.hostKey] = HostLimit(remembered: ceiling) }
             if let saved {
                 state.map = SegmentMap(segments: saved.state.segments.map { segment in
                     var segment = segment
@@ -503,9 +514,12 @@ final class JobRunner: @unchecked Sendable {
             }
             state.limiterActive = state.limiterWaited
             state.limiterWaited = false
-            state.controller.sample(bytes: bytes, limited: state.limiterActive, open: state.connections.count,
-                                    ceiling: state.hostCeiling(now), now: now)
-            closeSurplus(&state)
+            share(&state, now)
+            let ceiling = max(1, state.hostCeiling(now))
+            // Once every request has its answer, what was refused is known and nothing more is asked for.
+            if state.unanswered == 0 { state.controller.limit(to: max(ceiling, state.answered), now: now) }
+            state.controller.sample(bytes: bytes, limited: state.limiterActive, open: state.connections.count, ceiling: ceiling, now: now)
+            closeSurplus(&state, now)
 
             if let since = state.offlineSince, now - since >= Self.offlineLimit { state.ending.settle(.pausing(.networkUnavailable)) }
             let isWaiting = !state.connections.values.contains { $0.phase == .fetching }
@@ -528,12 +542,25 @@ final class JobRunner: @unchecked Sendable {
         wake()
     }
 
-    /// The controller stepped down or the owner lowered the number.
-    private func closeSurplus(_ state: inout JobState) {
+    /// Tells the other downloads what this one has on each host, and learns what they leave.
+    private func share(_ state: inout JobState, _ now: Duration) {
+        let hosts = Set(state.sources.filter { $0.isUsable(now) }.map(\.host))
+        var wants: [String: Int] = [:]
+        for host in hosts {
+            let open = state.openConnections(host: host)
+            // With one host, all that is wanted goes there; with several, only what is there is known.
+            wants[host] = hosts.count == 1 ? max(open, min(state.controller.target, state.hosts[host]?.ceiling(at: now) ?? .max)) : open
+        }
+        state.shares = environment.hostBudget.update(request.jobID, wants: wants)
+    }
+
+    /// The controller stepped down, the owner lowered the number, or another download wants its part.
+    private func closeSurplus(_ state: inout JobState, _ now: Duration) {
         let kept = state.connections.values.filter { !$0.isSurplus }
-        for record in kept.sorted(by: { $0.connection.id > $1.connection.id }).prefix(max(0, kept.count - state.controller.target)) {
+        let wanted = min(state.controller.target, max(1, state.shareCeiling(now)))
+        for record in kept.sorted(by: { $0.connection.id > $1.connection.id }).prefix(max(0, kept.count - wanted)) {
             state.connections[record.connection.id]?.isSurplus = true
-            state.hosts[state.sources[record.source].host, default: HostLimit()].lastLocalCancel = clock.elapsed()
+            state.hosts[state.sources[record.source].host, default: HostLimit()].cutShort(now)
             record.connection.stop()
             record.task?.cancel()
         }
@@ -541,10 +568,14 @@ final class JobRunner: @unchecked Sendable {
 
     private func openConnections(_ now: Duration) {
         state.withLock { state in
-            closeSurplus(&state)
+            closeSurplus(&state, now)
             if state.pendingMirrors > 0, now - state.startedAt < Self.mirrorGrace { return }
-            while state.connections.count < min(state.controller.target, max(1, state.hostCeiling(now))),
-                  state.ending == nil, state.map.hasWork(minSplit: state.minSplit),
+            let wanted = state.wanted(now)
+            let minSplit = state.minSplit
+            var unanswered = state.unanswered
+            let allowed = JobState.unansweredAllowed(answered: state.answered)
+            while state.connections.count < wanted, unanswered < allowed,
+                  state.ending == nil, state.map.hasWork(minSplit: minSplit),
                   let source = state.chooseSource(for: nil, now) {
                 let id = state.nextConnection
                 state.nextConnection += 1
@@ -560,6 +591,7 @@ final class JobRunner: @unchecked Sendable {
                 record.requestedAt = now
                 record.task = Task { await self.serve(connection, first: plan) }
                 state.connections[id] = record
+                unanswered += 1
             }
         }
     }
@@ -614,8 +646,11 @@ final class JobRunner: @unchecked Sendable {
     private func nextPlan(_ id: SegmentMap.ConnectionID) -> FetchPlan? {
         let now = clock.elapsed()
         return state.withLock { state in
-            guard state.ending == nil, let record = state.connections[id], !record.isSurplus,
-                  let source = state.chooseSource(for: record.source, now),
+            guard state.ending == nil, let record = state.connections[id], !record.isSurplus else { return nil }
+            // Refused, and meanwhile the host is known to take no more than it has: not asked again.
+            let host = state.sources[record.source].host
+            if record.excuses > 0, state.openConnections(host: host) > state.room(on: host, now) { return nil }
+            guard let source = state.chooseSource(for: record.source, now),
                   let plan = Self.claim(&state, connection: id, source: source, now: now) else { return nil }
             state.connections[id]?.source = source
             state.connections[id]?.phase = .fetching
@@ -694,24 +729,33 @@ final class JobRunner: @unchecked Sendable {
 
     private func refused(_ state: inout JobState, _ record: ConnectionRecord, _ host: String, _ retryAfter: Duration?, _ now: Duration) -> NextStep {
         var limit = state.hosts[host] ?? HostLimit()
-        if let cancel = limit.lastLocalCancel, now - cancel < .seconds(2) {
-            // The server may still be counting a connection we just closed.
-            limit.lastLocalCancel = nil
+        // The server may still be counting a connection we just closed. It needs a moment to see
+        // that it is gone, and the same request may be asked a few times while it does.
+        let isExcused = record.excuses > 0 ? record.excuses < Self.maximumExcuses : limit.excuse(now)
+        if isExcused {
             state.hosts[host] = limit
             state.grantWait(retryAfter, now: now)
-            let delay = max(retryAfter ?? .zero, nextDelay(&state, record.connection.id))
+            let delay = max(retryAfter ?? .zero, .milliseconds(250) * (1 << record.excuses))
+            state.connections[record.connection.id]?.excuses += 1
             state.connections[record.connection.id]?.phase = .backingOff
             return .backOff(delay)
         }
-        let open = state.openConnections(host: host)
-        let ceiling = limit.refuse(open: open, requestedAt: record.requestedAt, retryAfter: retryAfter,
+        // The connections that are being answered are what the host takes; this one is not among them.
+        let working = state.connections.values.count {
+            $0.connection.id != record.connection.id && $0.hasDelivered && state.sources[$0.source].host == host
+        }
+        let ceiling = limit.refuse(working: working, requestedAt: record.requestedAt, retryAfter: retryAfter,
                                    backOff: { BackOff.delay(attempt: $0, jitter: environment.jitter()) }, now: now)
         state.hosts[host] = limit
         if let ceiling {
+            // Requests that were to be asked again belong to this refusal, and are not asked again.
+            for (id, other) in state.connections where other.phase == .backingOff && other.excuses > 0 && state.sources[other.source].host == host {
+                state.connections[id]?.isSurplus = true
+            }
             state.grantWait(retryAfter, now: now)
-            // Connections that do deliver are kept, even above the new ceiling.
-            let working = state.connections.values.count { $0.phase == .fetching }
-            state.controller.refused(allowed: max(state.hostCeiling(now), working, 1), now: now)
+            // Requests that are still under way may be answered, and those connections are kept.
+            let fetching = state.connections.values.count { $0.phase == .fetching }
+            state.controller.refused(allowed: max(state.hostCeiling(now), fetching, 1), now: now)
             events.yield(.warning(.connectionsRefused(host: URL(string: "http://\(host)")?.displayHost ?? host, ceiling: ceiling)))
         }
         return .close
@@ -1011,13 +1055,23 @@ final class JobRunner: @unchecked Sendable {
     func end(of plan: FetchPlan) -> Int64? { state.withLock { $0.map.entry(plan.entry)?.segment.end } }
 
     func responseAccepted(_ connection: Connection, _ plan: FetchPlan) {
-        state.withLock { $0.hosts[plan.url.hostKey, default: HostLimit()].delivered() }
+        let now = clock.elapsed()
+        let isFirst = state.withLock { state in
+            let isFirst = state.connections[connection.id]?.hasDelivered == false
+            state.connections[connection.id]?.hasDelivered = true
+            state.connections[connection.id]?.excuses = 0
+            let host = plan.url.hostKey
+            state.hosts[host, default: HostLimit()].delivered(working: state.answered(host: host), now: now)
+            return isFirst
+        }
+        // The next connections of a step wait for this answer.
+        if isFirst { wake() }
     }
 
     /// The engine itself ends a response before its end.
     func cutShort(_ plan: FetchPlan) {
         let now = clock.elapsed()
-        state.withLock { $0.hosts[plan.url.hostKey, default: HostLimit()].lastLocalCancel = now }
+        state.withLock { $0.hosts[plan.url.hostKey, default: HostLimit()].cutShort(now) }
     }
 
     func charge(_ count: Int) -> [Debt] {
@@ -1092,17 +1146,18 @@ final class JobRunner: @unchecked Sendable {
         if state.isRunning, let total = state.map.total, speed > 1, now - state.startedAt >= .seconds(3) {
             eta = .seconds(min(Double(total - received) / speed, 1e12))
         }
+        let isBackingOff = state.connections.values.contains { $0.phase == .backingOff }
         let segments = state.map.entries.map { entry in
             let isActive = entry.owner != nil
             // What a waiting connection gave back stays marked until somebody takes it.
-            let isWaiting = !isActive && state.connections.values.contains { $0.phase == .backingOff }
+            let isWaiting = !isActive && isBackingOff
             return SegmentSnapshot(start: entry.segment.start, end: entry.segment.end, cursor: entry.segment.cursor,
                                    state: entry.segment.isComplete ? .complete : isActive ? .active : isWaiting ? .backingOff : .unassigned,
                                    sourceIndex: entry.segment.sourceIndex)
         }
         return JobProgress(jobID: jobID, received: received, total: state.map.total, bytesPerSecond: speed, eta: eta,
                            connectionsActive: state.connections.values.count { $0.phase == .fetching },
-                           connectionsTarget: min(state.controller.target, max(1, state.hostCeiling(now))),
+                           connectionsTarget: state.wanted(now),
                            resumable: state.isRanged, segments: segments,
                            sources: state.sources.indices.map { status(state, $0, now) }, limiterActive: state.limiterActive)
     }

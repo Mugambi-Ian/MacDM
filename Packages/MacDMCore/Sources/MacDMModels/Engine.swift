@@ -59,7 +59,7 @@ public struct EngineSettings: Sendable, Equatable {
     public var proxyBypass: [String]
 
     public init(_ settings: Settings = Settings()) {
-        adaptiveStart = min(max(settings.adaptiveStart, 1), ConnectionPolicy.maximumConnections)
+        adaptiveStart = min(max(settings.adaptiveStart, 1), ConnectionPolicy.usualMaximum)
         userAgent = settings.userAgent
         connectTimeout = settings.connectTimeout
         readIdleTimeout = settings.readIdleTimeout
@@ -242,14 +242,19 @@ public enum AdoptionOrigin: Codable, Sendable, Equatable {
 /// What the adaptive controller learned about a host (spec/01 section 6.4).
 public struct HostProfile: Codable, Sendable, Equatable {
     public var host: String
+    /// The fewest connections that were as fast as any number of them: where the next download starts.
     public var bestConnections: Int
     public var sawRefusals: Bool
+    /// The connections the host took when it refused more: what the next download does not exceed.
+    public var refusedAbove: Int?
     public var lastUsed: Date
 
-    public init(host: String, bestConnections: Int, sawRefusals: Bool = false, lastUsed: Date = Date.now.roundedToMilliseconds) {
+    public init(host: String, bestConnections: Int, sawRefusals: Bool = false, refusedAbove: Int? = nil,
+                lastUsed: Date = Date.now.roundedToMilliseconds) {
         self.host = host
         self.bestConnections = bestConnections
         self.sawRefusals = sawRefusals
+        self.refusedAbove = refusedAbove
         self.lastUsed = lastUsed
     }
 
@@ -258,6 +263,7 @@ public struct HostProfile: Codable, Sendable, Equatable {
         host = try c.decode(String.self, forKey: .host)
         bestConnections = try c.decode(Int.self, forKey: .bestConnections)
         sawRefusals = try c.value(.sawRefusals, or: false)
+        refusedAbove = try c.decodeIfPresent(Int.self, forKey: .refusedAbove)
         lastUsed = try c.value(.lastUsed, or: Date(timeIntervalSince1970: 0))
     }
 }

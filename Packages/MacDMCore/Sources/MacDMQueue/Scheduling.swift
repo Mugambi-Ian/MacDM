@@ -106,11 +106,13 @@ extension QueueController {
         setActivity(id, JobActivity(waitReason: reason))
     }
 
-    /// Step 8: a job's connection ceiling when the total is capped.
+    /// Step 8: a job's connection ceiling. An adaptive job may reach what the owner allows adaptive
+    /// downloads; any job has its part of the total, when the total is capped.
     func connectionPolicy(for job: Job) -> ConnectionPolicy {
+        var ceiling = job.connectionPolicy.maximum
+        if case .adaptive = job.connectionPolicy { ceiling = min(max(settings.adaptiveMaximum, 1), ConnectionPolicy.maximumConnections) }
         let running = jobs.values.count { $0.status == .running && $0.kind != .torrent }
-        guard settings.maxTotalConnections > 0, running > 0 else { return job.connectionPolicy }
-        let ceiling = min(job.connectionPolicy.maximum, max(1, settings.maxTotalConnections / running))
+        if settings.maxTotalConnections > 0, running > 0 { ceiling = min(ceiling, max(1, settings.maxTotalConnections / running)) }
         return switch job.connectionPolicy {
         case .adaptive: .adaptive(max: ceiling)
         case .fixed: .fixed(ceiling)

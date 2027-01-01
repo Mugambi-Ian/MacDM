@@ -127,7 +127,7 @@ struct MappedJob {
         var policy = ConnectionPolicy.default
         let connections = object.integer("connections")
         if object.bool("follows_default") != true, let connections {
-            policy = .fixed(Int(min(max(connections, 1), Int64(ConnectionPolicy.maximumConnections))))
+            policy = .fixed(Int(min(max(connections, 1), Int64(ConnectionPolicy.usualMaximum))))
         }
         var checksum: String?
         if let text = object.text("expected_sha256")?.lowercased() {

@@ -58,7 +58,8 @@ private func job(_ status: JobStatus) -> Job {
 
 @Test func connectionPolicyIsClamped() {
     #expect(ConnectionPolicy.fixed(0).maximum == 1)
-    #expect(ConnectionPolicy.adaptive(max: 500).maximum == 32)
+    #expect(ConnectionPolicy.adaptive(max: 500).maximum == 256)
+    #expect(ConnectionPolicy.default.maximum == 32)
     #expect(ConnectionPolicy.fixed(12).maximum == 12)
 }
 

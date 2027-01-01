@@ -137,6 +137,8 @@ public struct EngineEnvironment: Sendable {
     public var sessionFactory: SessionFactory
     /// Free bytes for a folder; nil when unknown. Tests replace it.
     var freeSpace: @Sendable (String) -> Int64? = Volume.freeSpace
+    /// One for all downloads of an engine: they share what each host is asked for.
+    var hostBudget = HostBudget()
     /// Factor for back-off delays, plus or minus 20 percent.
     var jitter: @Sendable () -> Double = { .random(in: 0.8...1.2) }
 

@@ -15,6 +15,7 @@ Options (any combination)
   norange=1            ignore Range, always 200
   chunked=1            chunked encoding, no Content-Length; implies norange
   throttle=BYTES       bytes per second, for each connection
+  line=BYTES           bytes per second for all responses for this name together, first come first served
   maxconns=N           503 with Retry-After: 1 while N responses for this name are in progress
   dropafter=BYTES      close the connection after this many body bytes of each response
   etag=V               fixed ETag, sent as given; V without quotes is quoted
@@ -180,6 +181,7 @@ class Server(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.active = {}
         self.counts = {}
+        self.lines = {}
 
     def server_bind(self):
         # Skips HTTPServer's reverse DNS lookup of the bound address.
@@ -294,6 +296,7 @@ class Handler(BaseHTTPRequestHandler):
         if refused:
             return self.plain(503, headers=[("Retry-After", "1")])
         self.key = key
+        self.line = key
         try:
             if 0 < count - int(options.get("after", 0)) <= int(options.get("failfirst", 0)):
                 return self.plain(int(options.get("failstatus", 500)), headers=self.retry_after(options))
@@ -407,8 +410,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_body(self, resource, offset, length, options, chunked):
         rate = int(options.get("throttle", 0))
+        line = int(options.get("line", 0))
         drop_after = int(options["dropafter"]) if "dropafter" in options else None
         step = max(1, min(CHUNK, rate // 20)) if rate else CHUNK
+        if line:
+            step = max(1, min(step, line // 20))
         started = time.monotonic()
         sent = 0
         while sent < length:
@@ -429,6 +435,13 @@ class Handler(BaseHTTPRequestHandler):
             elif sent == length:
                 # The client may act as soon as it has the last byte, so be ready for it.
                 self.release()
+            if line:
+                # Each piece waits for its turn on the line all responses share.
+                now = time.monotonic()
+                with self.server.lock:
+                    turn = max(self.server.lines.get(self.line, 0), now)
+                    self.server.lines[self.line] = turn + len(data) / line
+                time.sleep(turn - now)
             self.wfile.write(data)
             if rate:
                 time.sleep(max(0, started + sent / rate - time.monotonic()))

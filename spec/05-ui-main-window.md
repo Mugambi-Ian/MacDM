@@ -125,7 +125,7 @@ In order, with separators between groups; items are disabled, not hidden, when t
 2. Resume — Pause — Start Now — Retry
 3. Get Info (opens the details popover) — Copy Link — Copy File Path
 3a. Rename… — Move To… (section 3.2.1; for a download of any kind, torrents included)
-4. Update Link… — Add Mirror… — Set Speed Limit ▸ (None, 500 KB/s, 1 MB/s, 5 MB/s, Custom…) — Connections ▸ (Adaptive, 1, 4, 8, 16, 32)
+4. Update Link… — Add Mirror… — Set Speed Limit ▸ (None, 500 KB/s, 1 MB/s, 5 MB/s, Custom…) — Connections ▸ (Adaptive, 1, 4, 8, 16, 32, 64, 128, 256)
 5. Priority ▸ (High, Normal, Low) — Move to Top — Move to Bottom
 6. Category ▸ (the seven, plus Automatic)
 7. Verify Checksum… (M3) — Extract (M3)
@@ -200,7 +200,7 @@ Fields:
 | Save to | path control with "Choose…" (`fileImporter` for folders) | Default `downloadDirectory`; remembers the last 5 in a menu. |
 | Name | text field | Only with a single download. Placeholder is the probed name. Editing sets `explicitName`. |
 | Category | pop-up, default Automatic | |
-| Connections | pop-up: Adaptive (default), 1, 4, 8, 16, 32 | |
+| Connections | pop-up: Adaptive (default), 1, 4, 8, 16, 32, 64, 128, 256 | |
 | Start | checkbox "Start immediately" (default on) | Off adds as paused. |
 
 Disclosure "Advanced": Referer, User-Agent, extra headers (name/value rows), Cookie (secure field), Authorization (user name and password, or raw header), SHA-256, speed limit.
@@ -244,7 +244,7 @@ Anchored to the selected row (or the Get Info toolbar item when the row is not v
 Sections, top to bottom:
 
 1. **Header**: large file icon, name (editable in place until the download completes), status line.
-2. **Progress**: linear bar; "6.6 GB of 10.6 GB (62%)"; speed; time left; "16 connections (adaptive, up to 32)".
+2. **Progress**: linear bar; "6.6 GB of 10.6 GB (62%)"; speed; time left; "16 connections (adaptive, up to 32)", the ceiling being `settings.adaptiveMaximum`.
 3. **Segment map**: a `Canvas` 356 by 28 points representing the whole file. Completed ranges filled with the accent colour, in-progress heads slightly brighter, remaining ranges with the quaternary fill. With mirrors, each source uses a different accent opacity. Tooltip on hover: range and source host. Redraws at 4 Hz at most; static when not running. Accessibility: one element, label "Segment map", value "62 percent complete in 16 segments".
 4. **Speed chart**: Swift Charts line, last 60 s, 1 sample per second, y axis in MB/s. Hidden when not running.
 5. **Sources**: primary and mirrors, each with host, state dot, share of bytes; buttons "Update Link…" and "Add Mirror…".
@@ -278,7 +278,7 @@ File > "Import from Download Manager…". Width 560, a grouped form.
 | Tab | Symbol | Contents | Milestone |
 |---|---|---|---|
 | General | `gearshape` | Download folder; duplicate policy; sort into category folders; compact rows; launch at login; show menu bar item; show speed in menu bar; keep running when window closes; remove completed after N days | M1 (launch at login and menu bar in M2) |
-| Downloads | `bolt` | Default connections (Adaptive / fixed); adaptive start (slider 1 to 32); simultaneous downloads (stepper, 0 shown as "Unlimited"); total connection budget; User-Agent; timeouts; proxy and bypass list | M1 |
+| Downloads | `bolt` | Default connections (Adaptive / fixed, fixed 1 to 256); "Most connections when adaptive" (1 to 256, default 32; above 32 a note says that more are opened only where they make the download faster, and that some servers block an address that opens many); adaptive start (slider 1 to 32); simultaneous downloads (stepper, 0 shown as "Unlimited"); total connection budget; User-Agent; timeouts; proxy and bypass list | M1 |
 | Speed & Schedule | `calendar.badge.clock` | Global limit; default per-download limit; schedule windows editor (table of rows: days as 7 toggle chips, start, end, enabled); bandwidth windows editor (same plus limit); prevent sleep; pause on Low Data Mode; pause on hotspot | M2 |
 | Capture | `link` | Clipboard watching and auto-add; file types to capture (token field); minimum size; browser integration status, port, "Regenerate Token", "Set Up Browser Extension…" (spec/14), "Copy Pairing Token"; allowed and blocked sites | M2 |
 | Notifications | `bell` | The four notification settings; "Open Notification Settings…" | M2 |

@@ -146,6 +146,7 @@ public struct Settings: Codable, Sendable, Equatable {
     // Downloads (Turbo)
     public var defaultConnectionPolicy: ConnectionPolicy   // default .adaptive(max: 32)
     public var adaptiveStart: Int                     // default 8, 1...32
+    public var adaptiveMaximum: Int                   // default 32, 1...256; ceiling of every adaptive job (spec/01 section 6)
     public var maxRunningJobs: Int                    // default 3; 0 = unlimited
     public var maxTotalConnections: Int               // default 0 = unlimited
     public var userAgent: String                      // default "MacDM/1.0 (Macintosh)"

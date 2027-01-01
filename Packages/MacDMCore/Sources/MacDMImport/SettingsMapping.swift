@@ -43,7 +43,7 @@ struct SettingsMapping {
             guard let path = text.asAbsoluteDirectory else { return skip(key, "The download folder was not a full path and was left out.") }
             settings.downloadDirectory = path
             take(key)
-        case "default_connections": clamp(key, to: 1...Int64(ConnectionPolicy.maximumConnections), \.adaptiveStart)
+        case "default_connections": clamp(key, to: 1...Int64(ConnectionPolicy.usualMaximum), \.adaptiveStart)
         case "max_running_jobs": clamp(key, to: 0...10_000, \.maxRunningJobs)
         case "connect_timeout_secs": clamp(key, to: 5...120, \.connectTimeout)
         case "read_idle_timeout_secs": clamp(key, to: 10...600, \.readIdleTimeout)

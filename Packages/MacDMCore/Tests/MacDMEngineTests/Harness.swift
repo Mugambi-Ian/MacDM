@@ -102,7 +102,7 @@ final class Harness: Sendable {
     private let guardLog = LoopbackGuard.Log()
 
     init(content: RangeContent? = nil, settings: EngineSettings = EngineSettings(), clock: any Clock<Duration> = ContinuousClock(),
-         sessionFactory: SessionFactory? = nil, freeSpace: (@Sendable (String) -> Int64?)? = nil) throws {
+         sessionFactory: SessionFactory? = nil, freeSpace: (@Sendable (String) -> Int64?)? = nil, perHost: Int? = nil) throws {
         directory = try TemporaryDirectory()
         store = CheckingResumeStore(content: content)
         let guarded = SessionFactory { [guardLog] configuration, delegate, queue in
@@ -112,6 +112,7 @@ final class Harness: Sendable {
         var environment = EngineEnvironment(resumeStore: store, secrets: secrets, hostProfiles: profiles, settings: { settings }, clock: clock,
                                             sessionFactory: sessionFactory ?? guarded)
         if let freeSpace { environment.freeSpace = freeSpace }
+        if let perHost { environment.hostBudget = HostBudget(perHost: perHost) }
         environment.jitter = { 1 }
         engine = DownloadEngine(environment: environment)
     }

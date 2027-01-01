@@ -24,7 +24,7 @@ extension AppModel {
 
     /// The slider works in `Double`.
     var adaptiveStartSlider: Binding<Double> {
-        let plain = setting(\.adaptiveStart, in: SettingsRange.connections)
+        let plain = setting(\.adaptiveStart, in: SettingsRange.adaptiveStart)
         return Binding {
             Double(plain.wrappedValue)
         } set: { new in
@@ -131,6 +131,7 @@ extension AppModel {
 
 enum SettingsRange {
     static let connections = 1...ConnectionPolicy.maximumConnections
+    static let adaptiveStart = 1...ConnectionPolicy.usualMaximum
     static let runningJobs = 0...100
     static let totalConnections = 0...1_024
     static let connectTimeout = 5...120

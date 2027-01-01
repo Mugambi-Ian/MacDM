@@ -62,6 +62,7 @@ private var fullSettings: Settings {
     s.welcomeShown.toggle()
     s.defaultConnectionPolicy = .fixed(3)
     s.adaptiveStart = 4
+    s.adaptiveMaximum = 128
     s.maxRunningJobs = 0
     s.maxTotalConnections = 64
     s.userAgent = "UA"
@@ -253,6 +254,7 @@ private var fullSettings: Settings {
     #expect(s.downloadDirectory.hasSuffix("/Downloads"))
     #expect(s.duplicatePolicy == .number && s.showMenuBarItem && s.keepRunningWhenWindowCloses)
     #expect(s.defaultConnectionPolicy == .adaptive(max: 32) && s.adaptiveStart == 8 && s.maxRunningJobs == 3)
+    #expect(s.adaptiveMaximum == 32)
     #expect(s.userAgent == "MacDM/1.0 (Macintosh)")
     #expect((s.connectTimeout, s.readIdleTimeout, s.stallTimeout) == (15, 30, 120))
     #expect(s.captureMinimumSize == 5_242_880 && s.captureAPIPort == 47611 && s.captureAPIEnabled)

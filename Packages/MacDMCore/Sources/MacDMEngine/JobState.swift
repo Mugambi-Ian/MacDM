@@ -85,6 +85,10 @@ struct ConnectionRecord: Sendable {
     var bytesSinceFailure: Int64 = 0
     /// To be closed because there are more connections than wanted.
     var isSurplus = false
+    /// The server has accepted a request on it.
+    var hasDelivered = false
+    /// Refusals in a row that were put down to a connection the engine had just closed.
+    var excuses = 0
 }
 
 /// Everything about a running job that more than one thread touches. Protected by the job lock.
@@ -106,6 +110,8 @@ struct JobState: Sendable {
     var requests: RequestFactory
     var sources: [SourceRuntime] = []
     var hosts: [String: HostLimit] = [:]
+    /// What the other downloads leave of each host (`HostBudget`).
+    var shares: [String: Int] = [:]
     var connections: [SegmentMap.ConnectionID: ConnectionRecord] = [:]
     var nextConnection = 0
     var controller: AdaptiveController
@@ -152,18 +158,49 @@ struct JobState: Sendable {
     var total: Int64? { map.total }
     var aggregateSpeed: Double { meter.bytesPerSecond }
 
-    /// Section 5: 4 MiB, or 1 MiB on slow links.
+    /// Section 5: what one connection brings in four seconds, between 512 KiB and 4 MiB. Less is not
+    /// worth a request of its own; more would leave connections without work near the end.
     var minSplit: Int64 {
-        let speed = aggregateSpeed
-        return speed > 0 && speed < 1_048_576 ? 1_048_576 : 4 * 1_048_576
+        Self.minSplit(bytesPerSecond: aggregateSpeed, connections: connections.values.count { $0.phase == .fetching })
     }
+
+    static let smallestSplit: Int64 = 512 * 1024
+    static let largestSplit: Int64 = 4 * 1024 * 1024
+
+    static func minSplit(bytesPerSecond speed: Double, connections: Int) -> Int64 {
+        guard speed > 0 else { return largestSplit }
+        let each = speed / Double(max(1, connections))
+        return min(largestSplit, max(smallestSplit, SegmentMap.alignDown(Int64(min(each * 4, 1e12)))))
+    }
+
+    /// How many connections `host` takes: what it has refused, and what the other downloads leave.
+    func room(on host: String, _ now: Duration) -> Int {
+        min(hosts[host]?.ceiling(at: now) ?? ConnectionPolicy.maximumConnections, shares[host] ?? ConnectionPolicy.maximumConnections)
+    }
+
+    private func usableHosts(_ now: Duration) -> Set<String> { Set(sources.filter { $0.isUsable(now) }.map(\.host)) }
 
     /// The sum of what the usable hosts allow.
     func hostCeiling(_ now: Duration) -> Int {
-        let usable = Set(sources.filter { $0.isUsable(now) }.map(\.host))
-        let sum = usable.reduce(0) { $0 + (hosts[$1]?.ceiling(at: now) ?? ConnectionPolicy.maximumConnections) }
-        return min(sum, ConnectionPolicy.maximumConnections)
+        min(usableHosts(now).reduce(0) { $0 + room(on: $1, now) }, ConnectionPolicy.maximumConnections)
     }
+
+    /// The sum of what the other downloads leave, whatever the hosts have refused.
+    func shareCeiling(_ now: Duration) -> Int {
+        min(usableHosts(now).reduce(0) { $0 + (shares[$1] ?? ConnectionPolicy.maximumConnections) }, ConnectionPolicy.maximumConnections)
+    }
+
+    /// The connections to have now.
+    func wanted(_ now: Duration) -> Int { min(controller.target, max(1, hostCeiling(now))) }
+
+    /// Connections whose first request is still unanswered.
+    var unanswered: Int { connections.values.count { !$0.hasDelivered && $0.phase == .fetching } }
+    var answered: Int { connections.values.count { $0.hasDelivered } }
+    func answered(host: String) -> Int { connections.values.count { $0.hasDelivered && sources[$0.source].host == host } }
+
+    /// How many requests may wait for their first answer at a time: a server that refuses is asked
+    /// for a few connections too many, not for all of a large step.
+    static func unansweredAllowed(answered: Int) -> Int { max(8, answered / 4) }
 
     func openConnections(source: Int) -> Int { connections.values.count { $0.source == source } }
     func openConnections(host: String) -> Int { connections.values.count { sources[$0.source].host == host } }
@@ -174,7 +211,7 @@ struct JobState: Sendable {
             guard source.isUsable(now), now >= (hosts[source.host]?.notBefore ?? .zero) else { return false }
             if source.index == current { return true }
             if source.isOnProbation, openConnections(source: source.index) > 0 { return false }
-            return openConnections(host: source.host) < (hosts[source.host]?.ceiling(at: now) ?? .max)
+            return openConnections(host: source.host) < room(on: source.host, now)
         }
         let candidates = sources.filter { has(roomOn: $0) }
         guard !candidates.isEmpty else { return nil }

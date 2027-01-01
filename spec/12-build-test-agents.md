@@ -107,6 +107,7 @@ Behaviours selectable per path or query (`/f/<name>?size=…&seed=…&…`):
 | `norange=1` | Ignores `Range`, always `200`. |
 | `chunked=1` | No `Content-Length`. |
 | `throttle=<bytes/s>` | Per-connection rate limit. |
+| `line=<bytes/s>` | Rate limit for all responses for this name together, first come first served: a line that is full. |
 | `maxconns=<n>` | `503` with `Retry-After: 1` beyond n concurrent connections. |
 | `dropafter=<bytes>` | Closes the connection after that many bytes of each response. |
 | `etag=<v>` / `etagflip=<n>` | Fixed ETag; or change ETag after n requests. |

@@ -134,6 +134,27 @@ import Testing
     #expect(await h.engine.policies[ids[2]] == .default)
 }
 
+/// The ceiling of adaptive downloads is the owner's setting, also for downloads that are running.
+@Test func Q14_theAdaptiveCeilingFollowsTheSetting() async throws {
+    let h = try await Harness.started { $0.adaptiveMaximum = 128 }
+    let ids = await h.add(2)
+    await h.expectActive(ids)
+    for request in await h.engine.started { #expect(request.connectionPolicy == .adaptive(max: 128)) }
+
+    await h.queue.update(ids[1], .connectionPolicy(.fixed(6)))
+    await eventually { await h.engine.policies[ids[1]] == .fixed(6) }
+    try await h.settings.update { $0.adaptiveMaximum = 256 }
+    await h.queue.settingsDidChange()
+    #expect(await h.engine.policies[ids[0]] == .adaptive(max: 256))
+    #expect(await h.engine.policies[ids[1]] == .fixed(6))
+
+    // The total, when it is capped, still comes first.
+    try await h.settings.update { $0.maxTotalConnections = 64 }
+    await h.queue.settingsDidChange()
+    #expect(await h.engine.policies[ids[0]] == .adaptive(max: 32))
+    #expect(await h.engine.policies[ids[1]] == .fixed(6))
+}
+
 @Test func Q15_moveChangesTheStartOrder() async throws {
     let h = try await Harness.started { $0.maxRunningJobs = 1 }
     let ids = await h.add(4)

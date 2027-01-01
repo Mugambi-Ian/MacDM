@@ -342,10 +342,13 @@ public enum ConnectionPolicy: Codable, Sendable, Equatable {
     case adaptive(max: Int)
     case fixed(Int)
 
-    public static let maximumConnections = 32
-    public static let `default` = ConnectionPolicy.adaptive(max: maximumConnections)
+    /// The most connections one download, and all downloads together on one host, may have.
+    public static let maximumConnections = 256
+    /// The ceiling of an adaptive download unless the owner sets another (`Settings.adaptiveMaximum`).
+    public static let usualMaximum = 32
+    public static let `default` = ConnectionPolicy.adaptive(max: usualMaximum)
 
-    /// The connection ceiling, always within 1...32 whatever was stored.
+    /// The connection ceiling, always within 1...256 whatever was stored.
     public var maximum: Int {
         switch self {
         case .adaptive(let max): min(Swift.max(max, 1), Self.maximumConnections)
@@ -359,7 +362,7 @@ public enum ConnectionPolicy: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(String.self, forKey: .type)
         switch type {
-        case "adaptive": self = .adaptive(max: try c.value(.max, or: Self.maximumConnections))
+        case "adaptive": self = .adaptive(max: try c.value(.max, or: Self.usualMaximum))
         case "fixed": self = .fixed(try c.decode(Int.self, forKey: .count))
         default: throw c.unknownType(.type, type)
         }

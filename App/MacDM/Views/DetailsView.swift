@@ -129,8 +129,8 @@ struct DetailsView: View {
                 }
             }
             if let progress = row.progress, row.isRunning, job.kind != .torrent {
-                if case .adaptive(let maximum) = job.connectionPolicy {
-                    Text("\(progress.connectionsActive) connections (adaptive, up to \(maximum))")
+                if case .adaptive = job.connectionPolicy {
+                    Text("\(progress.connectionsActive) connections (adaptive, up to \(model.settings.adaptiveMaximum))")
                 } else {
                     Text("\(progress.connectionsActive) connections")
                 }

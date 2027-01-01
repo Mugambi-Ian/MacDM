@@ -26,6 +26,13 @@ struct DownloadsSettingsView: View {
             if !model.usesAdaptiveConnections.wrappedValue {
                 NumberField(title: "Connections per download", value: model.fixedConnections, range: SettingsRange.connections)
             }
+            NumberField(title: "Most connections when adaptive", value: model.setting(\.adaptiveMaximum, in: SettingsRange.connections),
+                        range: SettingsRange.connections, step: 8)
+            if model.settings.adaptiveMaximum > ConnectionPolicy.usualMaximum {
+                Text("More than 32 are opened only where each step up to them makes the download faster, and are closed again when they stop doing so. Some servers block an address that opens many connections.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             LabeledContent("Adaptive start") {
                 HStack {
                     Slider(value: model.adaptiveStartSlider, in: 1...32, step: 1) { Text("Adaptive start") }

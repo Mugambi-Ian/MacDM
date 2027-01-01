@@ -202,7 +202,7 @@ struct ConnectionChoice: Hashable {
     /// 0: adaptive.
     var count: Int
 
-    static let all = [0, 1, 4, 8, 16, 32].map(ConnectionChoice.init)
+    static let all = [0, 1, 4, 8, 16, 32, 64, 128, 256].map(ConnectionChoice.init)
 
     var policy: ConnectionPolicy { count == 0 ? .default : .fixed(count) }
     var title: String { count == 0 ? String(localized: "Adaptive") : count.formatted() }

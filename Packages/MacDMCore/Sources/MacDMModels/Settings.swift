@@ -37,6 +37,9 @@ public struct Settings: Codable, Sendable, Equatable {
     public var defaultConnectionPolicy: ConnectionPolicy = .default
     /// 1...32.
     public var adaptiveStart: Int = 8
+    /// The most connections an adaptive download may reach, 1...256. More than 32 are opened only
+    /// where each step up to them has been seen to pay.
+    public var adaptiveMaximum: Int = ConnectionPolicy.usualMaximum
     /// 0: unlimited.
     public var maxRunningJobs: Int = 3
     /// 0: unlimited.
@@ -169,7 +172,7 @@ public struct Settings: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case downloadDirectory, duplicatePolicy, sortIntoCategoryFolders, compactRows, launchAtLogin, checkForUpdates,
             showMenuBarItem, showSpeedInMenuBar, keepRunningWhenWindowCloses, removeCompletedAfterDays,
-            confirmQuitWhileDownloading, welcomeShown, defaultConnectionPolicy, adaptiveStart,
+            confirmQuitWhileDownloading, welcomeShown, defaultConnectionPolicy, adaptiveStart, adaptiveMaximum,
             maxRunningJobs, maxTotalConnections, userAgent, connectTimeout, readIdleTimeout, stallTimeout,
             proxy, proxyBypass, globalLimit, defaultJobLimit, limitEnabled, scheduleWindows, bandwidthWindows,
             preventSleepWhileDownloading, pauseOnConstrainedNetwork, pauseOnExpensiveNetwork, clipboardWatch,
@@ -208,6 +211,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.read(&welcomeShown, .welcomeShown)
         try c.read(&defaultConnectionPolicy, .defaultConnectionPolicy)
         try c.read(&adaptiveStart, .adaptiveStart)
+        try c.read(&adaptiveMaximum, .adaptiveMaximum)
         try c.read(&maxRunningJobs, .maxRunningJobs)
         try c.read(&maxTotalConnections, .maxTotalConnections)
         try c.read(&userAgent, .userAgent)
@@ -296,6 +300,7 @@ public struct Settings: Codable, Sendable, Equatable {
         try c.encode(welcomeShown, forKey: .welcomeShown)
         try c.encode(defaultConnectionPolicy, forKey: .defaultConnectionPolicy)
         try c.encode(adaptiveStart, forKey: .adaptiveStart)
+        try c.encode(adaptiveMaximum, forKey: .adaptiveMaximum)
         try c.encode(maxRunningJobs, forKey: .maxRunningJobs)
         try c.encode(maxTotalConnections, forKey: .maxTotalConnections)
         try c.encode(userAgent, forKey: .userAgent)
