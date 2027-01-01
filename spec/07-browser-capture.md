@@ -132,6 +132,8 @@ background.js           service worker
 content.js              link interception and media scan (Safari path; optional on Chromium)
 popup.html / popup.js   toolbar popup
 options.html / options.js
+ui.css                  the look of both pages (4.11)
+lib/                    the logic, in parts that tests can run without a browser
 icons/
 ```
 
@@ -155,8 +157,13 @@ icons/
 | `sendCookies` | false | |
 | `bypassKey` | `alt` | Holding this key lets the browser handle the download |
 | `disabledSites` | [] | Hosts where capture is off |
+| `showPageNote` | true | Show a note on the page when a download is sent to MacDM (4.10) |
 
 File types, minimum size, and site lists come from `GET /settings/capture`, cached for 60 s.
+
+Besides the options the extension keeps what it tells the owner (4.9): `recent` in
+`chrome.storage.local`, the five latest downloads it sent, and `counts` in `chrome.storage.session`,
+which the browser forgets when it quits.
 
 ### 4.3 Chromium: taking over downloads
 
@@ -178,7 +185,7 @@ If all pass:
 2. Only on a `201` response: `chrome.downloads.cancel(id)` then `chrome.downloads.erase({ id })`.
 3. On any failure or timeout (1.5 s): call the `suggest()` callback unchanged so the browser download proceeds. The owner never loses a download because MacDM was unreachable.
 
-A brief badge ("✓" for 2 s) on the toolbar icon confirms a hand-off.
+The owner is told of every hand-off in three places: the badge, the popup and the page (4.9, 4.10).
 
 ### 4.4 Safari: no downloads API
 
@@ -201,16 +208,72 @@ Safari does not provide `downloads`. Capture works through:
 
 - Chromium: `chrome.webRequest.onHeadersReceived` (non-blocking) records, per tab, requests whose URL path ends in `.m3u8` or `.mpd`, or whose content type is `application/vnd.apple.mpegurl`, `application/x-mpegURL`, `application/dash+xml`, or starts with `video/` with a length above 1 MiB. Keep the last 20 per tab; clear on navigation.
 - Safari (where `webRequest` in a non-persistent worker is unreliable): `content.js` scans `video` and `source` elements and `performance.getEntriesByType("resource")` names for the same patterns every 3 s while the tab is visible.
-- The toolbar badge shows the count. The popup lists each item with host, type, and a "Download" button, which posts with `kind` `hls` or `dash`, the page URL as referrer, and the request's user agent.
+- The toolbar badge shows the count, in gray, on that tab, while no download waits to be looked at (4.9). The popup lists each item with host, type, and a "Download" button, which posts with `kind` `hls` or `dash`, the page URL as referrer, and the request's user agent.
 - Until M3 ships, playlist items are hidden and only direct `video/*` files are listed.
 
 ### 4.7 Popup
 
-Width 320: connection state ("Connected" / "MacDM is not running" / "Not paired — open Options"); master switch; "Disable on this site" toggle; detected media list; up to 5 active downloads from `GET /jobs?state=active` with progress; "Open MacDM" (opens `macdm://show`).
+Width 340. From the top:
+
+1. The icon, the name, and the connection as a pill with a dot: green "Connected", gray "MacDM is not running", orange "Not paired". Not paired adds a card with a "Pair…" button, which opens the options page.
+2. A card with two switches: "Capture downloads" (the master switch) and "Disable on this site", with the host under it.
+3. **Downloads**: the five latest downloads this browser profile sent to MacDM, newest first (4.9). The header says how many went to MacDM since the browser was opened ("Downloads · 5") and has "View All", which opens `macdm://show`: the whole list is in the app, not here.
+   - A row shows a mark, the name ("12 links" for several sent together), how long ago, and its status, without the site it came from (owner, 2026-12-29): "Sent" (green check), "MacDM is asking you" (orange), "Some were not sent" or "Not sent" (red).
+   - A row is a button. It opens `macdm://show?id=<id>` when the row has MacDM's id of the download, else `macdm://show`.
+   - A row whose id is among the jobs of `GET /jobs?state=active` shows that job instead of "Sent": "Downloading", "Waiting", "Paused" or "Finishing", the percentage, and a thin bar. This is the one request the popup makes of the app, every 3 s; the app's other downloads are not listed.
+   - For its first 10 s the newest row stands out, tinted in the colour of its mark, so that someone who opens the popup right after a click sees at once what became of it.
+4. "Media on this page" (4.6) and, where there is no downloads API, "Links on this page" (4.4): name, host, and a "Download" button that becomes "Sent" or "Failed".
+5. "Open MacDM" (opens `macdm://show`) and "Options".
+
+A section with nothing in it is not shown. A name that is too long is cut with an ellipsis and whole in the tooltip.
 
 ### 4.8 Options page
 
-Token field with Paste and Test buttons; port; the toggles from 4.2; the bypass key picker; the disabled-sites list. A short explanation of what is sent to MacDM and that nothing leaves the Mac.
+One column, at most 640 wide: the icon, the name and one line about what the extension does, then cards.
+
+- **Pairing**: the token field with Paste and Test, the port, and the result of the test as a line with a green or red dot.
+- **Capture**: the toggles from 4.2, each a row with a switch and its explanation under the label, and the bypass key picker.
+- **Feedback**: "Show a note on the page when a download is sent to MacDM" (`showPageNote`).
+- **Disabled sites**: the list, one host per line.
+- A short explanation of what is sent to MacDM, that nothing leaves the Mac, and what the extension keeps (4.9).
+
+### 4.9 What the owner is told of a hand-off
+
+Every way of sending says what became of it: a download taken over (4.3), a clicked link (4.4), a context-menu item (4.5) and a "Download" button of the popup. A download the browser keeps because no rule captures it is not a hand-off and says nothing.
+
+| Outcome | When | Badge | Row in the popup | Note on the page |
+|---|---|---|---|---|
+| sent | MacDM has it (`ids` or `duplicates`) | counted | "Sent" | "Downloading" |
+| asked | MacDM puts a question first (`confirm`, or `completed`) | counted | "MacDM is asking you" | "MacDM is asking you" |
+| partial | some links of a request were left out or refused | the others are counted; "!" | "Some were not sent" | none |
+| failed | nothing went to MacDM | "!" | "Not sent" | none |
+
+**Badge.** It shows the number of downloads this browser sent to MacDM that the owner has not looked at yet, white on green: "1", "12", "99+" above 99. Several links sent together add their number. Opening the popup is looking: the popup tells the background, and the count goes. The count is kept in `chrome.storage.session`, so it outlives the service worker and ends with the browser.
+
+- A failure shows "!" on red for 4 s. Then the badge goes back to the count, or to nothing.
+- The media count of 4.6 shares the badge. An unseen count wins; a tab's media count, on gray, shows only while nothing is unseen, and comes back when the popup was opened.
+- Where a browser has no badge colours the text is shown all the same.
+
+**Rows.** The five latest hand-offs are kept in `chrome.storage.local`, so they are still there after the browser was restarted. A row holds the name, the time, the outcome, the number of links when there were several, and MacDM's id of the download when one download was sent and the answer names exactly one id. The id is put into a `macdm://show` link only if it is a UUID. Never kept: the address, the page's address, cookies.
+
+**Private windows.** Nothing from a private window is counted or kept. There the badge shows "✓" on green for 4 s instead, and the page its note.
+
+### 4.10 The note on the page
+
+A small card at the top right of the tab where the download was sent from: a green check, "Downloading" (owner, 2026-12-29: it says what happens to the file, not where it was sent), and under it the file name, or "12 links" for several. "MacDM is asking you" has an orange mark. It fades in, stays about 3.5 s and fades out. It never takes the focus or a click, is announced as a status, follows light and dark, and does not move under Reduce Motion. Only one is shown at a time, and only by the page itself, not by a frame in it. Off with `showPageNote`.
+
+- It lives in a closed shadow root on an element of its own, is styled with a constructed stylesheet, and sets its words as text. A page's styles or Content-Security-Policy do not reach it, and the page cannot read it.
+- The background first asks `content.js` in that tab, where it is registered. If nobody answers, it runs the same function there with `chrome.scripting.executeScript`, which the browser allows on a page the owner just used the extension on (`activeTab`) and on every page once access to all websites was given. If that is refused, nothing happens: the badge and the popup still say it. No permission is asked for the note.
+- A taken-over download names no tab. Its note goes to the tab in front, unless only one of the two is private.
+
+### 4.11 Look of the pages
+
+The popup and the options page follow the look of Apple's web pages, without any of Apple's artwork or words: the system font, a light gray page (black in dark mode) with white rounded cards whose rows are parted by hairlines, switches for every on/off choice, blue pill buttons, gray pills for the lesser action, blue text for links, a blue ring on what has the keyboard focus.
+
+- Every switch is the real checkbox, drawn as a switch: it keeps its label, the keyboard and the focus ring.
+- Light and dark follow the system. Text contrast is at least 4.5:1 in both; a state is never told by colour alone.
+- Motion is short (150 to 250 ms) and off under Reduce Motion.
+- One stylesheet, no images beyond the icons, no fonts or anything else from outside, no inline style or script: the content security policy of 4.1 stays as it is.
 
 ---
 
@@ -303,3 +366,6 @@ Server tests use raw sockets against `CaptureServer` on a random port.
 | C14 | Safari end to end | Context menu and click interception both add the job. |
 | C15 | `macdm://add?url=…` from a web page | Add sheet appears; nothing is added without confirmation. |
 | C16 | Shortcuts "Add Download" | Job added; result returned. |
+| C17 | Hand-offs of 1 file and of 12 links, then the popup is opened | Badge "1", then "13" on green, then empty; a new service worker shows the same count; a private window adds nothing. |
+| C18 | Six files sent, the browser restarted | The popup lists the latest five, by name; a click on a row opens `macdm://show?id=…` for a download MacDM named, else `macdm://show`; storage holds no address. |
+| C19 | A hand-off on a page with the content script, without it, and on a page the extension may not touch | A note by message; a note by `executeScript`; no note and no error. None with `showPageNote` off. |

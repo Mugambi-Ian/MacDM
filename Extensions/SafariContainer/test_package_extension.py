@@ -55,6 +55,14 @@ class PackageTests(unittest.TestCase):
         self.assertFalse((self.out / "tests").exists())
         self.assertTrue((self.out / "lib" / "background-core.js").is_file())
 
+    def test_both_copies_hold_what_the_pages_and_the_content_script_load(self):
+        for variant in ("chromium", "safari"):
+            package(variant, SOURCE, self.out)
+            for name in ("ui.css", "popup.html", "options.html", "content.js", "lib/match.js",
+                         "lib/toast.js", "lib/recent.js", "icons/icon32.png", "icons/icon48.png",
+                         "icons/icon128.png"):
+                self.assertTrue((self.out / name).is_file(), f"{variant}: {name}")
+
     def test_folders_match_the_ones_project_yml_names(self):
         # The Safari target lists lib and icons as folders; any other folder would be flattened.
         package("safari", SOURCE, self.out)

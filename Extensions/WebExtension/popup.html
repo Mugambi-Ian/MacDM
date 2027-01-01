@@ -5,26 +5,54 @@
   <title>MacDM</title>
   <link rel="stylesheet" href="ui.css">
 </head>
-<body class="popup">
-  <p id="connection" role="status">Checking…</p>
-  <label><input type="checkbox" id="enabled"> Capture downloads</label>
-  <label id="site-row" hidden><input type="checkbox" id="site-disabled"> Disable on this site</label>
-  <section id="media-section" hidden>
-    <h2>Media on this page</h2>
-    <ul id="media"></ul>
+<body class="popup loading">
+  <header class="bar">
+    <img class="app-icon" src="icons/icon32.png" srcset="icons/icon32.png 1x, icons/icon48.png 2x" width="24" height="24" alt="">
+    <h1>MacDM</h1>
+    <p id="connection" class="pill" role="status" data-state="checking">Checking…</p>
+  </header>
+
+  <section id="pair-card" class="card notice" hidden>
+    <p>Pair this browser with MacDM to send it downloads.</p>
+    <button id="pair" class="button small" type="button">Pair…</button>
   </section>
-  <section id="links-section" hidden>
-    <h2>Links on this page</h2>
-    <ul id="links"></ul>
+
+  <section class="card" aria-label="Capture">
+    <div class="row">
+      <label class="title" for="enabled">Capture downloads</label>
+      <input type="checkbox" role="switch" class="switch" id="enabled">
+    </div>
+    <div class="row" id="site-row" hidden>
+      <div class="text">
+        <label class="title" for="site-disabled">Disable on this site</label>
+        <span class="note" id="site-host"></span>
+      </div>
+      <input type="checkbox" role="switch" class="switch" id="site-disabled" aria-describedby="site-host">
+    </div>
   </section>
-  <section id="jobs-section" hidden>
-    <h2>Downloading</h2>
-    <ul id="jobs"></ul>
+
+  <section id="downloads-section" aria-labelledby="downloads-title" hidden>
+    <div class="head">
+      <h2 id="downloads-title">Downloads</h2>
+      <button id="view-all" class="link" type="button" title="Show all downloads in MacDM">View All</button>
+    </div>
+    <ul id="downloads" class="card list"></ul>
   </section>
-  <p class="row">
-    <button id="open-app" type="button">Open MacDM</button>
-    <button id="open-options" type="button">Options…</button>
-  </p>
+
+  <section id="media-section" aria-labelledby="media-title" hidden>
+    <div class="head"><h2 id="media-title">Media on this page</h2></div>
+    <ul id="media" class="card list"></ul>
+  </section>
+
+  <section id="links-section" aria-labelledby="links-title" hidden>
+    <div class="head"><h2 id="links-title">Links on this page</h2></div>
+    <ul id="links" class="card list"></ul>
+  </section>
+
+  <footer class="actions">
+    <button id="open-app" class="button" type="button">Open MacDM</button>
+    <button id="open-options" class="button secondary" type="button">Options</button>
+  </footer>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

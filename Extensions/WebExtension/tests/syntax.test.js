@@ -2,7 +2,7 @@
 import { test } from "./harness.js";
 
 test("every module parses", () => {
-  for (const path of ["background.js", "popup.js", "options.js", "platform.js"]) {
+  for (const path of ["background.js", "popup.js", "options.js", "platform.js", "lib/recent.js"]) {
     checkModuleSyntax(readFile(`../${path}`));
   }
 });

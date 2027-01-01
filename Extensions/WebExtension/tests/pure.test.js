@@ -2,6 +2,10 @@ import { equal, ok, test } from "./harness.js";
 import { decideLocal, decideWithSettings } from "../lib/decide.js";
 import { addMedia, classifyResponse, visibleMedia } from "../lib/media.js";
 import { readOptions } from "../lib/options.js";
+import {
+  addEntry, badgeCount, describe, entryFor, isFresh, isJobId, jobIdOf, noteFor, outcomeOf, readCounts,
+  readRecent, relativeTime, showLink, withProgress,
+} from "../lib/recent.js";
 import { buildJob, buildRequest, byteLength, kindForURL, selectionURLs } from "../lib/request.js";
 
 const M = globalThis.MacDMMatch;
@@ -124,4 +128,100 @@ test("options default by platform and reject bad values", () => {
   equal(readOptions({}, { interceptClicksByDefault: true }).interceptClicks, true);
   const read = readOptions({ token: "bad token\r\n", port: 99999, bypassKey: "x", disabledSites: ["https://A.test/", ""] }, {});
   equal([read.token, read.port, read.bypassKey, read.disabledSites], ["", 47611, "alt", ["a.test"]]);
+  equal([readOptions({}, {}).showPageNote, readOptions({ showPageNote: false }, {}).showPageNote], [true, false]);
+  equal(readOptions({ showPageNote: "no" }, {}).showPageNote, true);
+});
+
+const JOB = "0a1b2c3d-0000-4000-8000-00000000abcd";
+
+test("recent: what became of a request", () => {
+  const outcome = (ok, taken, omitted) => outcomeOf({ ok, taken, omitted });
+  equal([outcome(true, true, 0), outcome(true, false, 0), outcome(true, true, 2), outcome(false, false, 0)],
+    ["sent", "asked", "partial", "failed"]);
+});
+
+test("recent: a row names the file or counts the links, and never holds an address", () => {
+  equal(describe([{ url: "https://dl.h.test/a/b%20c.zip?token=1#x" }]), { name: "b c.zip" });
+  equal(describe([{ url: "https://h.test/get?id=5", filename: "/tmp/Real Name.iso" }]), { name: "Real Name.iso" });
+  equal(describe([{ url: "https://h.test/" }]), { name: "h.test" });
+  equal(describe([{ url: "magnet:?xt=urn:btih:abc&dn=Some+Film%20%281080p%29&tr=x" }]), { name: "Some Film (1080p)" });
+  equal(describe([{ url: "magnet:?xt=urn:btih:abc" }]), { name: "Magnet link" });
+  equal(describe([{ url: "magnet:?xt=urn:btih:abc&dn=%zz" }]).name, "Magnet link");
+  const links = Array.from({ length: 12 }, (_, n) => ({ url: `https://cdn.test/${n}.zip`, referrer: "https://page.test/list?q=1" }));
+  equal(describe(links), { name: "12 links" });
+  equal(Object.keys(describe(links.map(({ url }) => ({ url })))), ["name"]);
+  equal(describe([{ url: `https://h.test/${"a".repeat(500)}.zip` }]).name.length, 200);
+});
+
+test("recent: an entry keeps the id of one sent download only", () => {
+  const sent = { ok: true, taken: true, omitted: 0, id: JOB };
+  equal(entryFor([{ url: "https://h.test/a.zip" }], sent, 5), { name: "a.zip", at: 5, outcome: "sent", id: JOB });
+  equal(entryFor([{ url: "https://h.test/a.zip" }], { ...sent, taken: false }, 5).id, undefined);
+  equal(entryFor([{ url: "https://h.test/a.zip" }], { ...sent, id: "1" }, 5).id, undefined);
+  const batch = entryFor([{ url: "https://h.test/a.zip" }, { url: "https://h.test/b.zip" }], sent, 5);
+  equal([batch.name, batch.count], ["2 links", 2]);
+  equal(jobIdOf(1, { ids: [JOB] }), JOB);
+  equal(jobIdOf(1, { ids: [], duplicates: [JOB] }), JOB);
+  for (const json of [{ ids: [JOB, JOB] }, { ids: [JOB], duplicates: [JOB] }, { completed: [JOB] }, { ids: "x" }, null]) {
+    equal(jobIdOf(1, json), undefined);
+  }
+  equal(jobIdOf(2, { ids: [JOB] }), undefined);
+});
+
+test("recent: only an id of MacDM's kind goes into a link to the app", () => {
+  ok(isJobId(JOB) && isJobId(JOB.toUpperCase()));
+  for (const bad of ["", "1", `${JOB}&url=https://x.test/`, ` ${JOB}`, `${JOB}\n`, JOB.replace("a", "g"), 5, null]) {
+    ok(!isJobId(bad), String(bad));
+    equal(showLink(bad), "macdm://show");
+  }
+  equal([showLink(JOB), showLink()], [`macdm://show?id=${JOB}`, "macdm://show"]);
+});
+
+test("recent: five rows are kept, newest first, and stored rows are checked", () => {
+  let list = [];
+  for (let n = 0; n < 7; n++) list = addEntry(list, { name: `f${n}`, at: n, outcome: "sent" });
+  equal(list.map((e) => e.name), ["f6", "f5", "f4", "f3", "f2"]);
+  equal(readRecent(list), list);
+  equal(readRecent([
+    { name: "a", host: "h.test", at: 1, outcome: "sent", id: JOB, count: 1, url: "https://h/a?secret", cookies: "c" },
+    { name: "b", at: 2, outcome: "asked", id: "bad", count: 12 },
+    { name: "c", at: 3, outcome: "done" }, { name: 5, at: 3, outcome: "sent" },
+    { name: "d", at: "3", outcome: "sent" }, null, "x",
+  ]), [{ name: "a", at: 1, outcome: "sent", id: JOB }, { name: "b", at: 2, outcome: "asked", count: 12 }]);
+  equal([readRecent(undefined), readRecent({})], [[], []]);
+});
+
+test("recent: counts and what the badge writes", () => {
+  equal(readCounts({ sent: 5, unseen: 2 }), { sent: 5, unseen: 2 });
+  equal([readCounts(), readCounts({ sent: -1, unseen: 1.5 }), readCounts("x")].map((c) => [c.sent, c.unseen]), [[0, 0], [0, 0], [0, 0]]);
+  equal([0, 1, 12, 99, 100, 5000].map(badgeCount), ["", "1", "12", "99", "99+", "99+"]);
+});
+
+test("recent: rows take the progress of the app's active downloads", () => {
+  const rows = [
+    { name: "a", at: 1, outcome: "sent", id: JOB },
+    { name: "b", at: 2, outcome: "sent", id: JOB.replace("0a", "0b") },
+    { name: "c", at: 3, outcome: "asked" },
+  ];
+  const job = (status, fraction) => ({ id: JOB.toUpperCase(), name: "a", status, fraction });
+  equal(withProgress(rows, [job("running", 0.25), { id: "other" }, null]).map((r) => [r.activity, r.fraction]),
+    [["Downloading", 0.25], [undefined, undefined], [undefined, undefined]]);
+  equal(["queued", "waiting", "paused", "processing", "new"].map((s) => withProgress(rows, [job(s, 2)])[0].activity),
+    ["Waiting", "Waiting", "Paused", "Finishing", "Downloading"]);
+  equal([withProgress(rows, [job("running", 2)])[0].fraction, withProgress(rows, [job("running")])[0].fraction], [1, null]);
+  equal([withProgress(rows, undefined), withProgress(rows, "x")], [rows, rows]);
+});
+
+test("recent: times are said roughly, and the newest stands out for 10 s", () => {
+  const ago = (ms) => relativeTime(1000000 - ms, 1000000);
+  equal([0, 59999, 60000, 119999, 59 * 60000, 3600000, 23 * 3600000, 24 * 3600000, 72 * 3600000, -5000].map(ago),
+    ["just now", "just now", "1 min ago", "1 min ago", "59 min ago", "1 hr ago", "23 hr ago", "yesterday", "3 days ago", "just now"]);
+  equal([isFresh({ at: 1000 }, 10999), isFresh({ at: 1000 }, 11000)], [true, false]);
+});
+
+test("recent: the page is told of what went to MacDM only", () => {
+  const entry = (outcome) => ({ name: "12 links", at: 1, outcome });
+  equal(noteFor(entry("sent")), { title: "Downloading", detail: "12 links", tone: "sent" });
+  equal(noteFor(entry("asked")), { title: "MacDM is asking you", detail: "12 links", tone: "asked" });
+  equal([noteFor(entry("partial")), noteFor(entry("failed"))], [null, null]);
 });

@@ -1,21 +1,431 @@
+/* The popup and the options page: system type, grouped cards, switches, pills. One file, no
+   images: every mark is drawn here, so the pages need nothing beyond the icons. */
+
 :root {
   color-scheme: light dark;
-  font: 13px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --page: #f5f5f7;
+  --card: #fff;
+  --text: #1d1d1f;
+  --secondary: #6e6e73;
+  --secondary-strong: #515154;
+  --hairline: rgba(0, 0, 0, .08);
+  --outline: #86868b;
+  --field: #fff;
+  --accent: #0071e3;
+  --accent-hover: #006edb;
+  --accent-pressed: #0062c3;
+  --focus: #0071e3;
+  --focus-halo: rgba(0, 113, 227, .28);
+  --link: #0066cc;
+  --tint: rgba(0, 113, 227, .1);
+  --tint-hover: rgba(0, 113, 227, .14);
+  --fill: rgba(0, 0, 0, .06);
+  --fill-hover: rgba(0, 0, 0, .1);
+  --row-hover: rgba(0, 0, 0, .04);
+  --track: #e3e3e8;
+  --green: #34c759;
+  --green-edge: #248a3d;
+  --green-text: #1d7a35;
+  --orange: #ff9f0a;
+  --red: #ff3b30;
+  --red-text: #d70015;
+  --idle: #aeaeb2;
+  --fresh-sent: rgba(52, 199, 89, .12);
+  --fresh-asked: rgba(255, 159, 10, .14);
+  --fresh-failed: rgba(255, 59, 48, .1);
+  --bar: rgba(245, 245, 247, .8);
 }
-body { margin: 0; padding: 14px; background: Canvas; color: CanvasText; }
-body.popup { width: 320px; box-sizing: border-box; }
-body.options { max-width: 520px; margin: 0 auto; }
-h1 { font-size: 17px; margin: 0 0 8px; }
-h2 { font-size: 12px; margin: 14px 0 6px; color: GrayText; }
-p { margin: 6px 0; }
-.muted { color: GrayText; }
-label { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
-input[type="password"], input[type="text"] { flex: 1; min-width: 0; }
-input, button, select, textarea { font: inherit; }
-textarea { width: 100%; box-sizing: border-box; }
-.row { display: flex; align-items: center; gap: 8px; }
-ul { list-style: none; margin: 0; padding: 0; }
-li { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
-li > .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-progress { width: 90px; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #000;
+    --card: #1c1c1e;
+    --text: #f5f5f7;
+    --secondary: #98989d;
+    --secondary-strong: #c7c7cc;
+    --hairline: rgba(255, 255, 255, .12);
+    --outline: #7c7c80;
+    --field: rgba(255, 255, 255, .05);
+    --focus: #2997ff;
+    --focus-halo: rgba(41, 151, 255, .35);
+    --link: #2997ff;
+    --tint: rgba(41, 151, 255, .12);
+    --tint-hover: rgba(41, 151, 255, .14);
+    --fill: rgba(255, 255, 255, .1);
+    --fill-hover: rgba(255, 255, 255, .16);
+    --row-hover: rgba(255, 255, 255, .05);
+    --track: #39393d;
+    --green: #30d158;
+    --green-edge: #30d158;
+    --green-text: #30d158;
+    --red: #ff453a;
+    --red-text: #ff6961;
+    --idle: #636366;
+    --fresh-sent: rgba(48, 209, 88, .16);
+    --fresh-asked: rgba(255, 159, 10, .18);
+    --fresh-failed: rgba(255, 69, 58, .16);
+    --bar: rgba(0, 0, 0, .72);
+  }
+}
+
+* { box-sizing: border-box; }
 [hidden] { display: none !important; }
+
+html {
+  font: 13px/1.38 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+body { margin: 0; background: var(--page); color: var(--text); }
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, input, select, textarea { font: inherit; color: inherit; margin: 0; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Cards and rows. */
+
+.card { background: var(--card); border-radius: 12px; }
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 9px 12px;
+}
+/* A hairline above every row that has a visible one before it. */
+.row:not([hidden]) ~ .row::before,
+.list > li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 12px;
+  height: 1px;
+  background: var(--hairline);
+}
+.list > li { position: relative; }
+.row.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
+.text { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.title { flex: 1; min-width: 0; }
+.note { color: var(--secondary); font-size: 12px; }
+.list .title, .list .note, #site-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Switches: the checkbox itself, drawn as a switch. */
+
+.switch {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px var(--outline);
+  cursor: pointer;
+  transition: background-color .2s ease, box-shadow .2s ease;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 1px 3px rgba(0, 0, 0, .3);
+  transition: transform .2s ease;
+}
+.switch:checked { background: var(--green); box-shadow: inset 0 0 0 1px var(--green-edge); }
+.switch:checked::before { transform: translateX(16px); }
+.switch:disabled { opacity: .5; cursor: default; }
+
+/* Buttons: blue pills, gray pills, tinted pills and blue text. */
+
+.button {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  min-height: 30px;
+  padding: 5px 16px;
+  border: 0;
+  border-radius: 980px;
+  background: var(--accent);
+  color: #fff;
+  white-space: nowrap;
+  transition: background-color .15s ease, opacity .15s ease;
+}
+.button:hover { background: var(--accent-hover); }
+.button:active { background: var(--accent-pressed); }
+.button.secondary { background: var(--fill); color: var(--text); }
+.button.secondary:hover, .button.secondary:active { background: var(--fill-hover); }
+.button.tinted { background: var(--tint); color: var(--link); }
+.button.tinted:hover, .button.tinted:active { background: var(--tint-hover); }
+.button.small { min-height: 24px; padding: 3px 12px; font-size: 12px; font-weight: 500; }
+.button:disabled { opacity: .45; }
+.button[data-result] { padding-right: 2px; padding-left: 2px; background: none; opacity: 1; font-weight: 600; }
+.button[data-result="sent"] { color: var(--green-text); }
+.button[data-result="failed"] { color: var(--red-text); }
+.link {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--link);
+}
+.link:hover { text-decoration: underline; }
+
+/* Fields. */
+
+input[type="password"], input[type="number"], textarea, select {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--text);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+input[type="password"]:focus-visible, input[type="number"]:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus), 0 0 0 4px var(--focus-halo);
+}
+::placeholder { color: var(--secondary); opacity: 1; }
+input[type="number"] { flex: none; width: 96px; text-align: right; -moz-appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+textarea { display: block; width: 100%; min-height: 120px; resize: vertical; line-height: 1.45; }
+.select { flex: none; position: relative; }
+.select select { padding-right: 32px; cursor: pointer; }
+.select::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 13px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+/* A dot and what it stands for: the connection in the popup, the test result in the options. */
+
+.pill, .status { display: flex; align-items: center; gap: 6px; }
+.pill::before, .status::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--idle);
+}
+.pill {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 10px 3px 8px;
+  border-radius: 980px;
+  background: var(--fill);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pill[data-state="connected"]::before, .status[data-tone="good"]::before { background: var(--green); }
+.pill[data-state="unpaired"]::before { background: var(--orange); }
+.status[data-tone="bad"]::before { background: var(--red); }
+.pill[data-state="checking"]::before { animation: pulse 1.2s ease-in-out infinite; }
+
+/* Marks: a check in green, a question in orange, an exclamation in red, an arrow in blue. */
+
+.mark {
+  flex: none;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.mark::after {
+  position: absolute;
+  inset: 0;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+.mark[data-state="sent"]::after {
+  content: "";
+  top: 4.5px;
+  right: auto;
+  bottom: auto;
+  left: 7.5px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.mark[data-state="asked"] { background: var(--orange); }
+.mark[data-state="asked"]::after { content: "?"; color: #1d1d1f; }
+.mark[data-state="partial"], .mark[data-state="failed"] { background: var(--red); }
+.mark[data-state="partial"]::after, .mark[data-state="failed"]::after { content: "!"; }
+.mark[data-state="active"] { background: var(--accent); }
+.mark[data-state="active"]::after { content: "↓"; font-size: 12px; line-height: 19px; }
+
+/* Progress: a thin rounded bar. */
+
+progress {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 5px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--fill);
+  color: var(--accent);
+  overflow: hidden;
+}
+progress::-webkit-progress-bar { background: transparent; }
+progress::-webkit-progress-value { border-radius: 2px; background: var(--accent); transition: width .25s ease; }
+progress::-moz-progress-bar { border-radius: 2px; background: var(--accent); }
+/* Nothing is known yet: a part of the bar moves. */
+progress:not([value]) {
+  background: linear-gradient(90deg, var(--fill) 0 35%, var(--accent) 35% 65%, var(--fill) 65%) 0 0 / 300% 100%;
+  animation: slide 1.4s linear infinite;
+}
+progress:not([value])::-webkit-progress-bar { background: transparent; }
+
+/* The popup. */
+
+body.popup { width: 340px; padding: 12px 12px 0; }
+.popup .bar { display: flex; align-items: center; gap: 8px; padding: 0 2px 12px; }
+.popup .app-icon { flex: none; border-radius: 6px; }
+.popup h1 { font-size: 15px; font-weight: 600; letter-spacing: -.016em; }
+.popup section { margin-bottom: 12px; }
+.popup .head { display: flex; align-items: baseline; justify-content: space-between; padding: 4px 12px 6px; }
+.popup h2 { color: var(--secondary); font-size: 12px; font-weight: 600; letter-spacing: -.005em; }
+.popup .head .link { font-size: 12px; }
+.notice { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.notice p { flex: 1; }
+
+/* A row of the "Downloads" card is a button: it shows the download in MacDM. */
+.list > li > button.row {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  transition: background-color .15s ease;
+}
+.list > li:first-child, .list > li:first-child > button.row { border-radius: 12px 12px 0 0; }
+.list > li:last-child, .list > li:last-child > button.row { border-radius: 0 0 12px 12px; }
+.list > li:only-child, .list > li:only-child > button.row { border-radius: 12px; }
+.list > li > button.row:hover { background: var(--row-hover); }
+.list > li > button.row:focus-visible { outline-offset: -2px; }
+.list .line { display: flex; align-items: baseline; gap: 8px; }
+.list .time { flex: none; color: var(--secondary); font-size: 11px; }
+/* The newest, for its first seconds. */
+.list > li.fresh { background: var(--fresh-sent); animation: arrive .25s ease both; }
+.list > li.fresh[data-outcome="asked"] { background: var(--fresh-asked); }
+.list > li.fresh[data-outcome="partial"], .list > li.fresh[data-outcome="failed"] { background: var(--fresh-failed); }
+.list > li.fresh .title { font-weight: 600; }
+.list > li.fresh .note, .list > li.fresh .time { color: var(--secondary-strong); }
+.list > li.fresh .mark { animation: pop .35s cubic-bezier(.2, .9, .3, 1.4) both; }
+
+.popup .actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  margin: 0 -12px;
+  padding: 10px 12px 12px;
+  background: var(--bar);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+.popup .actions .button:first-child { flex: 1; }
+
+/* The options page. */
+
+body.options { font-size: 15px; line-height: 1.4; }
+.options main { max-width: 640px; margin: 0 auto; padding: 56px 22px 72px; }
+.hero { padding: 0 4px; }
+.hero .app-icon { display: block; margin-bottom: 18px; border-radius: 14px; }
+.options h1 { font-size: 40px; font-weight: 600; line-height: 1.1; letter-spacing: -.022em; }
+.subtitle { margin-top: 8px; color: var(--secondary); font-size: 17px; letter-spacing: -.01em; }
+.options h2 { margin: 36px 4px 10px; font-size: 19px; font-weight: 600; letter-spacing: -.012em; }
+.options .card { border-radius: 14px; }
+.options .row { gap: 16px; min-height: 52px; padding: 13px 18px; }
+.options .row:not([hidden]) ~ .row::before { left: 18px; }
+.options .row.stacked { gap: 10px; padding: 16px 18px; }
+.options .text { gap: 3px; }
+.options .title { font-weight: 500; }
+.options .note { font-size: 13px; line-height: 1.4; }
+.fields { display: flex; align-items: center; gap: 8px; }
+.fields input { flex: 1; min-width: 0; }
+.options .button { min-height: 34px; padding: 6px 18px; }
+.status { position: relative; padding: 13px 18px; }
+.status::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 18px;
+  height: 1px;
+  background: var(--hairline);
+}
+/* Empty, it takes no room but stays in the page, so that what is written into it is announced. */
+.status:empty { padding: 0; }
+.status:empty::before, .status:empty::after { display: none; }
+.options .footnote {
+  margin-top: 36px;
+  padding: 14px 18px;
+  border: 1px solid var(--hairline);
+  background: none;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .options main { padding: 32px 14px 48px; }
+  .options h1 { font-size: 32px; }
+  .fields { flex-wrap: wrap; }
+  .fields input { flex-basis: 100%; }
+}
+
+@media (prefers-contrast: more) {
+  .card { box-shadow: 0 0 0 1px var(--outline); }
+  .pill { box-shadow: 0 0 0 1px var(--outline); }
+}
+
+@keyframes pulse { 50% { opacity: .35; } }
+@keyframes slide { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes arrive { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes pop { from { transform: scale(.4); } }
+
+/* Until a page shows what is stored, nothing slides: a switch that is on was not just turned on. */
+.loading *, .loading *::before, .loading *::after { transition: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

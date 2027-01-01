@@ -3,6 +3,8 @@ import { equal, flush, ok, test } from "./harness.js";
 
 const sent = [];
 const listeners = {};
+const shown = [];
+let fromBackground;
 let handoff = { ok: true };
 const snapshot = {
   intercept: true, scanMedia: false, bypassKey: "alt", pingAt: Date.now() + 60000,
@@ -11,6 +13,8 @@ const snapshot = {
 
 globalThis.chrome = {
   runtime: {
+    id: "me",
+    onMessage: { addListener: (listener) => { fromBackground = listener; } },
     sendMessage: async (message) => {
       sent.push(message);
       return message.type === "snapshot" ? snapshot : message.type === "handoff" ? handoff : undefined;
@@ -21,6 +25,25 @@ globalThis.location = { href: "https://page.test/", assign() {} };
 globalThis.document = { addEventListener() {}, visibilityState: "visible" };
 globalThis.addEventListener = (type, listener) => { listeners[type] = listener; };
 load("../content.js");
+
+// What the background gets back from tabs.sendMessage. In a page lib/toast.js comes before
+// content.js; here its place is taken for the length of one message.
+function tell(message, { sender = { id: "me" }, framed = false } = {}) {
+  const before = ["window", "MacDMNote"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  globalThis.window = {};
+  globalThis.window.top = framed ? {} : globalThis.window;
+  globalThis.MacDMNote = (note) => shown.push(note) > 0;
+  let answer;
+  try {
+    fromBackground(message, sender, (value) => { answer = value; });
+  } finally {
+    for (const [name, descriptor] of before) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+  return answer;
+}
 
 function anchor(href, attributes = {}) {
   const all = { href, ...attributes };
@@ -76,4 +99,14 @@ test("content: a failed hand-off is replayed for the browser", async () => {
   equal(link.replayed, ["_self"]);
   equal(link.getAttribute("target"), "_blank");
   handoff = { ok: true };
+});
+
+test("content: the page shows the note it is sent, the frames in it and strangers do not", () => {
+  const note = { title: "Downloading", detail: "a.zip", tone: "sent" };
+  equal(tell({ type: "note", note }), true);
+  equal(shown, [note]);
+  equal(tell({ type: "note", note }, { framed: true }), undefined);
+  equal(tell({ type: "note", note }, { sender: { id: "other" } }), undefined);
+  equal(tell({ type: "snapshot" }), undefined);
+  equal(shown.length, 1);
 });

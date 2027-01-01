@@ -11,7 +11,14 @@ const client = createClient({
   browserName: () => platform.browserName(),
 });
 const byId = (id) => document.getElementById(id);
-const say = (text) => { byId("result").textContent = text; };
+const SWITCHES = [
+  "enabled", "interceptDownloads", "interceptClicks", "detectMedia", "detectForms", "sendCookies", "showPageNote",
+];
+// `tone` colours the dot in front: "good", "bad", or none while nothing is known.
+const say = (text, tone = "") => {
+  byId("result").textContent = text;
+  byId("result").dataset.tone = tone;
+};
 const load = async () => readOptions(await api.storage.local.get(OPTION_KEYS), platform);
 
 // What each option needs before it can work.
@@ -30,9 +37,7 @@ async function show() {
   byId("port").value = options.port;
   byId("bypassKey").value = options.bypassKey;
   byId("disabledSites").value = options.disabledSites.join("\n");
-  for (const key of ["enabled", "interceptDownloads", "interceptClicks", "detectMedia", "detectForms", "sendCookies"]) {
-    byId(key).checked = options[key];
-  }
+  for (const key of SWITCHES) byId(key).checked = options[key];
   byId("detectMedia-row").hidden = !platform.mediaDetection;
   for (const id of ["interceptDownloads-row", "detectForms-row", "detectForms-note"]) {
     byId(id).hidden = !platform.hasDownloads;
@@ -44,7 +49,7 @@ async function saveToken() {
   const token = byId("token").value.trim();
   if (!token) return true;
   if (!isToken(token)) {
-    say("That is not a pairing token. Copy it from MacDM, Settings > Capture.");
+    say("That is not a pairing token. Copy it from MacDM, Settings > Capture.", "bad");
     return false;
   }
   await api.storage.local.set({ token });
@@ -55,16 +60,16 @@ async function saveToken() {
 async function test() {
   if (!(await saveToken())) return;
   const options = await load();
-  if (!options.token) return say("Paste the pairing token first.");
+  if (!options.token) return say("Paste the pairing token first.", "bad");
   say("Checking…");
   try {
     const { status, json } = await client.status(options);
-    if (status === 200) say(`Connected to MacDM ${json?.version ?? ""}`);
-    else if (status === 401) say("MacDM did not accept this token.");
-    else if (status === 429) say("Too many attempts. Wait a minute and try again.");
-    else say(`MacDM answered with an error (${status}).`);
+    if (status === 200) say(`Connected to MacDM ${json?.version ?? ""}`, "good");
+    else if (status === 401) say("MacDM did not accept this token.", "bad");
+    else if (status === 429) say("Too many attempts. Wait a minute and try again.", "bad");
+    else say(`MacDM answered with an error (${status}).`, "bad");
   } catch {
-    say("MacDM is not running, or it uses another port.");
+    say("MacDM is not running, or it uses another port.", "bad");
   }
 }
 
@@ -73,7 +78,7 @@ async function toggle(key, checked) {
   // The request must come straight from the click, so nothing is awaited before it.
   if (needs && checked && !(await api.permissions.request(needs))) {
     byId(key).checked = false;
-    return say("The permission was not granted.");
+    return say("The permission was not granted.", "bad");
   }
   await api.storage.local.set({ [key]: checked });
   if (needs && !checked) await release();
@@ -117,8 +122,12 @@ byId("disabledSites").addEventListener("change", async (event) => {
   await api.storage.local.set({ disabledSites });
   await show();
 });
-for (const key of ["enabled", "interceptDownloads", "interceptClicks", "detectMedia", "detectForms", "sendCookies"]) {
+for (const key of SWITCHES) {
   byId(key).addEventListener("change", (event) => toggle(key, event.target.checked));
 }
 
-show();
+show().finally(() => {
+  // From here on a switch slides when it is turned. Reading the width applies the styles first.
+  void document.body.offsetWidth;
+  document.body.classList.remove("loading");
+});

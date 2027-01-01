@@ -6,7 +6,7 @@ export const DEFAULT_PORT = 47611;
 export const BYPASS_KEYS = ["alt", "shift", "meta"];
 export const OPTION_KEYS = [
   "token", "port", "enabled", "interceptDownloads", "interceptClicks", "sendCookies",
-  "detectMedia", "detectForms", "bypassKey", "disabledSites",
+  "detectMedia", "detectForms", "showPageNote", "bypassKey", "disabledSites",
 ];
 
 export const isToken = (text) => /^[A-Za-z0-9_-]{16,256}$/.test(text);
@@ -29,6 +29,7 @@ export function readOptions(stored, platform) {
     sendCookies: flag("sendCookies", false),
     detectMedia: platform.mediaDetection === true && flag("detectMedia", false),
     detectForms: flag("detectForms", false),
+    showPageNote: flag("showPageNote", true),
     bypassKey: BYPASS_KEYS.includes(stored?.bypassKey) ? stored.bypassKey : "alt",
     disabledSites: sites.map((s) => M.normalizeHost(s)).filter(Boolean).slice(0, 500),
   };

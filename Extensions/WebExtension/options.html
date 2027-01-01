@@ -2,47 +2,134 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MacDM Options</title>
   <link rel="stylesheet" href="ui.css">
 </head>
-<body class="options">
-  <h1>MacDM</h1>
-  <p>When you hand a download to MacDM, the extension sends its address, the page it came from, the
-    file name, type and size, and this browser's user agent. Cookies are sent only if you turn that
-    on. Everything goes to the MacDM app on this Mac (127.0.0.1); nothing leaves the Mac.</p>
+<body class="options loading">
+  <main>
+    <header class="hero">
+      <img class="app-icon" src="icons/icon128.png" width="64" height="64" alt="">
+      <h1>MacDM</h1>
+      <p class="subtitle">Hands this browser’s downloads to the MacDM app on this Mac.</p>
+    </header>
 
-  <h2>Pairing</h2>
-  <label for="token">Pairing token</label>
-  <div class="row">
-    <input type="password" id="token" autocomplete="off" spellcheck="false">
-    <button type="button" id="paste">Paste</button>
-    <button type="button" id="test">Test</button>
-  </div>
-  <label>Port <input type="number" id="port" min="1" max="65535"></label>
-  <p id="result" role="status"></p>
+    <section aria-labelledby="pairing-title">
+      <h2 id="pairing-title">Pairing</h2>
+      <div class="card">
+        <div class="row stacked">
+          <label class="title" for="token">Pairing token</label>
+          <div class="fields">
+            <input type="password" id="token" autocomplete="off" spellcheck="false" aria-describedby="token-note">
+            <button type="button" class="button secondary" id="paste">Paste</button>
+            <button type="button" class="button" id="test">Test</button>
+          </div>
+          <p class="note" id="token-note">Copy it in MacDM, Settings &gt; Capture, with “Copy Pairing Token”.</p>
+        </div>
+        <div class="row">
+          <div class="text">
+            <label class="title" for="port">Port</label>
+            <p class="note" id="port-note">The one MacDM listens on. 47611 unless you changed it there.</p>
+          </div>
+          <input type="number" id="port" min="1" max="65535" aria-describedby="port-note">
+        </div>
+        <p id="result" class="status" role="status"></p>
+      </div>
+    </section>
 
-  <h2>Capture</h2>
-  <label><input type="checkbox" id="enabled"> Capture downloads</label>
-  <label id="interceptDownloads-row"><input type="checkbox" id="interceptDownloads"> Take over browser downloads</label>
-  <label><input type="checkbox" id="interceptClicks"> Intercept link clicks</label>
-  <label id="detectMedia-row" hidden><input type="checkbox" id="detectMedia"> Detect video on pages</label>
-  <label><input type="checkbox" id="sendCookies"> Send cookies with captured downloads</label>
-  <label id="detectForms-row"><input type="checkbox" id="detectForms"> Leave downloads started by a form to the browser</label>
-  <p class="muted" id="detectForms-note">MacDM cannot repeat a form you sent, so such a download would fail
-    there. The browser tells the extension about forms only with access to all websites.</p>
-  <p class="muted">Every choice from “Intercept link clicks” down asks for access to all websites.</p>
-  <label>Hold to let the browser download
-    <select id="bypassKey">
-      <option value="alt">Option</option>
-      <option value="shift">Shift</option>
-      <option value="meta">Command</option>
-    </select>
-  </label>
-  <p class="muted">The key is noticed only while “Intercept link clicks” is on.</p>
+    <section aria-labelledby="capture-title">
+      <h2 id="capture-title">Capture</h2>
+      <div class="card">
+        <div class="row">
+          <div class="text">
+            <label class="title" for="enabled">Capture downloads</label>
+            <p class="note" id="enabled-note">The main switch. While it is off the browser downloads everything itself.</p>
+          </div>
+          <input type="checkbox" role="switch" class="switch" id="enabled" aria-describedby="enabled-note">
+        </div>
+        <div class="row" id="interceptDownloads-row">
+          <div class="text">
+            <label class="title" for="interceptDownloads">Take over browser downloads</label>
+            <p class="note" id="interceptDownloads-note">A download the browser starts goes to MacDM when its type and size are ones MacDM captures.</p>
+          </div>
+          <input type="checkbox" role="switch" class="switch" id="interceptDownloads" aria-describedby="interceptDownloads-note">
+        </div>
+        <div class="row">
+          <div class="text">
+            <label class="title" for="interceptClicks">Intercept link clicks</label>
+            <p class="note" id="interceptClicks-note">A click on a link to a file MacDM captures goes straight to MacDM. Asks for access to all websites.</p>
+          </div>
+          <input type="checkbox" role="switch" class="switch" id="interceptClicks" aria-describedby="interceptClicks-note">
+        </div>
+        <div class="row" id="detectMedia-row" hidden>
+          <div class="text">
+            <label class="title" for="detectMedia">Detect video on pages</label>
+            <p class="note" id="detectMedia-note">Lists the video a page plays in the toolbar popup. Asks for access to all websites.</p>
+          </div>
+          <input type="checkbox" role="switch" class="switch" id="detectMedia" aria-describedby="detectMedia-note">
+        </div>
+        <div class="row">
+          <div class="text">
+            <label class="title" for="sendCookies">Send cookies with captured downloads</label>
+            <p class="note" id="sendCookies-note">For files that need you to be signed in. Asks for access to cookies and to all websites.</p>
+          </div>
+          <input type="checkbox" role="switch" class="switch" id="sendCookies" aria-describedby="sendCookies-note">
+        </div>
+        <div class="row" id="detectForms-row">
+          <div class="text">
+            <label class="title" for="detectForms">Leave downloads started by a form to the browser</label>
+            <p class="note" id="detectForms-note">MacDM cannot repeat a form you sent, so such a download would fail
+              there. The browser tells the extension about forms only with access to all websites.</p>
+          </div>
+          <input type="checkbox" role="switch" class="switch" id="detectForms" aria-describedby="detectForms-note">
+        </div>
+        <div class="row">
+          <div class="text">
+            <label class="title" for="bypassKey">Hold to let the browser download</label>
+            <p class="note" id="bypassKey-note">The key is noticed only while “Intercept link clicks” is on.</p>
+          </div>
+          <span class="select">
+            <select id="bypassKey" aria-describedby="bypassKey-note">
+              <option value="alt">Option</option>
+              <option value="shift">Shift</option>
+              <option value="meta">Command</option>
+            </select>
+          </span>
+        </div>
+      </div>
+    </section>
 
-  <h2>Disabled sites</h2>
-  <label for="disabledSites">One host per line. Subdomains are included.</label>
-  <textarea id="disabledSites" rows="6" spellcheck="false"></textarea>
+    <section aria-labelledby="feedback-title">
+      <h2 id="feedback-title">Feedback</h2>
+      <div class="card">
+        <div class="row">
+          <div class="text">
+            <label class="title" for="showPageNote">Show a note on the page when a download is sent to MacDM</label>
+            <p class="note" id="showPageNote-note">It appears at the top right for a few seconds. On pages the extension
+              may not touch, the count on the toolbar button and the list under it still tell you.</p>
+          </div>
+          <input type="checkbox" role="switch" class="switch" id="showPageNote" aria-describedby="showPageNote-note">
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="sites-title">
+      <h2 id="sites-title">Disabled sites</h2>
+      <div class="card">
+        <div class="row stacked">
+          <label class="title" for="disabledSites">Sites where nothing is captured</label>
+          <textarea id="disabledSites" rows="6" spellcheck="false" aria-describedby="disabledSites-note"></textarea>
+          <p class="note" id="disabledSites-note">One host per line. Subdomains are included.</p>
+        </div>
+      </div>
+    </section>
+
+    <p class="card footnote">When you hand a download to MacDM, the extension sends its address, the page it came
+      from, the file name, type and size, and this browser’s user agent. Cookies are sent only if you turn that
+      on. Everything goes to the MacDM app on this Mac (127.0.0.1); nothing leaves the Mac. To list them
+      under its toolbar button, the extension keeps the name of the last five downloads it sent,
+      never their addresses, and nothing from a private window.</p>
+  </main>
 
   <script type="module" src="options.js"></script>
 </body>

@@ -70,10 +70,16 @@ export const SETTINGS = {
 };
 
 // `server` values: a status number, "down", or "hang". The bodies are those of the app's server.
-export function makeWorld({ stored = {}, downloads = true, server = {}, settings = SETTINGS, links = [], session = {}, mediaDetection } = {}) {
+// `page`: "content" has the content script, "open" can be scripted, "closed" refuses both.
+export function makeWorld({
+  stored = {}, downloads = true, server = {}, settings = SETTINGS, links = [], session = {}, mediaDetection,
+  page = "open", colors = true, jobs,
+} = {}) {
   const log = [];
   const requests = [];
   const badges = [];
+  const painted = [];
+  const notes = [];
   const cookieReads = [];
   const data = { token: TOKEN, ...stored };
   const menus = [];
@@ -101,7 +107,17 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
       onChanged: changed,
     },
     action: { setBadgeText: async (b) => badges.push(b) },
-    tabs: { query: async () => [{ id: 7 }], onUpdated: event(), onRemoved: event() },
+    tabs: {
+      query: async () => [{ id: 7 }],
+      // Resolves with the content script's answer; rejects where there is none.
+      sendMessage: async (tabId, message, target) => {
+        if (page !== "content") throw new Error("Could not establish connection.");
+        notes.push({ by: "message", tabId, frameId: target?.frameId, ...message });
+        return true;
+      },
+      onUpdated: event(),
+      onRemoved: event(),
+    },
     contextMenus: {
       removeAll: async () => menus.splice(0),
       create: (menu) => menus.push(menu),
@@ -115,13 +131,22 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
     },
     permissions: { contains: async () => true, onAdded: event(), onRemoved: event() },
     scripting: {
-      executeScript: async () => [{ result: links }],
+      executeScript: async (details) => {
+        if (details.func !== globalThis.MacDMNote) return [{ result: links }];
+        if (page === "closed") throw new Error("Cannot access contents of the page.");
+        notes.push({ by: "script", tabId: details.target.tabId, frameIds: details.target.frameIds, note: details.args[0] });
+        return [{ result: true }];
+      },
       getRegisteredContentScripts: async () => [...scripts],
       registerContentScripts: async (list) => scripts.push(...list),
       unregisterContentScripts: async () => scripts.splice(0),
     },
     webRequest: { onHeadersReceived: event(), onBeforeRequest: event() },
   };
+  if (colors) {
+    api.action.setBadgeBackgroundColor = async (c) => painted.push(c);
+    api.action.setBadgeTextColor = async () => {};
+  }
   if (downloads) {
     api.downloads = {
       onDeterminingFilename: event(),
@@ -144,7 +169,7 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
       settings,
       post: { ids: replies.ids, duplicates: replies.duplicates, completed: replies.completed, rejected: replies.rejected },
       withdraw: { kept: replies.kept },
-      jobs: { jobs: [{ id: "1", name: "file.zip", fraction: 0.5, bytesPerSecond: 10, status: "running" }] },
+      jobs: { jobs: jobs ?? [{ id: "1", name: "file.zip", fraction: 0.5, bytesPerSecond: 10, status: "running" }] },
     };
     return Promise.resolve(answer(status, status < 300 ? bodies[kind] : {}));
   };
@@ -161,7 +186,13 @@ export function makeWorld({ stored = {}, downloads = true, server = {}, settings
       if (!api.runtime.onMessage.listeners[0](body, full, resolve)) resolve("ignored");
     });
   const posts = () => requests.filter((r) => r.method === "POST" && r.path === "/jobs");
-  return { api, background, clock, log, requests, posts, badges, cookieReads, data, menus, scripts, message };
+  // What the toolbar button shows where no tab has a badge of its own, and on which colour.
+  const badge = () => badges.filter((b) => b.tabId === undefined).pop()?.text ?? "";
+  const badgeColor = () => painted.filter((c) => c.tabId === undefined).pop()?.color;
+  return {
+    api, background, clock, log, requests, posts, badges, badge, badgeColor, notes, session, cookieReads, data,
+    menus, scripts, message,
+  };
 }
 
 export const item = (extra = {}) => ({

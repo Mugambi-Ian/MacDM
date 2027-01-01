@@ -1,5 +1,5 @@
 // Link interception and media scan. Registered only when the owner turned one of them on.
-// lib/match.js is loaded before this file.
+// lib/match.js and lib/toast.js are loaded before this file.
 (() => {
   if (globalThis.macdmContentLoaded) return;
   globalThis.macdmContentLoaded = true;
@@ -79,6 +79,13 @@
     urls.forEach((url) => reported.add(url));
     ask({ type: "media", urls });
   }
+
+  // The background asks the page itself, not the frames in it, to say that a download went to MacDM.
+  api.runtime.onMessage?.addListener((message, sender, reply) => {
+    if (sender?.id !== api.runtime.id || message?.type !== "note" || window.top !== window) return false;
+    reply(globalThis.MacDMNote?.(message.note) === true);
+    return false;
+  });
 
   addEventListener("click", onClick, true);
   addEventListener("contextmenu", (event) => {

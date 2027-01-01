@@ -1,13 +1,16 @@
-// Draws the app icon and writes the asset catalog entry.
+// Draws the app icon and writes the asset catalog entry, or the same icon for the browser extension.
 //   swift scripts/make-icon.swift App/MacDM/Assets.xcassets
+//   swift scripts/make-icon.swift --extension Extensions/WebExtension/icons
 import AppKit
 
-guard CommandLine.arguments.count == 2 else {
-    FileHandle.standardError.write(Data("usage: swift scripts/make-icon.swift <Assets.xcassets>\n".utf8))
+let arguments = Array(CommandLine.arguments.dropFirst())
+let forExtension = arguments.first == "--extension"
+guard arguments.count == (forExtension ? 2 : 1) else {
+    FileHandle.standardError.write(Data("usage: swift scripts/make-icon.swift [--extension] <folder>\n".utf8))
     exit(EX_USAGE)
 }
-let catalog = URL(filePath: CommandLine.arguments[1])
-let iconSet = catalog.appending(path: "AppIcon.appiconset")
+let catalog = URL(filePath: arguments.last!)
+let iconSet = forExtension ? catalog : catalog.appending(path: "AppIcon.appiconset")
 try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
 
 func colour(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
@@ -17,7 +20,8 @@ func colour(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
 
 /// A progress ring, three quarters full, around a download arrow, on a deep green plate.
 /// All coordinates are in a 1024-point square with the origin at the bottom left.
-func draw(pixels: Int) -> Data {
+/// `whole`: the plate fills the picture, as a browser's toolbar wants it; the Dock wants the margin.
+func draw(pixels: Int, whole: Bool = false) -> Data {
     let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -25,6 +29,10 @@ func draw(pixels: Int) -> Data {
     NSGraphicsContext.current = context
     let cg = context.cgContext
     cg.scaleBy(x: CGFloat(pixels) / 1024, y: CGFloat(pixels) / 1024)
+    if whole {
+        cg.scaleBy(x: 1024.0 / 824, y: 1024.0 / 824)
+        cg.translateBy(x: -100, y: -100)
+    }
     // The smallest sizes get heavier strokes and no soft effects, so the shape still reads.
     let small = pixels <= 64
 
@@ -102,6 +110,12 @@ func draw(pixels: Int) -> Data {
 
     context.flushGraphics()
     return bitmap.representation(using: .png, properties: [:])!
+}
+
+if forExtension {
+    for pixels in [16, 32, 48, 128] { try draw(pixels: pixels, whole: true).write(to: iconSet.appending(path: "icon\(pixels).png")) }
+    print("Wrote \(iconSet.path)")
+    exit(EXIT_SUCCESS)
 }
 
 var images: [[String: String]] = []
